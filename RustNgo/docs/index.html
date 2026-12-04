@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustNgo, le navigateur léger qui fait le ménage</title>
+<meta name="description" content="RustNgo : navigateur gratuit et open source pour Windows. Bloqueur de pubs et de pisteurs intégré, navigation privée dans le même onglet, nettoyage du PC et alerte de sécurité des sites.">
+<meta property="og:title" content="RustNgo, le navigateur léger qui fait le ménage">
+<meta property="og:description" content="Bloqueur de pubs intégré, navigation privée dans le même onglet, nettoyage du PC. Gratuit et open source.">
+<meta property="og:image" content="icon.png">
+<link rel="icon" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..900&display=swap" rel="stylesheet">
+<style>
+:root {
+  --encre: #1e2257;
+  --encre-douce: #4a4f7d;
+  --indigo: #4553eb;
+  --indigo-fonce: #2f3bc4;
+  --brume: #eef0fa;
+  --ligne: #d6daee;
+  --blanc: #ffffff;
+  --pub: #e5484d;
+  --sur: #1f9d6b;
+  --large: 'Archivo', system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--brume);
+  color: var(--encre);
+  font-family: var(--large);
+  font-size: 17px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--indigo-fonce); }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--indigo); outline-offset: 3px; border-radius: 6px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+/* En-tête */
+.top { display: flex; align-items: center; gap: 28px; padding-top: 22px; padding-bottom: 22px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--encre); font-weight: 800; font-stretch: 125%; font-size: 20px; letter-spacing: -0.01em; }
+.brand img { width: 34px; height: 34px; border-radius: 9px; }
+.top nav { display: flex; gap: 22px; margin-left: auto; }
+.top nav a { color: var(--encre-douce); text-decoration: none; font-size: 15px; }
+.top nav a:hover { color: var(--encre); }
+
+/* Accroche */
+.hero { padding-top: 56px; padding-bottom: 40px; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 48px; align-items: end; }
+h1 {
+  margin: 0;
+  font-stretch: 125%;
+  font-weight: 850;
+  font-size: clamp(40px, 6.2vw, 78px);
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+}
+.hero p.lead { margin: 0 0 26px; font-size: 19px; color: var(--encre-douce); max-width: 34em; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.btn {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 14px 22px; border-radius: 12px;
+  font: inherit; font-weight: 650; font-size: 16px; text-decoration: none; cursor: pointer;
+  border: 1.5px solid transparent;
+}
+.btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.btn.primaire { background: var(--indigo); color: var(--blanc); box-shadow: 0 6px 18px -8px rgba(69, 83, 235, 0.7); }
+.btn.primaire:hover { background: var(--indigo-fonce); }
+.btn.second { background: var(--blanc); color: var(--encre); border-color: var(--ligne); }
+.btn.second:hover { border-color: var(--encre-douce); }
+.petit { font-size: 14px; color: var(--encre-douce); margin-top: 14px; }
+
+/* Maquette du navigateur */
+.ecran { margin-top: 8px; }
+.fenetre {
+  background: var(--blanc);
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--ligne);
+  box-shadow: 0 30px 60px -30px rgba(30, 34, 87, 0.35);
+}
+.onglets { display: flex; align-items: flex-end; gap: 4px; padding: 8px 10px 0; background: #e4e7f5; }
+.onglet { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 9px 9px 0 0; font-size: 13px; color: var(--encre-douce); max-width: 220px; white-space: nowrap; overflow: hidden; }
+.onglet.actif { background: var(--blanc); color: var(--encre); }
+.onglet i { width: 14px; height: 14px; border-radius: 4px; background: var(--ligne); flex: none; }
+.onglet.actif i { background: var(--indigo); }
+.barre { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--ligne); }
+.barre .rond { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--encre-douce); flex: none; }
+.barre svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.adresse { flex: 1; display: flex; align-items: center; gap: 8px; background: #f1f2f8; border-radius: 999px; padding: 6px 14px; font-size: 13.5px; color: var(--encre-douce); min-width: 0; }
+.adresse span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bouclier { position: relative; color: var(--indigo) !important; }
+.compteur {
+  position: absolute; top: -6px; right: -9px;
+  min-width: 19px; height: 17px; padding: 0 5px; border-radius: 9px;
+  background: var(--indigo); color: var(--blanc);
+  font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.page { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 22px; padding: 22px 26px 26px; min-height: 360px; }
+.article h3 { margin: 0 0 10px; font-size: 21px; font-stretch: 112%; font-weight: 750; line-height: 1.2; }
+.ligne { height: 9px; border-radius: 5px; background: #e8eaf4; margin: 9px 0; }
+.ligne.c { width: 72%; }
+.ligne.d { width: 88%; }
+.pub {
+  position: relative; display: grid; place-items: center;
+  border: 1.5px dashed #f1b1b3; border-radius: 10px; background: #fff4f4;
+  color: #b4383c; font-size: 13px; font-weight: 650; overflow: hidden;
+  transition: height .45s cubic-bezier(.6, 0, .3, 1), margin .45s, opacity .3s, padding .45s, border-width .45s;
+}
+.pub b { font-weight: 650; }
+.pub.banniere { height: 74px; margin: 0 0 14px; }
+.pub.carre { height: 150px; margin: 0 0 14px; }
+.pub.etroite { height: 60px; margin: 14px 0 0; }
+.pub::after {
+  content: 'Pub bloquée'; position: absolute; inset: 0; display: grid; place-items: center;
+  background: var(--pub); color: var(--blanc); font-size: 13px; font-weight: 700;
+  opacity: 0; transition: opacity .2s;
+}
+.pub.vue::after { opacity: 1; }
+.pub.partie { height: 0 !important; margin: 0 !important; opacity: 0; border-width: 0; }
+.popup {
+  position: absolute; right: 26px; bottom: 26px; width: 236px;
+  background: var(--blanc); border-radius: 12px; padding: 14px 16px;
+  box-shadow: 0 16px 40px -12px rgba(30, 34, 87, 0.45); border: 1px solid #f1b1b3;
+  font-size: 13px; transition: opacity .35s, transform .35s;
+}
+.popup strong { display: block; font-size: 14px; margin-bottom: 4px; }
+.popup .faux { margin-top: 10px; background: var(--pub); color: var(--blanc); border-radius: 8px; text-align: center; padding: 6px; font-weight: 700; }
+.popup.partie { opacity: 0; transform: translateY(10px) scale(.97); pointer-events: none; }
+.legende { margin-top: 14px; font-size: 14px; color: var(--encre-douce); display: flex; gap: 8px; align-items: center; }
+.legende .point { width: 9px; height: 9px; border-radius: 50%; background: var(--pub); }
+
+/* Sections */
+section { padding: 84px 0 0; }
+h2 { margin: 0 0 12px; font-stretch: 118%; font-weight: 800; font-size: clamp(28px, 3.6vw, 40px); line-height: 1.08; letter-spacing: -0.02em; }
+.intro { margin: 0 0 36px; color: var(--encre-douce); max-width: 38em; font-size: 18px; }
+
+/* Fonctions : comme la barre d'outils */
+.fonctions { display: grid; grid-template-columns: 1fr 1fr; column-gap: 56px; }
+.fonction { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 16px; padding: 22px 0; border-top: 1px solid var(--ligne); }
+.fonction .ic { width: 46px; height: 46px; border-radius: 12px; background: var(--blanc); border: 1px solid var(--ligne); display: grid; place-items: center; color: var(--indigo); }
+.fonction .ic svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fonction h3 { margin: 2px 0 4px; font-size: 18px; font-weight: 700; line-height: 1.3; }
+.fonction p { margin: 0; color: var(--encre-douce); font-size: 15.5px; }
+kbd { font-family: inherit; font-size: 13px; font-weight: 600; background: var(--blanc); border: 1px solid var(--ligne); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--encre); }
+
+/* Léger */
+.leger { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; background: var(--encre); color: #e8eaff; border-radius: 18px; overflow: hidden; }
+.leger div { padding: 28px 28px 30px; border-left: 1px solid rgba(255, 255, 255, 0.12); }
+.leger div:first-child { border-left: 0; }
+.leger strong { display: block; font-stretch: 125%; font-weight: 800; font-size: 34px; letter-spacing: -0.02em; color: var(--blanc); line-height: 1.1; margin-bottom: 8px; }
+.leger p { margin: 0; font-size: 15px; color: #c3c7ee; }
+
+/* Sécurité */
+.alerte {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  background: #fce8e6; color: #5f2120; border: 1px solid #f3b8b2; border-radius: 12px;
+  padding: 12px 16px; font-size: 14.5px; font-weight: 500;
+}
+.alerte span { flex: 1 1 320px; }
+.alerte em { font-style: normal; padding: 6px 12px; border-radius: 8px; background: var(--blanc); border: 1px solid #f3b8b2; font-size: 13.5px; }
+.alerte em.voir { background: var(--indigo); color: var(--blanc); border-color: var(--indigo); }
+.niveaux { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 30px; }
+.niveau { border-left: 4px solid var(--ligne); padding: 2px 0 2px 16px; }
+.niveau.orange { border-color: #e8710a; }
+.niveau.rouge { border-color: #d93025; }
+.niveau.vert { border-color: var(--sur); }
+.niveau h3 { margin: 0 0 4px; font-size: 17px; }
+.niveau p { margin: 0; font-size: 15px; color: var(--encre-douce); }
+.note { margin-top: 26px; font-size: 15px; color: var(--encre-douce); max-width: 46em; }
+
+/* Installation */
+.etapes { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; counter-reset: e; }
+.etapes li { counter-increment: e; background: var(--blanc); border: 1px solid var(--ligne); border-radius: 16px; padding: 22px 22px 24px; }
+.etapes li::before { content: counter(e); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--brume); color: var(--indigo); font-weight: 800; font-stretch: 125%; margin-bottom: 14px; }
+.etapes h3 { margin: 0 0 6px; font-size: 18px; }
+.etapes p { margin: 0; font-size: 15px; color: var(--encre-douce); }
+
+/* Code source */
+.source { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: start; }
+pre { margin: 0; background: var(--encre); color: #e8eaff; border-radius: 14px; padding: 20px 22px; overflow-x: auto; font: 14px/1.7 ui-monospace, 'Cascadia Code', Consolas, monospace; }
+pre .c { color: #9aa0d6; }
+.plateformes { margin: 18px 0 0; padding: 0; list-style: none; }
+.plateformes li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--ligne); font-size: 15.5px; }
+.plateformes li:last-child { border-bottom: 1px solid var(--ligne); }
+.plateformes .etat { color: var(--encre-douce); }
+.plateformes .etat.ok { color: var(--sur); font-weight: 650; }
+
+footer { margin-top: 96px; padding: 30px 0 40px; border-top: 1px solid var(--ligne); font-size: 14px; color: var(--encre-douce); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 28px; justify-content: space-between; }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; gap: 26px; padding-top: 28px; }
+  .fonctions, .source { grid-template-columns: 1fr; }
+  .niveaux, .etapes { grid-template-columns: 1fr; }
+  .leger { grid-template-columns: 1fr; }
+  .leger div { border-left: 0; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+  .leger div:first-child { border-top: 0; }
+  .top nav { display: none; }
+}
+@media (max-width: 620px) {
+  body { font-size: 16px; }
+  .page { grid-template-columns: 1fr; padding: 16px; }
+  .page aside { display: none; }
+  .onglet:not(.actif) { display: none; }
+  .barre .masque { display: none; }
+  .popup { right: 14px; bottom: 14px; width: 210px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .pub, .pub::after, .popup { transition: none; }
+}
+</style>
+</head>
+<body>
+<header class="wrap top">
+  <a class="brand" href="#"><img src="icon.png" alt="">RustNgo</a>
+  <nav aria-label="Sections">
+    <a href="#fonctions">Fonctions</a>
+    <a href="#securite">Sécurité</a>
+    <a href="#installer">Installer</a>
+    <a href="#code">Code source</a>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h1>Le navigateur léger qui fait le ménage.</h1>
+    <div>
+      <p class="lead">RustNgo bloque les pubs et les pisteurs, passe un onglet en navigation privée d'un raccourci et nettoie votre PC. Écrit en Rust, pensé pour les ordinateurs modestes.</p>
+      <div class="actions">
+        <a class="btn primaire" href="https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+          Télécharger pour Windows
+        </a>
+        <a class="btn second" href="https://github.com/Ardiiigamer/RustNgo">Voir le code sur GitHub</a>
+      </div>
+      <p class="petit">Gratuit et open source (licence MIT), pour Windows 10 et 11.</p>
+    </div>
+  </div>
+
+  <div class="wrap ecran">
+    <div class="fenetre" role="img" aria-label="Aperçu de RustNgo : les publicités d'une page d'actualités disparaissent et le bouclier compte les éléments bloqués.">
+      <div class="onglets">
+        <div class="onglet actif"><i></i>Actualités du jour</div>
+        <div class="onglet"><i></i>Recette du gratin</div>
+        <div class="onglet"><i></i>Météo de la semaine</div>
+      </div>
+      <div class="barre">
+        <span class="rond"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></span>
+        <span class="rond masque"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></span>
+        <span class="adresse"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>https://actu.exemple.fr/la-une</span></span>
+        <span class="rond bouclier"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.4-3 7.7-7 9-4-1.3-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="compteur" id="compteur">0</span></span>
+        <span class="rond masque"><svg viewBox="0 0 24 24"><path d="M3 10h18"/><path d="M6 10l2-5h8l2 5"/><circle cx="7.5" cy="15.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/><path d="M10 15.5h4"/></svg></span>
+        <span class="rond masque"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg></span>
+        <span class="rond masque"><svg viewBox="0 0 24 24"><path d="M14 4l6 6"/><path d="M12.5 5.5l6 6-6.5 6.5a3 3 0 0 1-4.2 0l-1.8-1.8a3 3 0 0 1 0-4.2z"/><path d="M5 21h6"/></svg></span>
+      </div>
+      <div class="page">
+        <div class="article">
+          <div class="pub banniere" data-n="4"><b>Bannière publicitaire</b></div>
+          <h3>La ville inaugure sa nouvelle piste cyclable le long de la Saône</h3>
+          <div class="ligne"></div><div class="ligne d"></div><div class="ligne"></div><div class="ligne c"></div>
+          <div class="pub etroite" data-n="3"><b>Vidéo sponsorisée</b></div>
+          <div class="ligne d"></div><div class="ligne"></div><div class="ligne c"></div>
+        </div>
+        <aside>
+          <div class="pub carre" data-n="9"><b>Publicité</b></div>
+          <div class="pub carre" data-n="12"><b>Partenaire</b></div>
+        </aside>
+        <div class="popup" id="popup" data-n="9">
+          <strong>(+1) nouvelle vidéo</strong>
+          Une fenêtre surgissante comme on en voit sur les sites de streaming.
+          <div class="faux">OK</div>
+        </div>
+      </div>
+    </div>
+    <p class="legende"><span class="point"></span>Pubs, pisteurs et fenêtres surgissantes disparaissent avant d'avoir pu s'afficher. Le bouclier les compte.</p>
+  </div>
+
+  <section id="fonctions">
+    <div class="wrap">
+      <h2>Ce que fait RustNgo</h2>
+      <p class="intro">Les outils sont dans la barre, à un clic : pas d'extension à chercher, rien à configurer pour commencer.</p>
+      <div class="fonctions">
+        <div class="fonction">
+          <span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.4-3 7.7-7 9-4-1.3-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+          <div><h3>Bloqueur de pubs et de pisteurs</h3><p>Listes EasyList, EasyPrivacy, Liste FR et uBlock, plus un filtre réseau qui coupe les régies avant même la connexion. Désactivable site par site.</p></div>
+        </div>
+        <div class="fonction">
+          <span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/><path d="M10 13l4 4"/><path d="M14 13l-4 4"/></svg></span>
+          <div><h3>Fenêtres surgissantes bloquées</h3><p>Y compris dans les lecteurs vidéo intégrés, où chaque clic sur la barre de lecture ouvrait un onglet publicitaire.</p></div>
+        </div>
+        <div class="fonction">
+          <span class="ic"><svg viewBox="0 0 24 24"><path d="M3 10h18"/><path d="M6 10l2-5h8l2 5"/><circle cx="7.5" cy="15.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/><path d="M10 15.5h4"/></svg></span>
+          <div><h3>Navigation privée dans le même onglet</h3><p><kbd>Ctrl</kbd> + <kbd>Maj</kbd> + <kbd>N</kbd> et l'onglet passe en privé, sans ouvrir de nouvelle fenêtre. Rien n'est gardé à la fermeture.</p></div>
+        </div>
+        <div class="fonction">
+          <span class="ic"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg></span>
+          <div><h3>Téléchargements qui se rangent</h3><p>Les fichiers récupérés en navigation privée sont effacés à la fermeture, les anciens partent à la corbeille en un clic.</p></div>
+        </div>
+        <div class="fonction">
+          <span class="ic"><svg viewBox="0 0 24 24"><path d="M14 4l6 6"/><path d="M12.5 5.5l6 6-6.5 6.5a3 3 0 0 1-4.2 0l-1.8-1.8a3 3 0 0 1 0-4.2z"/><path d="M5 21h6"/></svg></span>
+          <div><h3>Nettoyage et réglages du PC</h3><p>Fichiers temporaires, caches, programmes lancés au démarrage, mode d'alimentation : l'essentiel d'un utilitaire de nettoyage, intégré au navigateur.</p></div>
+        </div>
+        <div class="fonction">
+          <span class="ic"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+          <div><h3>Alerte de sécurité des sites</h3><p>Le cadenas vire à l'orange ou au rouge quand un site affiche une erreur de base de données, utilise des bibliothèques à failles connues ou demande un mot de passe sans chiffrement.</p></div>
+        </div>
+        <div class="fonction">
+          <span class="ic"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></span>
+          <div><h3>Favoris et historique importés</h3><p>Récupérez en un clic vos favoris et votre historique depuis Chrome, Edge, Brave ou Vivaldi.</p></div>
+        </div>
+        <div class="fonction">
+          <span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8"/><path d="M8 12h5"/></svg></span>
+          <div><h3>Assistant IA, sous votre contrôle</h3><p>Option désactivée par défaut : l'assistant Claude peut lire une page ou agir dans le navigateur, avec votre accord à chaque action. Les onglets privés et les sites bancaires lui restent fermés.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Léger, même sur un petit portable</h2>
+      <p class="intro">RustNgo s'appuie sur le moteur d'Edge déjà présent dans Windows : rien de lourd à télécharger en plus, et les onglets oubliés se mettent en veille.</p>
+      <div class="leger">
+        <div><strong>6 Mo</strong><p>pour le programme, moteur de blocage compris.</p></div>
+        <div><strong>2,4 µs</strong><p>pour vérifier une adresse contre les listes de filtres.</p></div>
+        <div><strong>5 min</strong><p>avant qu'un onglet inactif soit mis en veille pour libérer la mémoire (réglable).</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="securite">
+    <div class="wrap">
+      <h2>Prévenu quand un site est mal protégé</h2>
+      <p class="intro">Chaque page est examinée en silence. Si elle montre des signes de faille, RustNgo vous le dit avant que vous ne tapiez un mot de passe.</p>
+      <div class="alerte" role="img" aria-label="Exemple de bandeau d'alerte de RustNgo">
+        <span>⚠ Faille détectée sur boutique.exemple : erreur de base de données affichée (MySQL). Évitez d'y saisir mot de passe ou carte bancaire.</span>
+        <em>Fermer</em><em>Ne plus avertir pour ce site</em><em class="voir">Voir le détail</em>
+      </div>
+      <div class="niveaux">
+        <div class="niveau rouge"><h3>Rouge : faille grave</h3><p>Erreur SQL affichée, mot de passe demandé sans chiffrement, site en mode débogage, configuration du serveur exposée.</p></div>
+        <div class="niveau orange"><h3>Orange : points faibles</h3><p>Bibliothèques avec failles connues (CVE), logiciel serveur en fin de vie, cookie de session mal protégé.</p></div>
+        <div class="niveau vert"><h3>Cadenas normal</h3><p>Rien de suspect dans ce que le site affiche. Le détail reste consultable dans le bouclier.</p></div>
+      </div>
+      <p class="note">L'analyse est passive : RustNgo lit uniquement ce que le site envoie de lui-même et n'envoie aucun test au site. Elle repère des signes, sans pouvoir garantir qu'un site est sûr.</p>
+    </div>
+  </section>
+
+  <section id="installer">
+    <div class="wrap">
+      <h2>Installer en trois étapes</h2>
+      <p class="intro">Pas d'installateur : RustNgo tient dans un dossier.</p>
+      <ol class="etapes">
+        <li><h3>Téléchargez</h3><p>Récupérez <a href="https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip">RustNgo-windows-x64.zip</a> (dernière version).</p></li>
+        <li><h3>Extrayez</h3><p>Clic droit sur le fichier puis « Extraire tout ». Gardez les trois fichiers ensemble dans un dossier de votre disque.</p></li>
+        <li><h3>Lancez</h3><p>Double-cliquez sur RustNgo.exe. Si Windows affiche « Windows a protégé votre ordinateur », choisissez « Informations complémentaires » puis « Exécuter quand même » : le programme n'est pas encore signé.</p></li>
+      </ol>
+      <p class="note">Pour passer à une nouvelle version, remplacez les fichiers du dossier : vos réglages, favoris et historique sont conservés à part. Le moteur WebView2 est déjà présent sur Windows 10 et 11 ; s'il manquait, <a href="https://developer.microsoft.com/microsoft-edge/webview2/">Microsoft le propose gratuitement</a>.</p>
+    </div>
+  </section>
+
+  <section id="code">
+    <div class="wrap source">
+      <div>
+        <h2>Ouvert, du premier au dernier fichier</h2>
+        <p class="intro">Le code de RustNgo est publié sous licence MIT : lisez-le, compilez-le vous-même, proposez des améliorations.</p>
+        <a class="btn second" href="https://github.com/Ardiiigamer/RustNgo">Le dépôt sur GitHub</a>
+        <ul class="plateformes">
+          <li><span>Windows 10 et 11</span><span class="etat ok">Disponible</span></li>
+          <li><span>Linux</span><span class="etat">En préparation</span></li>
+          <li><span>Android</span><span class="etat">En préparation</span></li>
+        </ul>
+      </div>
+      <pre><span class="c"># Compiler RustNgo (Linux ou WSL, avec mingw-w64)</span>
+git clone https://github.com/Ardiiigamer/RustNgo
+cd RustNgo
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
+
+<span class="c"># Lancer les tests</span>
+cargo test --lib</pre>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>RustNgo, projet indépendant créé par Ardiiigamer. Licence MIT.</span>
+    <span>Utilise le moteur Microsoft Edge WebView2 et la bibliothèque de blocage adblock-rust de Brave.</span>
+  </div>
+</footer>
+
+<script>
+// Le seul mouvement de la page : les pubs de l'aperçu disparaissent une à une.
+(() => {
+  const compteur = document.getElementById('compteur');
+  const pubs = [...document.querySelectorAll('.pub'), document.getElementById('popup')];
+  const calme = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let total = 0;
+  const ajoute = (n) => {
+    const cible = total + n;
+    if (calme) { total = cible; compteur.textContent = total; return; }
+    const pas = () => { if (total < cible) { total++; compteur.textContent = total; setTimeout(pas, 28); } };
+    pas();
+  };
+  if (calme) {
+    pubs.forEach((p) => { p.classList.add('partie'); ajoute(Number(p.dataset.n || 1)); });
+    return;
+  }
+  const lancer = () => {
+    pubs.forEach((p, i) => {
+      setTimeout(() => {
+        if (p.id !== 'popup') p.classList.add('vue');
+        setTimeout(() => { p.classList.add('partie'); ajoute(Number(p.dataset.n || 1)); }, p.id === 'popup' ? 0 : 380);
+      }, 900 + i * 520);
+    });
+  };
+  const fen = document.querySelector('.fenetre');
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) { io.disconnect(); lancer(); } }, { threshold: 0.45 });
+    io.observe(fen);
+  } else {
+    lancer();
+  }
+})();
+</script>
+</body>
+</html>

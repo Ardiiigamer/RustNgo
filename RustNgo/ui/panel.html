@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+:root{--bg:#f8f9fb;--card:#fff;--text:#1d2128;--muted:#5f6875;--accent:#2563eb;--border:#dde2ea;--danger:#dc2626;--ok:#16a34a;--field:#eef1f5}
+@media (prefers-color-scheme: dark){:root{--bg:#22252b;--card:#2a2d34;--text:#e8eaed;--muted:#9aa1ab;--accent:#7aa7ff;--border:#3a3e47;--danger:#f87171;--ok:#4ade80;--field:#1c1e23}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:13px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;border-left:1px solid var(--border);min-height:100%}
+header{position:sticky;top:0;z-index:2;background:var(--bg);display:flex;align-items:center;padding:12px 12px 8px 16px;gap:8px}
+h1{font-size:16px;font-weight:600;margin:0;flex:1}
+h2{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:18px 0 8px}
+main{padding:0 16px 24px}
+button{font:inherit;height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{color:var(--danger)}
+button.danger.confirm{background:var(--danger);border-color:var(--danger);color:#fff}
+button.small{height:26px;padding:0 9px;font-size:12px}
+button:disabled{opacity:.45;cursor:default}
+.x{width:30px;padding:0;border:0;background:transparent;font-size:18px;color:var(--muted)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px;margin:8px 0}
+.note{color:var(--muted);font-size:12px;line-height:1.45;margin:6px 0}
+select,input[type=text],input[type=search],textarea{font:inherit;color:var(--text);background:var(--field);border:1px solid var(--border);border-radius:8px;height:30px;padding:0 8px;max-width:100%}
+textarea{height:80px;padding:6px 8px;width:100%;resize:vertical}
+input[type=search]{width:100%;height:34px;padding:0 12px}
+label.chk{display:flex;gap:10px;align-items:flex-start;padding:7px 0;cursor:pointer;line-height:1.35}
+label.chk input{margin-top:2px;accent-color:var(--accent);width:16px;height:16px;flex:none}
+.field{padding:6px 0}
+.field > span{display:block;margin-bottom:5px}
+.field select,.field input[type=text]{width:100%}
+.item{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border)}
+.item:last-child{border-bottom:0}
+.item .body{flex:1;min-width:0}
+.item .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .sub{color:var(--muted);font-size:12px;margin-top:2px}
+.item .acts{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:6px;background:#ede9fe;color:#5b21b6;margin-left:6px;vertical-align:1px}
+.bar{height:5px;border-radius:3px;background:var(--field);overflow:hidden;margin-top:6px}
+.bar > i{display:block;height:100%;background:var(--accent);width:0}
+.h-item{display:flex;align-items:center;gap:10px;padding:7px 6px;border-radius:8px;cursor:pointer}
+.h-item:hover{background:var(--field)}
+.h-item .time{color:var(--muted);font-size:12px;width:38px;flex:none}
+.h-item .t{flex:1;min-width:0}
+.h-item .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.h-item .t .u{color:var(--muted);font-size:12px}
+.h-item .del{opacity:0;border:0;background:transparent;color:var(--muted);height:24px;width:24px;padding:0}
+.h-item:hover .del{opacity:1}
+.day{font-weight:600;margin:14px 0 4px;color:var(--muted);font-size:12px}
+.big{display:flex;align-items:center;gap:12px}
+.big .num{font-size:28px;font-weight:700}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0}
+.switch .lbl{flex:1}
+.switch .lbl small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.tg{position:relative;width:40px;height:22px;flex:none}
+.tg input{opacity:0;width:0;height:0}
+.tg i{position:absolute;inset:0;border-radius:11px;background:#9aa1ab;transition:.15s;cursor:pointer}
+.tg i:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;border-radius:50%;background:#fff;transition:.15s}
+.tg input:checked + i{background:var(--accent)}
+.tg input:checked + i:before{transform:translateX(18px)}
+.meter{height:8px;border-radius:4px;background:var(--field);overflow:hidden;margin:6px 0 2px}
+.meter > i{display:block;height:100%;background:var(--accent)}
+.meter.hot > i{background:#f59e0b}
+.cat{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border)}
+.cat:last-child{border-bottom:0}
+.cat .sz{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.admin{font-size:11px;color:#b45309;margin-left:4px}
+.ok{color:var(--ok)}
+.err{color:var(--danger)}
+.tabs{display:flex;gap:4px;margin:4px 0 8px;background:var(--field);padding:3px;border-radius:10px}
+.tabs button{flex:1;border:0;background:transparent;height:28px}
+.tabs button.on{background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+code,pre{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px}
+pre{background:var(--field);padding:10px;border-radius:8px;white-space:pre-wrap;word-break:break-all;user-select:text;margin:6px 0}
+.log{font-size:12px;border-bottom:1px solid var(--border);padding:6px 0}
+.empty{color:var(--muted);text-align:center;padding:30px 0}
+.sec .verdict{font-weight:600;font-size:15px;margin-bottom:6px}
+.sec .verdict.good{color:#1e8e3e}.sec .verdict.warn{color:#c26401}.sec .verdict.bad{color:#d93025}
+.finding{border-left:3px solid var(--line,#ccc);padding:6px 0 6px 10px;margin:8px 0}
+.finding.lv3{border-color:#d93025}.finding.lv2{border-color:#e8710a}.finding.lv1{border-color:#f9ab00}.finding.lv0{border-color:#9aa0a6}
+.finding .pill{display:inline-block;font-size:11px;padding:1px 6px;border-radius:8px;background:rgba(127,127,127,.15)}
+.finding.lv3 .pill{background:#fce8e6;color:#c5221f}.finding.lv2 .pill{background:#feefe3;color:#b06000}
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><button class="x" id="close" title="Fermer (Échap)">✕</button></header>
+<main id="main"></main>
+<script>
+'use strict';
+window.addEventListener('error', (e) => { try { window.ipc.postMessage(JSON.stringify({ t: 'jsError', m: String(e.message) + ' @' + e.lineno })); } catch (x) {} });
+const $ = (id) => document.getElementById(id);
+const send = (o) => window.ipc.postMessage(JSON.stringify(o));
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const size = (b) => { if (!b) return '0 o'; const u = ['o', 'Ko', 'Mo', 'Go', 'To']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(1).replace('.', ',') : b) + ' ' + u[i]; };
+const ago = (ms) => { const s = (Date.now() - ms) / 1000; if (s < 60) return "à l'instant"; if (s < 3600) return 'il y a ' + Math.floor(s / 60) + ' min'; if (s < 86400) return 'il y a ' + Math.floor(s / 3600) + ' h'; return 'il y a ' + Math.floor(s / 86400) + ' j'; };
+const TITLES = { bookmarks: 'Favoris', downloads: 'Téléchargements', history: 'Historique', shield: 'Bloqueur et cookies', settings: 'Réglages', system: 'Nettoyage et optimisation', claude: 'Accès Claude' };
+let KIND = '', D = {};
+$('close').onclick = () => send({ t: 'close' });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ t: 'close' }); });
+
+// Boutons à double confirmation
+function confirmBtn(btn, label, action) {
+  if (btn.classList.contains('confirm')) { action(); return; }
+  btn.classList.add('confirm');
+  const old = btn.textContent;
+  btn.textContent = label;
+  setTimeout(() => { btn.classList.remove('confirm'); btn.textContent = old; }, 3500);
+}
+
+function P(kind, data) {
+  const first = kind !== KIND;
+  KIND = kind; D = data;
+  $('title').textContent = TITLES[kind] || '';
+  const r = R[kind];
+  try { if (r) r(first); } catch (e) { try { window.ipc.postMessage(JSON.stringify({ t: 'jsError', m: kind + ': ' + e.message })); } catch (x) {} }
+}
+
+const R = {};
+
+// ------------------------------------------------------------ Téléchargements
+R.downloads = () => {
+  const st = { progress: 'En cours', done: 'Terminé', failed: 'Échec', cancelled: 'Annulé', deleted: 'Fichier supprimé' };
+  let h = `<div class="card"><div class="row"><button data-a="dlFolder">Ouvrir le dossier</button></div>
+    <div class="row"><select id="cleanSel"><option value="7">Fichiers de plus de 7 jours</option><option value="30">Fichiers de plus de 30 jours</option><option value="0">Tous les fichiers terminés</option></select>
+    <button class="danger" id="cleanBtn">Nettoyer</button></div>
+    <p class="note">Le nettoyage ne touche qu'aux fichiers téléchargés avec RustNgo${D.recycle ? ', qui partent dans la Corbeille' : ', supprimés définitivement'}. Les téléchargements faits en navigation privée sont effacés à la fin de la session privée, sauf si tu cliques sur « Garder ».</p></div>`;
+  if (!D.items.length) h += '<div class="empty">Aucun téléchargement</div>';
+  h += '<div class="card" style="padding:0 12px">';
+  for (const d of D.items) {
+    const pct = d.total ? Math.min(100, (d.received / d.total) * 100) : 0;
+    let sub = st[d.state] || d.state;
+    if (d.state === 'progress') sub += ' — ' + size(d.received) + (d.total ? ' / ' + size(d.total) : '');
+    else if (d.state === 'done') sub += ' — ' + size(d.total || d.received) + ' · ' + ago(d.finished || d.started);
+    let acts = '';
+    if (d.state === 'progress') acts += `<button class="small" data-a="dlCancel" data-id="${d.id}">Annuler</button>`;
+    if (d.state === 'done') acts += `<button class="small primary" data-a="dlOpen" data-id="${d.id}">Ouvrir</button><button class="small" data-a="dlShow" data-id="${d.id}">Afficher dans le dossier</button><button class="small danger" data-a="dlDelete" data-id="${d.id}">Supprimer le fichier</button>`;
+    if (d.private && !d.keep && d.state !== 'deleted') acts += `<button class="small" data-a="dlKeep" data-id="${d.id}">Garder</button>`;
+    if (d.state !== 'progress') acts += `<button class="small" data-a="dlForget" data-id="${d.id}">Retirer de la liste</button>`;
+    h += `<div class="item"><div class="body"><div class="name" title="${esc(d.path)}">${esc(d.name)}${d.private ? '<span class="tag">privé</span>' : ''}</div>
+      <div class="sub">${esc(sub)}</div>${d.state === 'progress' ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}<div class="acts">${acts}</div></div></div>`;
+  }
+  h += '</div>';
+  $('main').innerHTML = h;
+  $('cleanBtn').onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => send({ t: 'dlClean', days: +$('cleanSel').value }));
+};
+
+// ------------------------------------------------------------ Favoris
+let BMQ = '';
+R.bookmarks = (first) => {
+  if (first) {
+    $('main').innerHTML = `<input type="search" id="bq" placeholder="Rechercher dans les favoris"><div id="imp"></div><div id="bl"></div>`;
+    $('bq').addEventListener('input', () => { BMQ = $('bq').value.toLowerCase(); R.bookmarks(false); });
+  }
+  let im = '<div class="card"><b>Importer favoris et historique</b>';
+  if (D.browsers.length) {
+    im += '<div class="row">' + D.browsers.map((b) => `<button class="${D.busy ? '' : 'primary'}" data-imp="${esc(b)}" ${D.busy ? 'disabled' : ''}>${esc(b)}</button>`).join('') + '</div>';
+    im += '<p class="note">Ferme ce navigateur avant l\'import (il verrouille son historique). Les doublons sont ignorés : tu peux relancer l\'import sans risque.</p>';
+  } else im += '<p class="note">Aucun autre navigateur trouvé sur ce PC.</p>';
+  if (D.message) im += `<p class="note"><b>${esc(D.message)}</b></p>`;
+  im += '</div>';
+  $('imp').innerHTML = im;
+  for (const b of document.querySelectorAll('[data-imp]')) b.onclick = () => send({ t: 'import', browser: b.dataset.imp });
+  const items = D.items.filter((x) => !BMQ || (x.title + ' ' + x.url).toLowerCase().includes(BMQ));
+  const groups = {};
+  for (const x of items) (groups[x.folder || 'Mes favoris'] = groups[x.folder || 'Mes favoris'] || []).push(x);
+  let h = '';
+  for (const [folder, list] of Object.entries(groups)) {
+    h += `<div class="day">${esc(folder)} (${list.length})</div>`;
+    for (const x of list) {
+      let host = ''; try { host = new URL(x.url).hostname.replace(/^www\./, ''); } catch (e) {}
+      h += `<div class="h-item" data-url="${esc(x.url)}"><span class="t"><div>${esc(x.title || x.url)}</div><div class="u">${esc(host)}</div></span>
+        <button class="del" data-a="bmDel" data-url="${esc(x.url)}" title="Retirer des favoris">✕</button></div>`;
+    }
+  }
+  if (!items.length) h = `<div class="empty">${D.items.length ? 'Aucun résultat' : 'Aucun favori pour le moment. Clique sur l\'étoile ☆ dans la barre d\'adresse (ou Ctrl+D).'}</div>`;
+  $('bl').innerHTML = h;
+};
+
+// ------------------------------------------------------------ Historique
+R.history = (first) => {
+  if (first) {
+    $('main').innerHTML = `<input type="search" id="q" placeholder="Rechercher dans l'historique">
+      <div class="card"><div class="row" style="justify-content:space-between"><b>Effacer les données</b></div>
+      <div class="row"><select id="range"><option value="hour">Dernière heure</option><option value="day">Dernières 24 heures</option><option value="week">7 derniers jours</option><option value="all">Depuis toujours</option></select></div>
+      <label class="chk"><input type="checkbox" id="c-history" checked>Historique</label>
+      <label class="chk"><input type="checkbox" id="c-cache" checked>Images et fichiers en cache</label>
+      <label class="chk"><input type="checkbox" id="c-cookies">Cookies et données des sites (te déconnecte des sites)</label>
+      <label class="chk"><input type="checkbox" id="c-dl">Liste des téléchargements (les fichiers restent)</label>
+      <div class="row"><button class="danger" id="clearBtn">Effacer</button><span id="clearMsg" class="note"></span></div></div>
+      <div id="list"></div>`;
+    let tm = null;
+    $('q').addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => send({ t: 'histQuery', q: $('q').value }), 150); });
+    $('clearBtn').onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => send({ t: 'clearData', range: $('range').value, history: $('c-history').checked, cache: $('c-cache').checked, cookies: $('c-cookies').checked, downloads: $('c-dl').checked }));
+    $('q').focus();
+  }
+  if (D.message) $('clearMsg').textContent = D.message;
+  let h = '', day = '';
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  for (const e of D.items) {
+    const d = new Date(e.ts);
+    const dd = new Date(e.ts); dd.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - dd) / 86400000);
+    const label = diff === 0 ? "Aujourd'hui" : diff === 1 ? 'Hier' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (label !== day) { h += `<div class="day">${esc(label)}</div>`; day = label; }
+    let host = ''; try { host = new URL(e.url).hostname.replace(/^www\./, ''); } catch (x) {}
+    h += `<div class="h-item" data-url="${esc(e.url)}"><span class="time">${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+      <span class="t"><div>${esc(e.title || e.url)}</div><div class="u">${esc(host)}</div></span>
+      <button class="del" data-a="histDel" data-url="${esc(e.url)}" data-ts="${e.ts}" title="Supprimer">✕</button></div>`;
+  }
+  if (!D.items.length) h = `<div class="empty">${D.sessionOnly ? "L'historique est en mode « session seulement » : rien n'est enregistré sur le disque." : 'Aucun résultat'}</div>`;
+  $('list').innerHTML = h;
+};
+
+// ------------------------------------------------------------ Bouclier
+function sw(id, label, small, checked, disabled) {
+  return `<div class="switch"><div class="lbl">${label}${small ? `<small>${small}</small>` : ''}</div><label class="tg"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}><i></i></label></div>`;
+}
+R.shield = () => {
+  const s = D;
+  let h = '';
+  if (s.host && s.secOn) {
+    const L = s.security || [];
+    const top = L.reduce((m, f) => Math.max(m, f.level), 0);
+    const verdict = !s.secChecked ? ['Analyse en cours…', ''] : top >= 3 ? ['Failles importantes détectées', 'bad'] : top === 2 ? ['Points faibles détectés', 'warn'] : top === 1 ? ['Quelques points à surveiller', 'warn'] : ['Aucune faille visible', 'good'];
+    h += `<h2>Sécurité du site</h2><div class="card sec"><div class="verdict ${verdict[1]}">${verdict[0]}</div>`;
+    h += '<p class="note">Analyse passive : RustNgo lit seulement ce que le site affiche (logiciels périmés, erreurs de base de données, données envoyées sans chiffrement…). Aucun test n\'est envoyé au site.</p>';
+    for (const f of L) h += `<div class="finding lv${f.level}"><div><span class="pill">${esc(f.name)}</span> <b>${esc(f.title)}</b></div><div class="note">${esc(f.detail)}</div></div>`;
+    if (s.secIgnored) h += `<div class="row"><span class="note">Alertes masquées pour ce site.</span><button class="small" id="secUnignore">Réactiver</button></div>`;
+    h += '</div>';
+  }
+  h += `<div class="card"><div class="big"><div class="num">${s.blockedPage}</div><div>éléments bloqués sur cette page<br><span class="note">${s.blockedTotal.toLocaleString('fr-FR')} depuis le lancement</span></div></div>`;
+  if (s.host) h += sw('siteOn', `Bloqueur actif sur <b>${esc(s.host)}</b>`, s.adblock ? 'Désactive-le ici si le site ne fonctionne pas bien.' : 'Le bloqueur est coupé partout.', s.adblock && !s.siteAllowed, !s.adblock);
+  if (s.host && !s.private) h += sw('trust', `Site de confiance`, 'Ses cookies sont conservés quand on efface les cookies à la fermeture (tu restes connecté).', s.trusted);
+  h += `</div><div class="card">`;
+  h += sw('adblock_enabled', 'Bloquer les pubs et les pisteurs', 'Partout, sauf sur les sites que tu exclus.', s.adblock);
+  h += sw('adblock_youtube', 'Module anti-pubs YouTube', '', s.youtube);
+  h += sw('hide_cookie_banners', 'Masquer les bandeaux cookies', 'Sans réponse de ta part, le site n\'a pas ton accord pour te pister.', s.cookieBanners);
+  h += `<div class="field"><span>Protection anti-pistage</span><select id="tracking"><option value="balanced">Équilibrée (recommandée)</option><option value="strict">Stricte (peut gêner certains sites)</option><option value="off">Désactivée</option></select></div>`;
+  h += sw('clear_cookies_on_exit', 'Supprimer les cookies à la fermeture', 'Sauf ceux des sites de confiance.', s.clearCookies);
+  h += `</div><div class="card"><div class="note">${esc(s.lists)}</div><div class="row"><button id="upd">Mettre à jour les listes</button></div></div>`;
+  if (s.netMode) {
+    h += `<h2>Filtre réseau</h2><div class="card"><p class="note">Mode ${esc(s.netMode)} — ${Number(s.netBlocked || 0).toLocaleString('fr-FR')} connexions publicitaires coupées avant même d'être ouvertes.</p>`;
+    const r = s.netRecent || [];
+    h += r.length ? `<div class="note">Derniers domaines coupés : ${r.map(esc).join(', ')}</div>` : '<div class="note">Aucune pour le moment.</div>';
+    h += '</div>';
+  }
+  if (s.host) {
+    h += `<h2>Sites tiers contactés par cette page</h2><div class="card"><p class="note">${s.seen} requêtes vérifiées. Une pub ou un pop-up passe encore ? Bloque le domaine suspect (souvent un nom bizarre, ex. « xqzvbrtf.net »).</p>`;
+    if (!s.domains.length) h += '<div class="note">Aucun site tiers pour le moment.</div>';
+    for (const d of s.domains) {
+      const all = d.blocked >= d.n && !d.user;
+      h += `<div class="cat"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><b>${esc(d.host)}</b><br><span class="note">${d.n} requête${d.n > 1 ? 's' : ''}${d.blocked ? ' · ' + d.blocked + ' bloquée' + (d.blocked > 1 ? 's' : '') : ''}</span></span>
+        <span class="sz">${all ? '<span class="ok">bloqué ✓</span>' : `<button class="small ${d.user ? '' : 'danger'}" data-block="${esc(d.host)}" data-on="${d.user ? 0 : 1}">${d.user ? 'Débloquer' : 'Bloquer'}</button>`}</span></div>`;
+    }
+    h += '</div>';
+  }
+  $('main').innerHTML = h;
+  for (const b of document.querySelectorAll('[data-block]')) b.onclick = () => { b.disabled = true; send({ t: 'blockDomain', host: b.dataset.block, on: b.dataset.on === '1' }); };
+  $('tracking').value = s.tracking;
+  if ($('secUnignore')) $('secUnignore').onclick = () => send({ t: 'secUnignore' });
+  const on = (id, f) => { const e = $(id); if (e) e.onchange = f; };
+  on('siteOn', (e) => send({ t: 'siteAllow', allow: !e.target.checked }));
+  on('trust', (e) => send({ t: 'siteTrust', trust: e.target.checked }));
+  for (const k of ['adblock_enabled', 'adblock_youtube', 'hide_cookie_banners', 'clear_cookies_on_exit']) on(k, (e) => send({ t: 'set', key: k, value: e.target.checked }));
+  on('tracking', (e) => send({ t: 'set', key: 'tracking_prevention', value: e.target.value }));
+  $('upd').onclick = (e) => { e.target.disabled = true; e.target.textContent = 'Mise à jour…'; send({ t: 'updateLists' }); };
+};
+
+// ------------------------------------------------------------ Réglages
+const SCHEMA = [
+  ['Général', [
+    ['search_engine', 'select', 'Moteur de recherche', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo'], ['qwant', 'Qwant'], ['bing', 'Bing'], ['ecosia', 'Ecosia'], ['brave', 'Brave Search']]],
+    ['homepage', 'text', "Page d'accueil"],
+    ['restore_session', 'check', 'Rouvrir les onglets au démarrage'],
+  ]],
+  ['Performances', [
+    ['suspend_after_min', 'select', 'Mettre en veille les onglets inactifs après', [[1, '1 min'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [0, 'Jamais']]],
+    ['discard_after_min', 'select', 'Libérer la mémoire des onglets inactifs après', [[15, '15 min'], [30, '30 min'], [60, '1 h'], [180, '3 h'], [0, 'Jamais']]],
+    ['cache_max_mb', 'select', 'Taille maximale du cache (au prochain démarrage)', [[100, '100 Mo'], [250, '250 Mo'], [500, '500 Mo'], [1000, '1 Go'], [0, 'Automatique']]],
+  ]],
+  ['Confidentialité et cookies', [
+    ['tracking_prevention', 'select', 'Protection anti-pistage', [['balanced', 'Équilibrée (recommandée)'], ['strict', 'Stricte'], ['off', 'Désactivée']]],
+    ['hide_cookie_banners', 'check', 'Masquer les bandeaux « Accepter les cookies »'],
+    ['history_days', 'select', "Conserver l'historique", [[0, 'Session seulement (rien sur le disque)'], [1, '1 jour'], [7, '7 jours'], [30, '30 jours'], [90, '90 jours'], [-1, 'Toujours']]],
+    ['clear_cookies_on_exit', 'check', 'Supprimer les cookies à la fermeture, sauf sites de confiance'],
+    ['trusted_sites', 'list', 'Sites de confiance (un par ligne, ex. : google.com)'],
+    ['clear_cache_on_exit', 'check', 'Vider le cache à la fermeture'],
+  ]],
+  ['Téléchargements', [
+    ['downloads_clean_days', 'select', 'Nettoyer automatiquement les fichiers téléchargés', [[0, 'Jamais'], [1, 'Après 1 jour'], [7, 'Après 7 jours'], [30, 'Après 30 jours']]],
+    ['private_downloads_delete', 'check', 'Effacer les téléchargements privés à la fin de la session privée'],
+    ['use_recycle_bin', 'check', 'Envoyer à la Corbeille plutôt que supprimer définitivement'],
+  ]],
+  ['Bloqueur', [
+    ['adblock_enabled', 'check', 'Bloquer les pubs et les pisteurs'],
+    ['adblock_youtube', 'check', 'Module anti-pubs YouTube'],
+    ['adblock_images', 'check', 'Filtrer aussi les images, vidéos et polices (plus complet, un peu plus lent)'],
+    ['security_checks', 'check', 'Analyser la sécurité des sites et avertir en cas de faille'],
+    ['adblock_allowlist', 'list', 'Sites où le bloqueur est désactivé'],
+  ]],
+];
+R.settings = (first) => {
+  const s = D.settings;
+  if (!first) { return; }
+  let h = '';
+  for (const [title, fields] of SCHEMA) {
+    h += `<h2>${title}</h2><div class="card">`;
+    for (const [k, type, label, opts] of fields) {
+      if (type === 'check') h += `<label class="chk"><input type="checkbox" data-k="${k}" ${s[k] ? 'checked' : ''}>${esc(label)}</label>`;
+      else if (type === 'select') h += `<div class="field"><span>${esc(label)}</span><select data-k="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(s[k]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+      else if (type === 'text') h += `<div class="field"><span>${esc(label)}</span><input type="text" data-k="${k}" value="${esc(s[k])}"></div>`;
+      else if (type === 'list') h += `<div class="field"><span>${esc(label)}</span><textarea data-k="${k}" spellcheck="false">${esc((s[k] || []).join('\n'))}</textarea></div>`;
+    }
+    h += '</div>';
+  }
+  h += `<p class="note">RustNgo ${esc(D.version)} · moteur Edge WebView2 ${esc(D.engine)}<br>Données : <code>${esc(D.dataDir)}</code></p>`;
+  $('main').innerHTML = h;
+  for (const el of document.querySelectorAll('[data-k]')) {
+    el.addEventListener('change', () => {
+      const k = el.dataset.k;
+      let v;
+      if (el.type === 'checkbox') v = el.checked;
+      else if (el.tagName === 'TEXTAREA') v = el.value.split('\n').map((x) => x.trim()).filter(Boolean);
+      else if (typeof s[k] === 'number') v = Number(el.value);
+      else v = el.value;
+      s[k] = v;
+      send({ t: 'set', key: k, value: v });
+    });
+  }
+};
+
+// ------------------------------------------------------------ Système
+R.system = (first) => { if (window.RS) window.RS(first); else $('main').innerHTML = '<div class="empty">Module en préparation.</div>'; };
+// ------------------------------------------------------------ Claude
+R.claude = (first) => { if (window.RC) window.RC(first); else $('main').innerHTML = '<div class="empty">Module en préparation.</div>'; };
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-a]');
+  if (b) {
+    e.stopPropagation();
+    const o = { t: b.dataset.a };
+    if (b.dataset.id) o.id = +b.dataset.id;
+    if (b.dataset.url) o.url = b.dataset.url;
+    if (b.dataset.ts) o.ts = +b.dataset.ts;
+    if (b.dataset.v) o.v = b.dataset.v;
+    if (b.classList.contains('danger') && b.dataset.a !== 'histDel' && b.dataset.confirm !== 'no') { confirmBtn(b, 'Confirmer ?', () => send(o)); return; }
+    send(o);
+    return;
+  }
+  const hi = e.target.closest('.h-item');
+  if (hi) send({ t: 'open', url: hi.dataset.url, newTab: e.ctrlKey });
+});
+
+// ============================================================ Système
+let SYSTAB = 'clean';
+const SEL = new Set();
+window.RS = (first) => {
+  const s = D;
+  const ramUsed = s.ram.total - s.ram.avail, diskUsed = s.disk.total - s.disk.free;
+  const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+  let h = `<div class="card"><div>Mémoire vive : <b>${size(ramUsed)}</b> utilisés sur ${size(s.ram.total)} (${s.ram.load} %)</div>
+    <div class="meter ${s.ram.load > 80 ? 'hot' : ''}"><i style="width:${s.ram.load}%"></i></div>
+    <div style="margin-top:8px">Disque C: : <b>${size(s.disk.free)}</b> libres sur ${size(s.disk.total)}</div>
+    <div class="meter ${pct(diskUsed, s.disk.total) > 90 ? 'hot' : ''}"><i style="width:${pct(diskUsed, s.disk.total)}%"></i></div></div>
+    <div class="tabs"><button data-st="clean" class="${SYSTAB === 'clean' ? 'on' : ''}">Nettoyage</button><button data-st="startup" class="${SYSTAB === 'startup' ? 'on' : ''}">Démarrage</button><button data-st="optim" class="${SYSTAB === 'optim' ? 'on' : ''}">Optimisation</button></div>`;
+  if (s.message) h += `<p class="note">${esc(s.message)}</p>`;
+  if (SYSTAB === 'clean') {
+    if (!s.scan) {
+      h += `<div class="card"><p class="note">L'analyse cherche les fichiers temporaires, caches et rapports d'erreurs inutiles. Rien n'est supprimé sans ton accord.</p>
+        <div class="row"><button class="primary" id="scan" ${s.busy ? 'disabled' : ''}>${s.busy === 'scan' ? 'Analyse…' : 'Analyser'}</button></div></div>`;
+    } else {
+      if (first || SEL.size === 0) { SEL.clear(); for (const c of s.scan) if (c.on && c.bytes > 0) SEL.add(c.id); }
+      let total = 0;
+      h += '<div class="card">';
+      for (const c of s.scan) {
+        if (SEL.has(c.id)) total += c.bytes;
+        h += `<label class="cat"><input type="checkbox" data-cat="${c.id}" ${SEL.has(c.id) ? 'checked' : ''} ${c.bytes === 0 ? 'disabled' : ''}>
+          <span><b>${esc(c.label)}</b>${c.admin ? '<span class="admin">admin</span>' : ''}<br><span class="note">${esc(c.desc)}</span></span><span class="sz">${size(c.bytes)}</span></label>`;
+      }
+      h += `</div><div class="row"><button class="primary" id="clean" ${s.busy || total === 0 ? 'disabled' : ''}>${s.busy === 'clean' ? 'Nettoyage…' : 'Nettoyer ' + size(total)}</button><button id="scan" ${s.busy ? 'disabled' : ''}>Réanalyser</button></div>
+        <p class="note">Les éléments « admin » ouvrent une fenêtre d'autorisation de Windows. Les fichiers en cours d'utilisation sont ignorés.</p>`;
+    }
+    h += `<div class="card"><b>Outils Windows</b><div class="row"><button data-a="sysOpen" data-v="storage">Assistant de stockage</button><button data-a="sysOpen" data-v="cleanmgr">Nettoyage de disque</button><button data-a="sysOpen" data-v="apps">Désinstaller des applis</button></div></div>`;
+  } else if (SYSTAB === 'startup') {
+    h += `<p class="note">Moins de programmes au démarrage = un PC qui démarre plus vite. Désactiver ne supprime rien : tu peux réactiver à tout moment (comme dans le Gestionnaire des tâches).</p><div class="card">`;
+    if (!s.startup.length) h += '<div class="empty">Aucun programme au démarrage.</div>';
+    for (const it of s.startup) {
+      h += `<div class="switch"><div class="lbl"><b>${esc(it.name)}</b>${it.admin ? '<span class="admin">admin</span>' : ''}<small>${esc(it.source_label)} · ${esc(it.command.slice(0, 90))}</small></div>
+        <label class="tg"><input type="checkbox" data-src="${esc(it.source)}" data-name="${esc(it.name)}" ${it.enabled ? 'checked' : ''} ${s.busy ? 'disabled' : ''}><i></i></label></div>`;
+    }
+    h += `</div><div class="row"><button data-a="sysOpen" data-v="taskmgr">Gestionnaire des tâches</button></div>`;
+  } else {
+    h += `<div class="card"><div class="field"><span>Mode d'alimentation</span><select id="power">${s.power.plans.map(([g, n]) => `<option value="${esc(g)}" ${g === s.power.active ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+      <p class="note">« Performances élevées » rend le PC plus réactif mais vide la batterie plus vite : à garder pour quand il est branché.</p>
+      <div class="switch"><div class="lbl">Réduire les animations et la transparence<small>Windows paraît plus vif sur les petites configurations.</small></div><label class="tg"><input type="checkbox" id="lean" ${s.lean ? 'checked' : ''}><i></i></label></div>
+      <div class="switch"><div class="lbl">Mode Jeu de Windows<small>Donne la priorité au jeu en cours.</small></div><label class="tg"><input type="checkbox" id="game" ${s.gameMode ? 'checked' : ''}><i></i></label></div></div>
+      <div class="card"><b>Point de restauration</b><p class="note">Une sauvegarde de Windows pour revenir en arrière si un réglage pose problème. Fenêtre administrateur.</p>
+      <div class="row"><button id="restore" ${s.busy ? 'disabled' : ''}>${s.busy === 'restore' ? 'Création…' : 'Créer un point de restauration'}</button></div></div>
+      <div class="card"><b>Ce qui utilise la mémoire</b>`;
+    for (const [n, b, c] of s.procs) h += `<div class="cat"><span>${esc(n)}${c > 1 ? ` <span class="note">×${c}</span>` : ''}</span><span class="sz">${size(b)}</span></div>`;
+    h += `<div class="row"><button data-a="sysRefresh">Actualiser</button><button data-a="sysOpen" data-v="taskmgr">Gestionnaire des tâches</button></div></div>`;
+  }
+  $('main').innerHTML = h;
+  for (const b of document.querySelectorAll('[data-st]')) b.onclick = () => { SYSTAB = b.dataset.st; window.RS(false); };
+  const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
+  on('scan', () => { SEL.clear(); send({ t: 'sysScan' }); });
+  on('clean', (e) => confirmBtn(e.target, 'Confirmer le nettoyage ?', () => send({ t: 'sysClean', ids: [...SEL] })));
+  on('restore', () => send({ t: 'sysRestore' }));
+  for (const c of document.querySelectorAll('[data-cat]')) c.onchange = () => { if (c.checked) SEL.add(c.dataset.cat); else SEL.delete(c.dataset.cat); window.RS(false); };
+  for (const c of document.querySelectorAll('[data-src]')) c.onchange = () => send({ t: 'sysStartup', source: c.dataset.src, name: c.dataset.name, enable: c.checked });
+  if ($('power')) $('power').onchange = (e) => send({ t: 'sysPower', v: e.target.value });
+  if ($('lean')) $('lean').onchange = (e) => send({ t: 'sysLean', on: e.target.checked });
+  if ($('game')) $('game').onchange = (e) => send({ t: 'sysGame', on: e.target.checked });
+};
+
+// ============================================================ Claude
+window.RC = () => {
+  const s = D;
+  let h = `<div class="card">${sw('c-on', 'Autoriser Claude à accéder à RustNgo', 'Désactivé par défaut. Claude ne voit jamais les onglets privés ni les champs mot de passe.', s.enabled)}
+    <div class="field"><span>Ce que Claude peut faire</span><select id="c-mode" ${s.enabled ? '' : 'disabled'}><option value="read">Lire les pages seulement</option><option value="act">Lire et agir (ouvrir, cliquer, écrire) avec ta confirmation</option></select></div></div>`;
+  if (s.enabled) {
+    h += `<div class="card"><b>Connexion à l'appli Claude pour Windows</b>`;
+    if (!s.mcpExists) h += `<p class="err">rustngo-mcp.exe est introuvable à côté de RustNgo.exe : remets-le dans le même dossier.</p>`;
+    h += s.configured ? `<p class="ok">✓ RustNgo est déclaré dans l'appli Claude.</p>` : `<p class="note">Un clic pour déclarer RustNgo dans l'appli Claude (une sauvegarde de sa configuration est faite avant).</p>`;
+    h += `<div class="row"><button class="${s.configured ? '' : 'primary'}" data-a="claudeConfigure">${s.configured ? 'Reconfigurer' : 'Configurer automatiquement'}</button><button id="copy">Copier la configuration</button></div>`;
+    if (s.configMsg) h += `<p class="note">${esc(s.configMsg)}</p>`;
+    h += `<details><summary class="note">Configuration manuelle</summary><p class="note">Appli Claude > Paramètres > Développeur > Modifier la configuration, puis ajoute :</p><pre id="snip">${esc(s.snippet)}</pre></details>`;
+    h += `<p class="note">${s.lastCall ? 'Dernière demande de Claude : ' + ago(s.lastCall) : 'Aucune demande de Claude pour le moment.'}</p></div>`;
+  }
+  h += `<div class="card"><b>Sites interdits à Claude</b><p class="note">Un par ligne. Les * sont acceptés (ex. *banque*).</p><textarea id="c-blocked" spellcheck="false">${esc(s.blocked.join('\n'))}</textarea></div>`;
+  if (s.allowedHosts.length) h += `<div class="card"><b>Actions autorisées sans demander (jusqu'à la fermeture)</b><p class="note">${esc(s.allowedHosts.join(', '))}</p><div class="row"><button data-a="claudeForget">Tout redemander</button></div></div>`;
+  h += `<h2>Journal</h2><div class="card">`;
+  if (!s.log.length) h += '<div class="note">Rien pour le moment.</div>';
+  const names = { list_tabs: 'Liste des onglets', read_page: 'Lecture de page', open_url: 'Ouverture', click: 'Clic', type_text: 'Saisie', go_back: 'Retour' };
+  for (const l of s.log) h += `<div class="log"><b>${esc(names[l.tool] || l.tool)}</b> ${esc(l.target)} — ${esc(l.outcome)} <span class="note">${ago(l.ts)}</span></div>`;
+  h += '</div>';
+  $('main').innerHTML = h;
+  if ($('c-mode')) $('c-mode').value = s.actions ? 'act' : 'read';
+  $('c-on').onchange = (e) => send({ t: 'set', key: 'claude_enabled', value: e.target.checked });
+  if ($('c-mode')) $('c-mode').onchange = (e) => send({ t: 'set', key: 'claude_allow_actions', value: e.target.value === 'act' });
+  $('c-blocked').onchange = (e) => send({ t: 'set', key: 'claude_blocked_sites', value: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) });
+  if ($('copy')) $('copy').onclick = (e) => {
+    const ta = document.createElement('textarea'); ta.value = s.snippet; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (x) {}
+    ta.remove(); e.target.textContent = ok ? 'Copié ✓' : 'Sélectionne le texte ci-dessous';
+  };
+};
+
+send({ t: 'ready' });
+</script>
+</body>
+</html>

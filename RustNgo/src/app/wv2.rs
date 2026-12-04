@@ -1,0 +1,505 @@
+//! Petites enveloppes autour des API COM de WebView2 non couvertes par wry.
+
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::*;
+use windows::core::{Interface, BOOL, HSTRING, PWSTR};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+
+pub type Wv = ICoreWebView2;
+
+fn h(s: &str) -> HSTRING {
+    HSTRING::from(s)
+}
+
+/// Début de navigation de la page principale (l'expéditeur est passé pour éviter les cycles de références).
+pub fn on_navigation_starting(wv: &Wv, mut f: impl FnMut(&Wv, String) + 'static) {
+    let mut token = 0i64;
+    unsafe {
+        let _ = wv.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+                if let (Some(sender), Some(args)) = (sender, args) {
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    f(&sender, take_pwstr(uri));
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+/// L'adresse affichée change (navigation classique ou page « application » qui change d'URL).
+pub fn on_source_changed(wv: &Wv, mut f: impl FnMut(String) + 'static) {
+    let mut token = 0i64;
+    unsafe {
+        let _ = wv.add_SourceChanged(
+            &SourceChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(sender) = sender {
+                    let mut uri = PWSTR::null();
+                    sender.Source(&mut uri)?;
+                    f(take_pwstr(uri));
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+pub fn on_dom_loaded(wv: &Wv, mut f: impl FnMut(&Wv) + 'static) {
+    let mut token = 0i64;
+    if let Ok(wv2) = wv.cast::<ICoreWebView2_2>() {
+        unsafe {
+            let _ = wv2.add_DOMContentLoaded(
+                &DOMContentLoadedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(sender) = sender {
+                        f(&sender);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
+    }
+}
+
+pub fn stop(wv: &Wv) {
+    unsafe {
+        let _ = wv.Stop();
+    }
+}
+
+pub fn on_favicon(wv: &Wv, mut f: impl FnMut(String) + 'static) {
+    let mut token = 0i64;
+    if let Ok(w15) = wv.cast::<ICoreWebView2_15>() {
+        unsafe {
+            let _ = w15.add_FaviconChanged(
+                &FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(s) = sender.and_then(|s| s.cast::<ICoreWebView2_15>().ok()) {
+                        let mut uri = PWSTR::null();
+                        s.FaviconUri(&mut uri)?;
+                        f(take_pwstr(uri));
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
+    }
+}
+
+pub fn on_audio(wv: &Wv, mut f: impl FnMut(bool) + 'static) {
+    let mut token = 0i64;
+    if let Ok(w8) = wv.cast::<ICoreWebView2_8>() {
+        unsafe {
+            let _ = w8.add_IsDocumentPlayingAudioChanged(
+                &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(s) = sender.and_then(|s| s.cast::<ICoreWebView2_8>().ok()) {
+                        let mut b = BOOL::default();
+                        s.IsDocumentPlayingAudio(&mut b)?;
+                        f(b.as_bool());
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
+    }
+}
+
+pub fn set_muted(wv: &Wv, muted: bool) {
+    if let Ok(w8) = wv.cast::<ICoreWebView2_8>() {
+        unsafe {
+            let _ = w8.SetIsMuted(muted);
+        }
+    }
+}
+
+pub struct Keys {
+    pub vk: u32,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+pub fn modifiers() -> (bool, bool, bool) {
+    unsafe {
+        (
+            GetKeyState(VK_CONTROL.0 as i32) < 0,
+            GetKeyState(VK_SHIFT.0 as i32) < 0,
+            GetKeyState(VK_MENU.0 as i32) < 0,
+        )
+    }
+}
+
+/// Raccourcis clavier quand le focus est dans une page. `f` renvoie vrai si la touche est gérée.
+pub fn on_keys(ctrl: &ICoreWebView2Controller, mut f: impl FnMut(Keys) -> bool + 'static) {
+    let mut token = 0i64;
+    unsafe {
+        let _ = ctrl.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                    args.KeyEventKind(&mut kind)?;
+                    if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
+                        let mut vk = 0u32;
+                        args.VirtualKey(&mut vk)?;
+                        let (c, s, a) = modifiers();
+                        if f(Keys { vk, ctrl: c, shift: s, alt: a }) {
+                            args.SetHandled(true)?;
+                        }
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+pub fn context_type(ctx: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {
+    match ctx {
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "document",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "xmlhttprequest",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+        _ => "other",
+    }
+}
+
+/// Nombre total d'appels reçus du moteur (diagnostic).
+pub static RAW_REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static RAW_RESPONSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Compte les réponses réseau reçues par la page (diagnostic : les événements réseau arrivent-ils ?).
+/// En-têtes utiles au contrôle de sécurité (logiciel serveur, protections déclarées)
+const SEC_HEADERS: &[&str] = &["server", "x-powered-by", "x-aspnet-version", "strict-transport-security", "content-security-policy", "x-frame-options", "x-content-type-options"];
+
+/// Réponses reçues : compteur de diagnostic + en-têtes de chaque document (pour le contrôle de sécurité).
+pub fn on_response(wv: &Wv, f: impl Fn(&str, Vec<(String, String)>) + 'static) {
+    if let Ok(w2) = wv.cast::<ICoreWebView2_2>() {
+        let mut token = 0i64;
+        unsafe {
+            let _ = w2.add_WebResourceResponseReceived(
+                &WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+                    RAW_RESPONSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(args) = args else { return Ok(()) };
+                    let req = args.Request()?;
+                    let mut uri = PWSTR::null();
+                    req.Uri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    if !uri.starts_with("http") {
+                        return Ok(());
+                    }
+                    let resp = args.Response()?;
+                    let headers = resp.Headers()?;
+                    let mut out = Vec::new();
+                    for name in SEC_HEADERS {
+                        let mut has = windows::core::BOOL::default();
+                        if headers.Contains(&h(name), &mut has).is_ok() && has.as_bool() {
+                            let mut v = PWSTR::null();
+                            if headers.GetHeader(&h(name), &mut v).is_ok() {
+                                out.push((name.to_string(), take_pwstr(v)));
+                            }
+                        }
+                    }
+                    f(&uri, out);
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
+    }
+}
+
+pub enum Verdict {
+    Allow,
+    Block,
+    Replace(String, Vec<u8>),
+}
+
+/// Intercepte les requêtes de la page (bloqueur). Sans `images`, les images, médias et polices
+/// ne font pas l'aller-retour vers RustNgo (pages plus rapides sur les petits PC).
+/// Renvoie un petit compte rendu pour le journal de diagnostic.
+pub fn on_resource(wv: &Wv, env: ICoreWebView2Environment, images: bool, f: impl Fn(&str, &'static str) -> Verdict + 'static) -> String {
+    let mut report = String::new();
+    unsafe {
+        let contexts: &[COREWEBVIEW2_WEB_RESOURCE_CONTEXT] = if images {
+            &[COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL]
+        } else {
+            &[
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
+            ]
+        };
+        let w22 = wv.cast::<ICoreWebView2_22>().ok();
+        let mut ok = 0;
+        for c in contexts {
+            // Nouvelle API : couvre aussi les iframes et les « service workers » (pubs push).
+            let r = match &w22 {
+                Some(w) => w.AddWebResourceRequestedFilterWithRequestSourceKinds(&h("*"), *c, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL),
+                None => wv.AddWebResourceRequestedFilter(&h("*"), *c),
+            };
+            match r {
+                Ok(()) => ok += 1,
+                Err(e) => {
+                    // repli sur l'ancienne API, sans jamais abandonner
+                    if wv.AddWebResourceRequestedFilter(&h("*"), *c).is_ok() {
+                        ok += 1;
+                    } else {
+                        report.push_str(&format!(" filtre {:?} refusé ({e})", c.0));
+                    }
+                }
+            }
+        }
+        // Filtres explicites en plus de « * » (contournement d'un défaut connu sur les vues secondaires)
+        for pat in ["http://*", "https://*"] {
+            let r = match &w22 {
+                Some(w) => w.AddWebResourceRequestedFilterWithRequestSourceKinds(&h(pat), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL),
+                None => wv.AddWebResourceRequestedFilter(&h(pat), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL),
+            };
+            if r.is_err() {
+                report.push_str(&format!(" filtre {pat} refusé"));
+            }
+        }
+        report.insert_str(0, &format!("filtres {ok}/{} (API {})", contexts.len(), if w22.is_some() { "22" } else { "ancienne" }));
+        let mut token = 0i64;
+        let r = wv.add_WebResourceRequested(
+            &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                RAW_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(args) = args else { return Ok(()) };
+                let req = args.Request()?;
+                let mut uri = PWSTR::null();
+                req.Uri(&mut uri)?;
+                let uri = take_pwstr(uri);
+                let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+                args.ResourceContext(&mut ctx)?;
+                match f(&uri, context_type(ctx)) {
+                    Verdict::Allow => {}
+                    Verdict::Block => {
+                        let resp = env.CreateWebResourceResponse(None, 403, &h("Blocked"), &h(""))?;
+                        args.SetResponse(&resp)?;
+                    }
+                    Verdict::Replace(mime, body) => {
+                        let stream = windows::Win32::UI::Shell::SHCreateMemStream(Some(&body));
+                        let headers = format!("Content-Type: {mime}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store");
+                        let resp = env.CreateWebResourceResponse(stream.as_ref(), 200, &h("OK"), &h(&headers))?;
+                        args.SetResponse(&resp)?;
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+        if let Err(e) = r {
+            report.push_str(&format!(" | gestionnaire refusé ({e})"));
+        }
+    }
+    report
+}
+
+pub fn exec(wv: &Wv, js: &str, cb: impl FnOnce(Option<String>) + 'static) {
+    unsafe {
+        let r = wv.ExecuteScript(
+            &h(js),
+            &ExecuteScriptCompletedHandler::create(Box::new(move |res, json| {
+                cb(res.ok().map(|_| json));
+                Ok(())
+            })),
+        );
+        if r.is_err() {
+            // cb a été déplacé dans le gestionnaire : rien à faire
+        }
+    }
+}
+
+pub fn exec_quiet(wv: &Wv, js: &str) {
+    exec(wv, js, |_| {});
+}
+
+pub fn add_doc_script(wv: &Wv, js: &str, cb: impl FnOnce(Option<String>) + 'static) {
+    unsafe {
+        let _ = wv.AddScriptToExecuteOnDocumentCreated(
+            &h(js),
+            &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |res, id| {
+                cb(res.ok().map(|_| id));
+                Ok(())
+            })),
+        );
+    }
+}
+
+pub fn remove_doc_script(wv: &Wv, id: &str) {
+    unsafe {
+        let _ = wv.RemoveScriptToExecuteOnDocumentCreated(&h(id));
+    }
+}
+
+pub fn try_suspend(wv: &Wv) {
+    if let Ok(w3) = wv.cast::<ICoreWebView2_3>() {
+        unsafe {
+            let _ = w3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
+        }
+    }
+}
+
+pub fn profile(wv: &Wv) -> Option<ICoreWebView2Profile> {
+    unsafe { wv.cast::<ICoreWebView2_13>().ok()?.Profile().ok() }
+}
+
+pub fn set_tracking_prevention(wv: &Wv, level: &str) {
+    let lvl = match level {
+        "off" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
+        "strict" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT,
+        _ => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+    };
+    if let Some(p3) = profile(wv).and_then(|p| p.cast::<ICoreWebView2Profile3>().ok()) {
+        unsafe {
+            let _ = p3.SetPreferredTrackingPreventionLevel(lvl);
+        }
+    }
+}
+
+pub const DATA_CACHE: i32 = COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0;
+pub const DATA_SITES: i32 = COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0;
+pub const DATA_HISTORY: i32 = COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY.0;
+
+/// Efface des données de navigation dans un intervalle (secondes depuis 1970).
+pub fn clear_data(wv: &Wv, kinds: i32, from_s: f64, to_s: f64, done: impl FnOnce(bool) + 'static) {
+    let Some(p2) = profile(wv).and_then(|p| p.cast::<ICoreWebView2Profile2>().ok()) else {
+        done(false);
+        return;
+    };
+    unsafe {
+        let _ = p2.ClearBrowsingDataInTimeRange(
+            COREWEBVIEW2_BROWSING_DATA_KINDS(kinds),
+            from_s,
+            to_s,
+            &ClearBrowsingDataCompletedHandler::create(Box::new(move |res| {
+                done(res.is_ok());
+                Ok(())
+            })),
+        );
+    }
+}
+
+// ------------------------------------------------------------- Téléchargements
+
+pub type DlOp = ICoreWebView2DownloadOperation;
+
+pub enum DlEvent {
+    Start { url: String, path: String, total: u64 },
+    Progress { received: u64, total: u64 },
+    /// 0 = en cours, 1 = interrompu, 2 = terminé
+    State { state: i32, path: String },
+}
+
+fn op_numbers(op: &DlOp) -> (u64, u64) {
+    let (mut r, mut t) = (0i64, 0i64);
+    unsafe {
+        let _ = op.BytesReceived(&mut r);
+        let _ = op.TotalBytesToReceive(&mut t);
+    }
+    (r.max(0) as u64, t.max(0) as u64)
+}
+
+/// Prend en charge les téléchargements (pas de fenêtre Edge) et remonte leur progression.
+/// `register` reçoit l'opération et renvoie son identifiant.
+pub fn on_download(
+    wv: &Wv,
+    register: impl Fn(DlOp) -> u64 + 'static,
+    events: impl Fn(u64, DlEvent) + Clone + 'static,
+) {
+    let Ok(w4) = wv.cast::<ICoreWebView2_4>() else { return };
+    let mut token = 0i64;
+    unsafe {
+        let _ = w4.add_DownloadStarting(
+            &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let op = args.DownloadOperation()?;
+                args.SetHandled(true)?;
+                let mut uri = PWSTR::null();
+                op.Uri(&mut uri)?;
+                let mut path = PWSTR::null();
+                args.ResultFilePath(&mut path)?;
+                let (_, total) = op_numbers(&op);
+                let id = register(op.clone());
+                events(id, DlEvent::Start { url: take_pwstr(uri), path: take_pwstr(path), total });
+
+                let ev = events.clone();
+                let mut t1 = 0i64;
+                op.add_BytesReceivedChanged(
+                    &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+                        if let Some(op) = op {
+                            let (received, total) = op_numbers(&op);
+                            ev(id, DlEvent::Progress { received, total });
+                        }
+                        Ok(())
+                    })),
+                    &mut t1,
+                )?;
+                let ev = events.clone();
+                let mut t2 = 0i64;
+                op.add_StateChanged(
+                    &StateChangedEventHandler::create(Box::new(move |op, _| {
+                        if let Some(op) = op {
+                            let mut st = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                            op.State(&mut st)?;
+                            let mut p = PWSTR::null();
+                            op.ResultFilePath(&mut p)?;
+                            let state = if st == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                                2
+                            } else if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                                1
+                            } else {
+                                0
+                            };
+                            ev(id, DlEvent::State { state, path: take_pwstr(p) });
+                        }
+                        Ok(())
+                    })),
+                    &mut t2,
+                )?;
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+pub fn cancel_download(op: &DlOp) {
+    unsafe {
+        let _ = op.Cancel();
+    }
+}
+
+/// Vrai plein écran : prévient quand la page (vidéo, jeu) passe en plein écran ou en sort.
+pub fn on_fullscreen(wv: &Wv, mut f: impl FnMut(bool) + 'static) {
+    let mut token = 0i64;
+    unsafe {
+        let _ = wv.add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(s) = sender {
+                    let mut b = BOOL::default();
+                    s.ContainsFullScreenElement(&mut b)?;
+                    f(b.as_bool());
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}

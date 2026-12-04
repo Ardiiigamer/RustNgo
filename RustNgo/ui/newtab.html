@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Nouvel onglet</title>
+<style>
+:root{--bg:#f3f5f9;--card:#fff;--text:#1d2128;--muted:#5f6875;--accent:#2563eb;--border:#dfe3ea}
+@media (prefers-color-scheme: dark){:root{--bg:#17191e;--card:#24272e;--text:#e8eaed;--muted:#9aa1ab;--accent:#7aa7ff;--border:#33373f}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:12vh 24px 40px}
+.logo{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:26px;font-size:30px;font-weight:700;letter-spacing:-.5px}
+.logo i{width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#7c3aed);display:grid;place-items:center;color:#fff;font-style:normal;font-size:22px}
+form{display:flex;background:var(--card);border:1px solid var(--border);border-radius:28px;padding:6px 6px 6px 20px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+form input{flex:1;border:0;outline:none;background:transparent;color:var(--text);font:inherit;font-size:16px;height:42px}
+form button{border:0;border-radius:22px;background:var(--accent);color:#fff;font:inherit;font-weight:600;padding:0 20px;cursor:pointer}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:34px 0 12px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px}
+a.tile{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 8px;border-radius:14px;background:var(--card);border:1px solid var(--border);color:var(--text);text-decoration:none;min-width:0;transition:transform .08s,border-color .08s}
+a.tile:hover{transform:translateY(-2px);border-color:var(--accent)}
+.av{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:#fff;font-weight:700;font-size:18px}
+.lbl{font-size:12.5px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.empty{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <div class="logo"><i>»</i>RustNgo</div>
+  <form action="__ACTION__" method="get" autocomplete="off">
+    <input name="q" placeholder="Rechercher avec __ENGINE__" autofocus>
+    <button type="submit">Rechercher</button>
+  </form>
+  <div id="sections"></div>
+</main>
+<script>
+'use strict';
+const D = __DATA__;
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const COLORS = ['#2563eb', '#7c3aed', '#db2777', '#ea580c', '#16a34a', '#0891b2', '#ca8a04', '#4f46e5', '#dc2626', '#0d9488'];
+const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return String(u || ''); } };
+const color = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
+function tiles(list) {
+  return '<div class="grid">' + list.map((x) => {
+    const h = host(x.u);
+    const name = x.t && x.t.length < 40 ? x.t : h;
+    return `<a class="tile" href="${esc(x.u)}" title="${esc(x.u)}"><span class="av" style="background:${color(h)}">${esc((h[0] || '?').toUpperCase())}</span><span class="lbl">${esc(name)}</span></a>`;
+  }).join('') + '</div>';
+}
+let h = '';
+if (D.favs.length) h += '<h2>Favoris</h2>' + tiles(D.favs.slice(0, 12));
+if (D.top.length) h += '<h2>Les plus visités</h2>' + tiles(D.top);
+if (!h) h = '<h2>Bienvenue</h2><p class="empty">Tes favoris (étoile dans la barre d\'adresse, ou Ctrl+D) et tes sites les plus visités apparaîtront ici.</p>';
+document.getElementById('sections').innerHTML = h;
+</script>
+</body>
+</html>
