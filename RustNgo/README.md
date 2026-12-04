@@ -16,6 +16,7 @@ Site : <https://ardiiigamer.github.io/RustNgo/> · Téléchargement : [dernière
 - **Sécurité des sites (analyse passive)** : alerte en cas d'erreur de base de données affichée, de mot de passe demandé sans chiffrement, de bibliothèques avec failles connues (CVE) ou de logiciel serveur en fin de vie. Aucun test n'est envoyé aux sites.
 - **Favoris et import** depuis Chrome, Edge, Brave ou Vivaldi.
 - **Page Nouvel onglet** avec favoris et sites les plus visités, **plein écran** (`F11`).
+- **Navigateur par défaut** : un bouton dans les Réglages inscrit RustNgo auprès de Windows ; les liens cliqués dans les autres applications s'ouvrent dans un nouvel onglet.
 - **Assistant Claude (optionnel, désactivé par défaut)** : accès local uniquement (canal nommé Windows + jeton aléatoire), confirmation à chaque action, onglets privés et sites sensibles exclus.
 
 ## Installer

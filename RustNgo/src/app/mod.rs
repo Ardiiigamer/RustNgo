@@ -3,6 +3,7 @@
 mod claude;
 mod features;
 mod proxy;
+mod default_browser;
 mod sys;
 mod systools;
 mod wv2;
@@ -58,6 +59,8 @@ pub enum Ev {
     FullScreen(u32, bool),
     /// le filtre réseau a coupé une connexion
     FilterWake,
+    /// adresses transmises par un autre lancement (lien cliqué dans une autre appli)
+    OpenUrls(Vec<String>),
     /// rapport du contrôle de sécurité (onglet, adresse, JSON)
     Security(u32, String, Option<String>),
     Blocked,
@@ -304,7 +307,10 @@ pub fn main() {
     if sys::apply_pending_update() {
         return;
     }
+    let targets = default_browser::cli_targets();
     if !sys::single_instance() {
+        // RustNgo est déjà ouvert : il ouvrira le lien dans un nouvel onglet
+        default_browser::send_to_running(&targets);
         return;
     }
     let paths = Paths {
@@ -467,7 +473,11 @@ impl App {
         self.claude_sync();
         self.auto_clean_downloads();
         let session: Session = load_json(&self.paths.session());
-        let urls = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect::<Vec<_>>();
+        let urls = default_browser::cli_targets();
+        default_browser::start_server(self.proxy.clone());
+        if let Ok(exe) = std::env::current_exe() {
+            default_browser::refresh(&exe);
+        }
         if self.downloads.items.is_empty() && self.history.entries.is_empty() {
             debug_log(&self.paths, "premier lancement");
         }
@@ -480,7 +490,8 @@ impl App {
         }
         for u in &urls {
             let id = self.alloc_id();
-            self.tabs.push(Tab::new(id, &to_url(u, &self.settings.search_engine), "", false));
+            let target = if u.starts_with("file:") { u.clone() } else { to_url(u, &self.settings.search_engine) };
+            self.tabs.push(Tab::new(id, &target, "", false));
             self.active = self.tabs.len() - 1;
         }
         if self.tabs.is_empty() {
@@ -555,6 +566,12 @@ impl App {
         match event {
             Event::NewEvents(StartCause::Init) => {}
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => self.layout(),
+            Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
+                // retour depuis Paramètres de Windows : l'état « navigateur par défaut » a pu changer
+                if self.panel.is_some() && self.panel_kind == "settings" {
+                    self.panel_dirty = true;
+                }
+            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 self.shutdown();
                 *cf = ControlFlow::Exit;
@@ -762,6 +779,17 @@ impl App {
                 }
             }
             Ev::FilterWake => {}
+            Ev::OpenUrls(urls) => {
+                let n = urls.len();
+                for (i, u) in urls.iter().enumerate() {
+                    let target = if u.starts_with("file:") { u.clone() } else { to_url(u, &self.settings.search_engine) };
+                    self.open_tab(&target, false, i + 1 == n, false);
+                }
+                if self.window.is_minimized() {
+                    self.window.set_minimized(false);
+                }
+                self.window.set_focus();
+            }
             Ev::Security(id, url, res) => {
                 let Some(i) = self.idx_of(id) else { return };
                 // ExecuteScript renvoie la chaîne JSON… encodée en JSON
@@ -1780,6 +1808,7 @@ impl App {
             }
             "settings" => json!({
                 "settings": self.settings, "version": env!("CARGO_PKG_VERSION"),
+                "defaultBrowser": {"registered": default_browser::is_registered(), "isDefault": default_browser::is_default()},
                 "engine": wry::webview_version().unwrap_or_default(), "dataDir": self.paths.config.to_string_lossy(),
             }),
             "bookmarks" => {
@@ -1905,6 +1934,13 @@ impl App {
                     }
                     self.set_setting("trusted_sites", json!(list));
                 }
+            }
+            "makeDefault" => {
+                if let Ok(exe) = std::env::current_exe() {
+                    default_browser::register(&exe);
+                }
+                default_browser::open_settings();
+                self.panel_dirty = true;
             }
             "secUnignore" => {
                 if let Some(t) = self.tabs.get(self.active) {

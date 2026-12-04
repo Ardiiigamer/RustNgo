@@ -11,13 +11,13 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 // ------------------------------------------------------------------ Registre
 
-fn open_key(root: HKEY, path: &str, access: REG_SAM_FLAGS) -> Option<HKEY> {
+pub(super) fn open_key(root: HKEY, path: &str, access: REG_SAM_FLAGS) -> Option<HKEY> {
     let mut k = HKEY::default();
     let r = unsafe { RegOpenKeyExW(root, &h(path), None, access | KEY_WOW64_64KEY, &mut k) };
     (r == ERROR_SUCCESS).then_some(k)
 }
 
-fn create_key(root: HKEY, path: &str) -> Option<HKEY> {
+pub(super) fn create_key(root: HKEY, path: &str) -> Option<HKEY> {
     let mut k = HKEY::default();
     let r = unsafe {
         RegCreateKeyExW(root, &h(path), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, None, &mut k, None)
@@ -25,7 +25,7 @@ fn create_key(root: HKEY, path: &str) -> Option<HKEY> {
     (r == ERROR_SUCCESS).then_some(k)
 }
 
-fn close(k: HKEY) {
+pub(super) fn close(k: HKEY) {
     unsafe {
         let _ = RegCloseKey(k);
     }
@@ -65,6 +65,30 @@ pub fn read_dword(root: HKEY, path: &str, name: &str) -> Option<u32> {
     let r = unsafe { RegQueryValueExW(k, &h(name), None, Some(&mut ty), Some(data.as_mut_ptr()), Some(&mut len)) };
     close(k);
     (r == ERROR_SUCCESS && ty == REG_DWORD).then(|| u32::from_le_bytes(data))
+}
+
+/// Valeur texte (REG_SZ) ; nom vide = valeur par défaut de la clé.
+pub fn read_string(root: HKEY, path: &str, name: &str) -> Option<String> {
+    let k = open_key(root, path, KEY_READ)?;
+    let mut buf = vec![0u8; 2048];
+    let mut len = buf.len() as u32;
+    let mut ty = REG_VALUE_TYPE::default();
+    let r = unsafe { RegQueryValueExW(k, &h(name), None, Some(&mut ty), Some(buf.as_mut_ptr()), Some(&mut len)) };
+    close(k);
+    if r != ERROR_SUCCESS || (ty != REG_SZ && ty != REG_EXPAND_SZ) {
+        return None;
+    }
+    let words: Vec<u16> = buf[..len as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    Some(String::from_utf16_lossy(&words).trim_end_matches('\0').to_string())
+}
+
+pub fn write_string(root: HKEY, path: &str, name: &str, value: &str) -> bool {
+    let Some(k) = create_key(root, path) else { return false };
+    let mut data: Vec<u8> = value.encode_utf16().flat_map(|w| w.to_le_bytes()).collect();
+    data.extend_from_slice(&[0, 0]);
+    let r = unsafe { RegSetValueExW(k, &h(name), None, REG_SZ, Some(&data)) };
+    close(k);
+    r == ERROR_SUCCESS
 }
 
 pub fn write_dword(root: HKEY, path: &str, name: &str, value: u32) -> bool {

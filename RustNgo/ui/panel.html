@@ -300,10 +300,21 @@ const SCHEMA = [
     ['adblock_allowlist', 'list', 'Sites où le bloqueur est désactivé'],
   ]],
 ];
+const defaultBrowserCard = () => {
+  const d = D.defaultBrowser || {};
+  if (d.isDefault) return '<div class="card"><b>RustNgo est ton navigateur par défaut.</b><p class="note">Les liens ouverts depuis tes autres applications s\'ouvrent ici, dans un nouvel onglet.</p></div>';
+  return `<div class="card"><b>Navigateur par défaut</b><p class="note">Ouvre dans RustNgo les liens cliqués dans tes mails, documents et autres applications. Windows te demandera de confirmer : choisis RustNgo dans la page qui s'ouvre${d.registered ? '' : ' (pour « Navigateur web », ou pour « http » et « https »)'}.</p><div class="row"><button class="primary" id="makeDefault">Faire de RustNgo mon navigateur par défaut</button></div></div>`;
+};
+const bindDefault = () => { const b = $('makeDefault'); if (b) b.onclick = () => { b.disabled = true; b.textContent = 'Ouverture des paramètres Windows…'; send({ t: 'makeDefault' }); }; };
+
 R.settings = (first) => {
   const s = D.settings;
-  if (!first) { return; }
-  let h = '';
+  if (!first) {
+    const box = $('defb');
+    if (box) { box.innerHTML = defaultBrowserCard(); bindDefault(); }
+    return;
+  }
+  let h = `<div id="defb">${defaultBrowserCard()}</div>`;
   for (const [title, fields] of SCHEMA) {
     h += `<h2>${title}</h2><div class="card">`;
     for (const [k, type, label, opts] of fields) {
@@ -316,6 +327,7 @@ R.settings = (first) => {
   }
   h += `<p class="note">RustNgo ${esc(D.version)} · moteur Edge WebView2 ${esc(D.engine)}<br>Données : <code>${esc(D.dataDir)}</code></p>`;
   $('main').innerHTML = h;
+  bindDefault();
   for (const el of document.querySelectorAll('[data-k]')) {
     el.addEventListener('change', () => {
       const k = el.dataset.k;
