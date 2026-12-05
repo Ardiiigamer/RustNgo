@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+:root{--bar:#f8f9fb;--text:#1d2128;--muted:#5f6875;--accent:#2563eb;--border:#cdd3dc;--sel:#e4ebfb;--tag:#e7ebf1}
+@media (prefers-color-scheme: dark){:root{--bar:#262930;--text:#e8eaed;--muted:#9aa1ab;--accent:#7aa7ff;--border:#363a43;--sel:#33405a;--tag:#1e2026}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bar);color:var(--text);font:13px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none;cursor:default}
+body{border:1px solid var(--border);border-top:none;padding:4px 0}
+.row{height:36px;display:flex;align-items:center;gap:10px;padding:0 12px}
+.row.sel{background:var(--sel)}
+.ic{width:18px;height:18px;flex:none;color:var(--muted);display:grid;place-items:center}
+.ic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.row.sel .ic{color:var(--accent)}
+.txt{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;white-space:nowrap;overflow:hidden}
+.t{overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+.u{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;flex:0 10 auto}
+.tag{flex:none;font-size:11.5px;color:var(--muted);background:var(--tag);border-radius:9px;padding:1px 8px}
+.row.sel .tag{color:var(--accent)}
+b{font-weight:600}
+</style>
+</head>
+<body>
+<div id="list"></div>
+<script>
+'use strict';
+const send = (m) => window.ipc.postMessage(JSON.stringify(m));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const IC = {
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  go: '<path d="M5 12h13M13 6l6 6-6 6"/>',
+  tab: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17"/>',
+  fav: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z"/>',
+  hist: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
+  cmd: '<path d="M4 7h10M4 12h16M4 17h7"/><circle cx="17" cy="7" r="2"/><circle cx="14" cy="17" r="2"/>',
+};
+const TAG = { tab: 'Aller à l’onglet', cmd: 'RustNgo' };
+let Q = '';
+// met en gras ce qui a été tapé
+function mark(s) {
+  const t = esc(s);
+  const words = Q.trim().split(/\s+/).filter((w) => w.length >= 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!words.length) return t;
+  try { return t.replace(new RegExp('(' + words.join('|') + ')', 'gi'), '<b>$1</b>'); } catch (e) { return t; }
+}
+function R(q, items, sel) {
+  Q = q || '';
+  document.getElementById('list').innerHTML = items.map((it, i) => {
+    const title = it.kind === 'search' ? `${mark(it.title)} <span class="u">— Rechercher</span>`
+      : it.kind === 'go' ? `${mark(it.title)} <span class="u">— Ouvrir l’adresse</span>`
+      : `<span class="t">${mark(it.title || it.url)}</span>${it.url && it.kind !== 'go' ? `<span class="u">${mark(it.url.replace(/^https?:\/\/(www\.)?/, ''))}</span>` : ''}`;
+    return `<div class="row${i === sel ? ' sel' : ''}" data-i="${i}"><span class="ic"><svg viewBox="0 0 24 24">${IC[it.kind] || IC.go}</svg></span>`
+      + `<span class="txt">${title}</span>${TAG[it.kind] ? `<span class="tag">${TAG[it.kind]}</span>` : ''}</div>`;
+  }).join('');
+}
+function SEL(i) {
+  for (const r of document.querySelectorAll('.row')) r.classList.toggle('sel', +r.dataset.i === i);
+}
+// appui (pas clic) : la barre d'adresse perd le focus juste après
+document.addEventListener('mousedown', (e) => {
+  const r = e.target.closest('.row');
+  e.preventDefault();
+  if (r && e.button === 0) send({ t: 'pick', i: +r.dataset.i });
+  else if (r && e.button === 1) send({ t: 'pick', i: +r.dataset.i, newTab: true });
+});
+document.addEventListener('mousemove', (e) => {
+  const r = e.target.closest('.row');
+  if (r) SEL(+r.dataset.i);
+});
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+send({ t: 'suggReady' });
+</script>
+</body>
+</html>

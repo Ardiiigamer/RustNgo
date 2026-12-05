@@ -29,6 +29,15 @@ pub fn on_navigation_starting(wv: &Wv, mut f: impl FnMut(&Wv, String) + 'static)
     }
 }
 
+/// Onglet caché : WebView2 réduit la mémoire qu'il garde (sans mettre l'onglet en veille).
+pub fn memory_low(wv: &Wv, low: bool) {
+    unsafe {
+        if let Ok(w) = wv.cast::<ICoreWebView2_19>() {
+            let _ = w.SetMemoryUsageTargetLevel(if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL });
+        }
+    }
+}
+
 /// L'adresse affichée change (navigation classique ou page « application » qui change d'URL).
 pub fn on_source_changed(wv: &Wv, mut f: impl FnMut(String) + 'static) {
     let mut token = 0i64;
@@ -227,7 +236,9 @@ pub enum Verdict {
 /// Intercepte les requêtes de la page (bloqueur). Sans `images`, les images, médias et polices
 /// ne font pas l'aller-retour vers RustNgo (pages plus rapides sur les petits PC).
 /// Renvoie un petit compte rendu pour le journal de diagnostic.
-pub fn on_resource(wv: &Wv, env: ICoreWebView2Environment, images: bool, f: impl Fn(&str, &'static str) -> Verdict + 'static) -> String {
+/// `f(adresse, type, page qui demande)` : la page qui demande vient de l'en-tête Referer
+/// (le lecteur intégré dans une iframe, et non la page principale), quand il est présent.
+pub fn on_resource(wv: &Wv, env: ICoreWebView2Environment, images: bool, f: impl Fn(&str, &'static str, Option<&str>) -> Verdict + 'static) -> String {
     let mut report = String::new();
     unsafe {
         let contexts: &[COREWEBVIEW2_WEB_RESOURCE_CONTEXT] = if images {
@@ -287,7 +298,11 @@ pub fn on_resource(wv: &Wv, env: ICoreWebView2Environment, images: bool, f: impl
                 let uri = take_pwstr(uri);
                 let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 args.ResourceContext(&mut ctx)?;
-                match f(&uri, context_type(ctx)) {
+                let referer = req.Headers().ok().and_then(|hd| {
+                    let mut v = PWSTR::null();
+                    hd.GetHeader(&h("Referer"), &mut v).ok().map(|_| take_pwstr(v))
+                });
+                match f(&uri, context_type(ctx), referer.as_deref()) {
                     Verdict::Allow => {}
                     Verdict::Block => {
                         let resp = env.CreateWebResourceResponse(None, 403, &h("Blocked"), &h(""))?;
@@ -501,5 +516,111 @@ pub fn on_fullscreen(wv: &Wv, mut f: impl FnMut(bool) + 'static) {
             })),
             &mut token,
         );
+    }
+}
+
+/// Messages envoyés par la page principale (`chrome.webview.postMessage`) : (adresse de la page, texte).
+/// Sert à la page intégrée « Vols », qui vérifie en plus un jeton propre à la session.
+pub fn on_web_message(wv: &Wv, f: impl Fn(String, String) + 'static) {
+    let mut token = 0i64;
+    unsafe {
+        let _ = wv.add_WebMessageReceived(
+            &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut src = PWSTR::null();
+                args.Source(&mut src)?;
+                let src = take_pwstr(src);
+                let mut msg = PWSTR::null();
+                if args.TryGetWebMessageAsString(&mut msg).is_ok() {
+                    f(src, take_pwstr(msg));
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+/// Envoie un texte à la page (reçu par `chrome.webview.addEventListener('message', …)`).
+pub fn post_string(wv: &Wv, s: &str) {
+    unsafe {
+        let _ = wv.PostWebMessageAsString(&h(s));
+    }
+}
+
+
+/// Images reçues par la page, récupérées sans les retélécharger (traduction des scans).
+/// `want()` dit si l'onglet en a besoin ; `f(adresse, octets)` les reçoit.
+pub fn on_image_response(wv: &Wv, want: impl Fn() -> bool + 'static, f: impl Fn(String, Vec<u8>) + 'static) -> Option<i64> {
+    unsafe {
+        let Ok(w2) = wv.cast::<ICoreWebView2_2>() else { return None };
+        let f = std::rc::Rc::new(f);
+        let mut token = 0i64;
+        let _ = w2.add_WebResourceResponseReceived(
+            &WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+                if !want() {
+                    return Ok(());
+                }
+                let Some(args) = args else { return Ok(()) };
+                let resp = args.Response()?;
+                let mut status = 0i32;
+                resp.StatusCode(&mut status)?;
+                if status != 200 {
+                    return Ok(());
+                }
+                let mut uri = PWSTR::null();
+                args.Request()?.Uri(&mut uri)?;
+                let uri = take_pwstr(uri);
+                // type de contenu (en-tête parfois en minuscules), sinon d'après l'extension
+                let headers = resp.Headers()?;
+                let mut ct = String::new();
+                for name in ["Content-Type", "content-type"] {
+                    let mut p = PWSTR::null();
+                    if headers.GetHeader(&h(name), &mut p).is_ok() {
+                        ct = take_pwstr(p).to_ascii_lowercase();
+                        break;
+                    }
+                }
+                let path = uri.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+                let by_ext = [".jpg", ".jpeg", ".png", ".webp", ".avif"].iter().any(|e| path.ends_with(e));
+                let image = if ct.is_empty() || ct.starts_with("application/octet-stream") || ct.starts_with("binary/") { by_ext } else { ct.starts_with("image/") };
+                if !image || ct.contains("svg") || ct.contains("icon") || ct.contains("gif") {
+                    return Ok(());
+                }
+                let f = f.clone();
+                let _ = resp.GetContent(&WebResourceResponseViewGetContentCompletedHandler::create(Box::new(move |res, stream| {
+                    let (Ok(()), Some(stream)) = (res, stream) else { return Ok(()) };
+                    let mut buf: Vec<u8> = Vec::new();
+                    let mut chunk = vec![0u8; 256 * 1024];
+                    loop {
+                        let mut read = 0u32;
+                        let hr = stream.Read(chunk.as_mut_ptr() as *mut _, chunk.len() as u32, Some(&mut read));
+                        if hr.is_err() || read == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..read as usize]);
+                        if buf.len() > 25 * 1024 * 1024 {
+                            return Ok(());
+                        }
+                    }
+                    // les vraies pages de scan pèsent au moins quelques dizaines de Ko
+                    if buf.len() > 30_000 {
+                        f(uri, buf);
+                    }
+                    Ok(())
+                })));
+                Ok(())
+            })),
+            &mut token,
+        );
+        Some(token)
+    }
+}
+
+pub fn off_image_response(wv: &Wv, token: i64) {
+    unsafe {
+        if let Ok(w2) = wv.cast::<ICoreWebView2_2>() {
+            let _ = w2.remove_WebResourceResponseReceived(token);
+        }
     }
 }

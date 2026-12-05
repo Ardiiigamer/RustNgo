@@ -1,0 +1,24 @@
+name: Vérification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - name: Outils de compilation Windows (mingw-w64)
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: |
+          cargo test --release --lib
+          cd traducteur && cargo test --release
+      - name: Compilation Windows
+        run: cargo build --release --target x86_64-pc-windows-gnu

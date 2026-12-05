@@ -1,0 +1,1363 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vols pas chers</title>
+<style>
+:root{--bg:#f3f4f9;--card:#fff;--text:#1e2257;--muted:#5b6086;--line:#d9dcee;--brand:#4553eb;--brand-2:#2f3bc4;--soft:#eceefc;--warn:#b25a00;--warn-bg:#fff4e5;--ok:#1f7a55;--ok-bg:#e6f4ea;--ok-line:#a8d5b5}
+@media (prefers-color-scheme: dark){:root{--bg:#15161c;--card:#1f2029;--text:#e8eaff;--muted:#a3a8cc;--line:#343646;--brand:#7c86ff;--brand-2:#9aa2ff;--soft:#262840;--warn:#ffb057;--warn-bg:#33270f;--ok:#5fd3a0;--ok-bg:#123522;--ok-line:#1f5a37}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 20px 60px}
+h1{margin:0;font-size:28px;letter-spacing:-.02em}
+h2{font-size:17px;margin:28px 0 10px}
+.intro{color:var(--muted);margin:6px 0 22px;max-width:44em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+.grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px 16px}
+.f{display:flex;flex-direction:column;gap:6px;position:relative;font-weight:600;font-size:13.5px}
+.f.c3{grid-column:span 3}.f.c2{grid-column:span 2}.f.c6{grid-column:span 6}
+input,select{font:inherit;font-weight:400;color:var(--text);background:var(--card);border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0;width:100%}
+input:focus,select:focus{outline:none;border-color:var(--brand)}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.hint{font-weight:400;color:var(--muted);font-size:12.5px}
+.place{font-weight:400;color:var(--ok);font-size:12.5px;min-height:1em}
+.sugg{position:absolute;top:100%;left:0;right:0;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;margin-top:4px;box-shadow:0 12px 30px -12px rgba(20,24,60,.35);overflow:hidden;display:none}
+.sugg.show{display:block}
+.sugg button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--text);font:inherit;font-weight:400;padding:9px 12px;cursor:pointer}
+.sugg button:hover,.sugg button.on{background:var(--soft)}
+.sugg b{font-weight:700;margin-right:6px}
+.sugg small{color:var(--muted)}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:16px}
+.seg{display:inline-flex;background:var(--soft);border-radius:11px;padding:3px;gap:2px}
+.seg input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.seg label{padding:7px 14px;border-radius:9px;font-weight:600;font-size:13.5px;cursor:pointer;color:var(--muted);white-space:nowrap}
+.seg input:checked+label{background:var(--card);color:var(--text);box-shadow:0 1px 3px rgba(20,24,60,.18)}
+.seg input:focus-visible+label{outline:2px solid var(--brand)}
+.go{margin-top:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+button.primary{font:inherit;font-weight:650;border:0;border-radius:11px;padding:12px 20px;background:var(--brand);color:#fff;cursor:pointer}
+button.primary:hover{background:var(--brand-2)}
+button.primary:disabled{opacity:.6;cursor:wait}
+button.ghost{font:inherit;font-weight:600;font-size:13.5px;border:1.5px solid var(--line);background:var(--card);color:var(--text);border-radius:10px;padding:7px 12px;cursor:pointer}
+button.ghost:hover{border-color:var(--brand)}
+button.link{font:inherit;border:0;background:none;color:var(--brand-2);cursor:pointer;padding:0;text-decoration:underline}
+.err{color:#d93025;margin:0;font-size:14px}
+.keyline{margin:14px 0 0;color:var(--muted);font-size:13px}
+.setup{border:2px solid var(--brand);margin-bottom:18px}
+.setup h2{margin:0 0 6px}
+.setup ol{margin:8px 0 14px;padding-left:20px}
+.setup li{margin:4px 0}
+.setup .row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) auto;gap:10px}
+.setup .msg{margin:10px 0 0;font-size:14px}
+.status{display:flex;gap:10px;align-items:center;color:var(--muted);margin:0 0 12px;min-height:1.5em}
+.spin{width:16px;height:16px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--brand);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none}}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:flex;align-items:center;gap:8px;border:1.5px solid var(--line);border-radius:999px;padding:6px 12px 6px 10px;font-size:13.5px;cursor:pointer;background:var(--card)}
+.chip input{margin:0;width:auto;padding:0;border:0;flex:none}
+.chip small{color:var(--muted)}
+.calhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.calhead h3{margin:0;font-size:15px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.cal .dow{font-size:12px;color:var(--muted);text-align:center}
+.cal button{font:inherit;border:1px solid var(--line);background:var(--card);border-radius:9px;padding:5px 2px;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;color:var(--text)}
+.cal button .d{font-size:12px;color:var(--muted)}
+.cal button .p{font-size:13.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.cal button.lo{background:var(--ok-bg);border-color:var(--ok-line)}
+.cal button.lo .p{color:var(--ok)}
+.cal button.hi .p{color:var(--warn)}
+.cal button.sel{outline:2.5px solid var(--brand);outline-offset:-2px}
+.cal button:disabled{cursor:default;opacity:.4}
+.cal button.none .p{color:var(--muted);font-weight:400}
+.filters{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;margin:18px 0 12px}
+.filters .f{min-width:150px;flex:1 1 150px;max-width:220px}
+.filters .f.wide{max-width:none;flex:0 0 auto}
+.times{display:flex;gap:6px;flex-wrap:wrap;min-height:44px;align-items:center}
+.times label{border:1.5px solid var(--line);border-radius:999px;padding:6px 11px;font-size:13px;font-weight:600;cursor:pointer;display:flex;gap:6px;align-items:center;background:var(--card)}
+.times input{width:auto;margin:0}
+.list{padding:4px 0}
+.offer{display:grid;grid-template-columns:170px minmax(0,1fr) 170px;gap:16px;align-items:center;padding:16px 18px;border-top:1px solid var(--line)}
+.offer:first-child{border-top:0}
+.al{display:flex;align-items:center;gap:10px;font-weight:600;font-size:13.5px;min-width:0}
+.al img,.al .code{width:34px;height:34px;border-radius:9px;flex:none}
+.al img{background:#fff;object-fit:contain}
+.al .code{background:var(--soft);display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--brand-2)}
+.leg{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
+.leg+.leg{margin-top:6px}
+.leg .t{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+.leg .r{font-weight:600}
+.leg .m{color:var(--muted);font-size:13px}
+.direct{color:var(--ok);font-weight:600}
+.stay{color:var(--muted);font-size:12.5px;margin-top:4px}
+.buy{text-align:right}
+.price{font-size:25px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15}
+.pp{color:var(--muted);font-size:12px}
+a.book{display:inline-block;margin-top:8px;background:var(--brand);color:#fff;text-decoration:none;font-weight:650;border-radius:10px;padding:9px 14px;font-size:14px}
+a.book:hover{background:var(--brand-2)}
+button.follow{font:inherit;font-size:12.5px;font-weight:600;border:0;background:none;color:var(--brand-2);cursor:pointer;padding:6px 0 0;display:block;margin-left:auto}
+button.follow[aria-pressed="true"]{color:var(--ok)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 15px;display:flex;flex-direction:column;gap:4px}
+.tile .city{font-weight:700;font-size:16.5px}
+.tile small{color:var(--muted);font-size:12.5px}
+.tile .price{font-size:21px;margin-top:6px}
+.tile .acts{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap}
+.tile a.book{margin-top:0;padding:7px 12px;font-size:13.5px}
+.tile button.follow{margin:0;padding:0}
+.empty ul{margin:8px 0 0;padding-left:18px}
+details.cmp{margin-top:18px}
+details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
+.site{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 16px;padding:12px 0;border-top:1px solid var(--line)}
+.site:first-child{border-top:0}
+.site .name{font-weight:700}
+.site .name small{display:block;font-weight:400;color:var(--muted);font-size:12.5px}
+.links{display:flex;flex-wrap:wrap;gap:8px}
+.links a{display:inline-flex;align-items:center;text-decoration:none;color:var(--brand-2);background:var(--soft);border-radius:9px;padding:7px 11px;font-weight:600;font-size:13.5px}
+.alert{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.alert:first-child{border-top:0}
+.alert small{display:block;color:var(--muted);font-size:12.5px}
+.alert .ap{text-align:right;font-variant-numeric:tabular-nums}
+.alert .ap b{font-size:18px}
+.trend{display:block;font-size:12.5px;color:var(--muted)}
+.trend.down{color:var(--ok);font-weight:600}
+.trend.up{color:var(--warn)}
+.alert .acts{display:flex;gap:6px}
+.advice{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.advice .card h3{margin:0 0 8px;font-size:16px}
+.advice ul{margin:0;padding-left:18px}
+.advice li{margin:4px 0}
+.advice .careful{background:var(--warn-bg);border-color:transparent}
+.advice .careful h3{color:var(--warn)}
+.airlines{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px}
+.airlines a{color:var(--brand-2)}
+.foot{color:var(--muted);font-size:12.5px;margin-top:28px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:11px 16px;border-radius:12px;font-size:14px;max-width:min(92vw,560px);box-shadow:0 12px 30px -10px rgba(0,0,0,.45);z-index:20}
+@media (max-width:760px){
+  main{padding:22px 14px 40px}
+  .grid{grid-template-columns:1fr 1fr}
+  .f.c3,.f.c6{grid-column:span 2}.f.c2{grid-column:span 1}
+  .setup .row{grid-template-columns:1fr}
+  .offer{grid-template-columns:1fr auto;gap:10px 14px;padding:14px}
+  .offer .al{grid-column:1 / -1}
+  .site{grid-template-columns:1fr}
+  .advice{grid-template-columns:1fr}
+  .alert{grid-template-columns:1fr auto}
+  .alert .acts{grid-column:1 / -1}
+  .cal button{min-height:46px}
+  .cal button .p{font-size:12px}
+  .filters .f{max-width:none}
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>✈ Vols pas chers</h1>
+  <p class="intro">Les prix s'affichent ici, du moins cher au plus cher. Vous ne quittez RustNgo qu'au moment de payer, chez le vendeur choisi sur Aviasales.</p>
+
+  <section class="card setup" id="setup" hidden aria-labelledby="setupTitle">
+    <h2 id="setupTitle">Connecter votre clé Travelpayouts</h2>
+    <p class="hint" id="setupWhy" style="margin:0">À faire une seule fois : la clé permet à RustNgo de lire les prix relevés par Aviasales.</p>
+    <ol>
+      <li>Sur <a href="https://app.travelpayouts.com/" target="_blank" rel="noopener">app.travelpayouts.com</a>, ouvrez votre profil (icône en bas à gauche), onglet <b>API token</b>, et copiez la clé.</li>
+      <li>Vérifiez que vous avez rejoint le programme <b>Aviasales</b>.</li>
+      <li>Collez la clé ci-dessous.</li>
+    </ol>
+    <div class="row">
+      <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Clé API (32 lettres et chiffres)" aria-label="Clé API Travelpayouts">
+      <input id="marker" inputmode="numeric" autocomplete="off" placeholder="Identifiant partenaire (facultatif)" aria-label="Identifiant partenaire Travelpayouts (facultatif)">
+      <button class="primary" type="button" id="saveToken">Enregistrer la clé</button>
+    </div>
+    <p class="hint" style="margin:10px 0 0">La clé reste sur cet appareil. Elle n'apparaît jamais dans cette page et n'est envoyée qu'à Travelpayouts.</p>
+    <p class="msg" id="tokenMsg" role="status"></p>
+  </section>
+
+  <form class="card" id="form" autocomplete="off">
+    <div class="bar">
+      <div class="seg" role="radiogroup" aria-label="Type de recherche">
+        <input type="radio" name="mode" id="mRoute" value="route" checked><label for="mRoute">Un trajet</label>
+        <input type="radio" name="mode" id="mAny" value="anywhere"><label for="mAny">Partout</label>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="Aller simple ou aller-retour">
+        <input type="radio" name="trip" id="tOw" value="ow"><label for="tOw">Aller simple</label>
+        <input type="radio" name="trip" id="tRt" value="rt" checked><label for="tRt">Aller-retour</label>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="Dates">
+        <input type="radio" name="when" id="wDate" value="date" checked><label for="wDate">Dates précises</label>
+        <input type="radio" name="when" id="wMonth" value="month"><label for="wMonth">Tout un mois</label>
+      </div>
+    </div>
+    <div class="grid">
+      <label class="f c3">Départ
+        <input id="from" placeholder="Ville ou aéroport : Mâcon, Lyon, LYS…" aria-describedby="fromPlace">
+        <span class="place" id="fromPlace"></span>
+        <div class="sugg" id="fromSugg" role="listbox"></div>
+      </label>
+      <label class="f c3">Aéroports autour du départ
+        <select id="radius">
+          <option value="0">Seulement celui-ci</option>
+          <option value="100">Jusqu'à 100 km</option>
+          <option value="150" selected>Jusqu'à 150 km</option>
+          <option value="200">Jusqu'à 200 km</option>
+          <option value="300">Jusqu'à 300 km</option>
+        </select>
+      </label>
+      <label class="f c6" id="toField">Destination
+        <input id="to" placeholder="Ville, île ou aéroport : Barcelone, Marrakech, Corse…" aria-describedby="toPlace">
+        <span class="place" id="toPlace"></span>
+        <div class="sugg" id="toSugg" role="listbox"></div>
+      </label>
+      <label class="f c2" data-when="date">Aller<input type="date" id="dep"></label>
+      <label class="f c2" data-when="date" data-trip="rt">Retour<input type="date" id="ret"></label>
+      <label class="f c2" data-when="month">Mois
+        <select id="month"></select>
+      </label>
+      <label class="f c2" data-when="month" data-trip="rt">Durée sur place
+        <select id="stay">
+          <option value="1-3">1 à 3 nuits</option>
+          <option value="4-8" selected>4 à 8 nuits</option>
+          <option value="9-16">9 à 16 nuits</option>
+          <option value="1-30">Peu importe</option>
+        </select>
+      </label>
+      <label class="f c2">Voyageurs adultes
+        <select id="adults"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
+      </label>
+    </div>
+    <div class="go">
+      <button class="primary" type="submit" id="search">Chercher les prix</button>
+      <p class="err" id="err" role="alert"></p>
+    </div>
+    <p class="keyline" id="keyline" hidden>Clé Travelpayouts enregistrée. <button type="button" class="link" id="changeKey">Changer la clé</button></p>
+  </form>
+
+  <section id="results" hidden aria-labelledby="resTitle">
+    <h2 id="resTitle">Résultats</h2>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+    <div class="chips" id="origins" aria-label="Aéroports de départ"></div>
+
+    <div class="card" id="calWrap" hidden style="margin-top:16px">
+      <div class="calhead">
+        <button type="button" class="ghost" id="calPrev" aria-label="Mois précédent">‹</button>
+        <h3 id="calTitle"></h3>
+        <button type="button" class="ghost" id="calNext" aria-label="Mois suivant">›</button>
+      </div>
+      <div class="cal" id="cal"></div>
+      <p class="hint" id="calNote" style="margin:10px 0 0">Prix de l'aller, par jour de départ. Touchez un jour pour voir ses vols.</p>
+    </div>
+
+    <div class="filters" id="filters">
+      <label class="f">Escales
+        <select id="fStops"><option value="any">Peu importe</option><option value="1">1 escale maximum</option><option value="0">Vols directs seulement</option></select>
+      </label>
+      <label class="f">Budget maximum
+        <input id="fBudget" type="number" min="0" step="10" inputmode="numeric" placeholder="€ par adulte">
+      </label>
+      <label class="f" data-mode="route">Compagnie
+        <select id="fAirline"><option value="">Toutes</option></select>
+      </label>
+      <label class="f" data-mode="route">Trier par
+        <select id="fSort"><option value="price">Prix</option><option value="duration">Durée de vol</option><option value="dep">Date et heure de départ</option></select>
+      </label>
+      <label class="f" data-mode="anywhere">Région
+        <select id="fRegion"><option value="all">Partout</option><option value="FR">France</option><option value="EU">Europe</option><option value="world">Hors d'Europe</option></select>
+      </label>
+      <div class="f wide" data-mode="route">Heure de départ
+        <div class="times" role="group" aria-label="Heure de départ">
+          <label><input type="checkbox" value="m">Matin</label>
+          <label><input type="checkbox" value="a">Après-midi</label>
+          <label><input type="checkbox" value="e">Soir</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="card list" id="list" hidden style="padding:0"></div>
+    <div class="tiles" id="tiles" hidden></div>
+    <div class="card empty" id="empty" hidden></div>
+
+    <details class="cmp" id="cmp">
+      <summary>Comparer aussi sur d'autres sites</summary>
+      <div class="card" id="sites" style="margin-top:10px"></div>
+    </details>
+  </section>
+
+  <section id="alertsSec" hidden aria-labelledby="alertsTitle">
+    <h2 id="alertsTitle">Mes alertes de prix</h2>
+    <div class="card">
+      <div id="alerts"></div>
+      <div class="go" style="margin-top:12px">
+        <button type="button" class="ghost" id="checkNow">Vérifier maintenant</button>
+        <span class="hint" id="alertsNote"></span>
+      </div>
+    </div>
+  </section>
+
+  <h2>Avant de payer</h2>
+  <div class="advice">
+    <div class="card careful">
+      <h3>Vérifiez sur la page du vendeur</h3>
+      <ul>
+        <li><b>Le prix exact</b> : les prix affichés ici ont été relevés lors de recherches récentes. Aviasales les confirme, ou les corrige, au moment de choisir le vendeur.</li>
+        <li><b>Les bagages</b> : chez les compagnies à bas prix, la valise en soute et parfois le bagage cabine sont payants.</li>
+        <li><b>Les abonnements ajoutés</b> par certaines agences (offre « Prime » d'eDreams, Opodo, GoVoyages) : décochez-les si vous n'en voulez pas.</li>
+        <li><b>Les correspondances à billets séparés</b> (« self-transfer ») : si le premier vol a du retard, le suivant ne vous attend pas.</li>
+        <li><b>Le paiement</b> : préférez la carte bancaire, qui permet de contester un débit.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Acheter chez la compagnie</h3>
+      <p class="hint" style="margin:0 0 10px">Même vol, même prix ou presque : en cas d'annulation, vous n'avez qu'un seul interlocuteur.</p>
+      <div class="airlines">
+        <a href="https://wwws.airfrance.fr/" target="_blank" rel="noopener">Air France</a>
+        <a href="https://www.transavia.com/fr-FR/accueil/" target="_blank" rel="noopener">Transavia</a>
+        <a href="https://www.easyjet.com/fr" target="_blank" rel="noopener">easyJet</a>
+        <a href="https://www.ryanair.com/fr/fr" target="_blank" rel="noopener">Ryanair</a>
+        <a href="https://www.volotea.com/fr/" target="_blank" rel="noopener">Volotea</a>
+        <a href="https://www.vueling.com/fr" target="_blank" rel="noopener">Vueling</a>
+        <a href="https://www.klm.fr/" target="_blank" rel="noopener">KLM</a>
+        <a href="https://www.lufthansa.com/" target="_blank" rel="noopener">Lufthansa</a>
+        <a href="https://www.swiss.com/" target="_blank" rel="noopener">Swiss</a>
+        <a href="https://www.ita-airways.com/" target="_blank" rel="noopener">ITA Airways</a>
+        <a href="https://www.iberia.com/" target="_blank" rel="noopener">Iberia</a>
+        <a href="https://www.flytap.com/" target="_blank" rel="noopener">TAP</a>
+        <a href="https://www.royalairmaroc.com/" target="_blank" rel="noopener">Royal Air Maroc</a>
+        <a href="https://www.tunisair.com/" target="_blank" rel="noopener">Tunisair</a>
+        <a href="https://www.turkishairlines.com/" target="_blank" rel="noopener">Turkish Airlines</a>
+      </div>
+    </div>
+  </div>
+
+  <p class="foot">Prix : Aviasales, via l'API de données Travelpayouts (prix relevés lors de recherches de voyageurs ces derniers jours). Logos des compagnies : Aviasales. Aéroports : OurAirports (domaine public) ; une ville sans aéroport est située avec OpenStreetMap (Nominatim).</p>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+const NONCE = '__NONCE__';
+const AIRPORTS = __AIRPORTS__; // [IATA, nom, ville, pays, lat, lon, taille 1-3]
+const BY = Object.create(null);
+for (const a of AIRPORTS) BY[a[0]] = a;
+const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const ALIAS = {
+  'londres': 'london', 'geneve': 'geneva', 'venise': 'venice', 'barcelone': 'barcelona', 'seville': 'seville', 'lisbonne': 'lisbon',
+  'athenes': 'athens', 'varsovie': 'warsaw', 'copenhague': 'copenhagen', 'vienne': 'vienna', 'bruxelles': 'brussels', 'edimbourg': 'edinburgh',
+  'cracovie': 'krakow', 'bucarest': 'bucharest', 'alger': 'algiers', 'le caire': 'cairo', 'pekin': 'beijing', 'moscou': 'moscow', 'bale': 'basel',
+  'francfort': 'frankfurt', 'hambourg': 'hamburg', 'valence': 'valencia', 'catane': 'catania', 'palerme': 'palermo', 'thessalonique': 'thessaloniki',
+  'marrakech': 'marrakesh', 'singapour': 'singapore', 'seoul': ['ICN', 'GMP'], 'tokyo': ['HND', 'NRT'], 'new york': ['JFK', 'EWR', 'LGA'],
+  'paris': ['CDG', 'ORY', 'BVA'], 'milan': ['MXP', 'LIN', 'BGY'], 'rome': ['FCO', 'CIA'], 'dubai': ['DXB', 'DWC'], 'stockholm': ['ARN', 'BMA', 'NYO'],
+  'oslo': ['OSL', 'TRF'], 'reykjavik': ['KEF'], 'islande': ['KEF'], 'la reunion': ['RUN', 'ZSE'], 'reunion': ['RUN', 'ZSE'], 'guadeloupe': ['PTP'],
+  'martinique': ['FDF'], 'tahiti': ['PPT'], 'maurice': ['MRU'], 'ile maurice': ['MRU'], 'seychelles': ['SEZ'], 'malte': ['MLA'],
+  'tenerife': ['TFS', 'TFN'], 'gran canaria': ['LPA'], 'canaries': ['TFS', 'TFN', 'LPA', 'ACE', 'FUE'], 'bali': ['DPS'], 'bombay': ['BOM'], 'mumbai': ['BOM'],
+  'le cap': ['CPT'], 'mexico': ['MEX'], 'la havane': ['HAV'], 'fes': ['FEZ'], 'oran': ['ORN'], 'agadir': ['AGA'], 'djerba': ['DJE'],
+  'charm el cheikh': ['SSH'], 'corse': ['AJA', 'BIA', 'CLY', 'FSC'], 'majorque': ['PMI'], 'ibiza': ['IBZ'], 'minorque': ['MAH'], 'crete': ['HER', 'CHQ'],
+  'sardaigne': ['CAG', 'OLB', 'AHO'], 'sicile': ['CTA', 'PMO'], 'baleares': ['PMI', 'IBZ', 'MAH'], 'madere': ['FNC'], 'acores': ['PDL'],
+  'zagreb': ['ZAG'], 'ljubljana': ['LJU'], 'helsinki': ['HEL'], 'bruxelles charleroi': ['CRL'],
+};
+
+const EUROPE = new Set('FR BE CH LU DE IT ES PT GB IE NL AT PL CZ SK HU SI HR GR CY MT DK SE NO FI IS EE LV LT RO BG RS BA ME MK AL MC AD XK MD UA'.split(' '));
+// Codes « ville » d'Aviasales pour les villes à plusieurs aéroports : [nom, pays]
+const CITY = {
+  PAR: ['Paris', 'FR'], LON: ['Londres', 'GB'], MIL: ['Milan', 'IT'], ROM: ['Rome', 'IT'], STO: ['Stockholm', 'SE'], OSL: ['Oslo', 'NO'],
+  BER: ['Berlin', 'DE'], MOW: ['Moscou', 'RU'], NYC: ['New York', 'US'], TYO: ['Tokyo', 'JP'], SEL: ['Séoul', 'KR'], REK: ['Reykjavik', 'IS'],
+  BUH: ['Bucarest', 'RO'], TCI: ['Tenerife', 'ES'], WAS: ['Washington', 'US'], CHI: ['Chicago', 'US'], YTO: ['Toronto', 'CA'], YMQ: ['Montréal', 'CA'],
+  SAO: ['São Paulo', 'BR'], RIO: ['Rio de Janeiro', 'BR'], BUE: ['Buenos Aires', 'AR'], OSA: ['Osaka', 'JP'], BJS: ['Pékin', 'CN'], SHA: ['Shanghai', 'CN'],
+  JKT: ['Jakarta', 'ID'], EAP: ['Bâle-Mulhouse', 'FR'], BRU: ['Bruxelles', 'BE'], VCE: ['Venise', 'IT'], IST: ['Istanbul', 'TR'], DXB: ['Dubaï', 'AE'],
+};
+const AIRPORT_CITY = {
+  CDG: 'PAR', ORY: 'PAR', BVA: 'PAR', LHR: 'LON', LGW: 'LON', STN: 'LON', LTN: 'LON', LCY: 'LON', SEN: 'LON', MXP: 'MIL', LIN: 'MIL', BGY: 'MIL',
+  FCO: 'ROM', CIA: 'ROM', ARN: 'STO', BMA: 'STO', NYO: 'STO', TRF: 'OSL', HND: 'TYO', NRT: 'TYO', JFK: 'NYC', EWR: 'NYC', LGA: 'NYC', ICN: 'SEL', GMP: 'SEL',
+  DWC: 'DXB', TFS: 'TCI', TFN: 'TCI', OTP: 'BUH', KEF: 'REK', SVO: 'MOW', DME: 'MOW', VKO: 'MOW', IAD: 'WAS', DCA: 'WAS', ORD: 'CHI', MDW: 'CHI', YYZ: 'YTO',
+  YUL: 'YMQ', GRU: 'SAO', GIG: 'RIO', EZE: 'BUE', AEP: 'BUE', KIX: 'OSA', ITM: 'OSA', PEK: 'BJS', PKX: 'BJS', PVG: 'SHA', CGK: 'JKT', BSL: 'EAP', MLH: 'EAP',
+  CRL: 'BRU', TSF: 'VCE', SAW: 'IST',
+};
+// Noms français des villes (les données d'aéroports sont en anglais)
+const FRN = {
+  london: 'Londres', geneva: 'Genève', venice: 'Venise', barcelona: 'Barcelone', seville: 'Séville', lisbon: 'Lisbonne', athens: 'Athènes', warsaw: 'Varsovie',
+  copenhagen: 'Copenhague', vienna: 'Vienne', brussels: 'Bruxelles', edinburgh: 'Édimbourg', krakow: 'Cracovie', bucharest: 'Bucarest', algiers: 'Alger',
+  cairo: 'Le Caire', beijing: 'Pékin', moscow: 'Moscou', basel: 'Bâle', frankfurt: 'Francfort', 'frankfurt am main': 'Francfort', hamburg: 'Hambourg',
+  valencia: 'Valence', catania: 'Catane', palermo: 'Palerme', thessaloniki: 'Thessalonique', marrakesh: 'Marrakech', singapore: 'Singapour', naples: 'Naples',
+  bologna: 'Bologne', pisa: 'Pise', florence: 'Florence', cologne: 'Cologne', munich: 'Munich', prague: 'Prague', dusseldorf: 'Düsseldorf', tenerife: 'Tenerife',
+  'las palmas': 'Las Palmas', 'palma de mallorca': 'Palma de Majorque', 'mahon': 'Minorque', heraklion: 'Héraklion', 'saint denis': 'Saint-Denis (La Réunion)',
+  tunis: 'Tunis', casablanca: 'Casablanca', fez: 'Fès', 'new york': 'New York', montreal: 'Montréal', 'cape town': 'Le Cap', 'mexico city': 'Mexico',
+  havana: 'La Havane', 'santo domingo': 'Saint-Domingue', 'pointe a pitre': 'Pointe-à-Pitre', 'fort de france': 'Fort-de-France', 'tel aviv': 'Tel Aviv-Jaffa',
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const km = (a, b, c, d) => {
+  const r = Math.PI / 180, x = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(x));
+};
+const center = (list) => ({ lat: list.reduce((s, a) => s + a[4], 0) / list.length, lon: list.reduce((s, a) => s + a[5], 0) / list.length });
+const label = (a) => `${a[2] || a[1]}`;
+const REGION = (() => { try { return new Intl.DisplayNames(['fr'], { type: 'region' }); } catch (e) { return null; } })();
+const countryName = (cc) => { try { return (REGION && cc && REGION.of(cc)) || cc || ''; } catch (e) { return cc || ''; } };
+const EUR = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const money = (n) => EUR.format(Math.round(n));
+
+/* ---------- dates ---------- */
+const pad = (n) => String(n).padStart(2, '0');
+const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const TODAY = isoDay(new Date());
+const THIS_MONTH = TODAY.slice(0, 7);
+const addDays = (s, n) => { const d = new Date(s.slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return isoDay(d); };
+const monthAdd = (m, n) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const dayFmt = (s) => new Date(s.slice(0, 10) + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+const monthFmt = (m) => new Date(m + '-15T12:00:00').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+const nightsBetween = (a, b) => Math.round((new Date(b.slice(0, 10) + 'T12:00:00') - new Date(a.slice(0, 10) + 'T12:00:00')) / 86400000);
+const hhmm = (s) => (s && s.length >= 16 ? s.slice(11, 16).replace(':', ' h ') : '');
+const dur = (m) => (!m ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + pad(m % 60) : ''}`);
+const stopsTxt = (n) => (n === 0 ? 'Direct' : n === 1 ? '1 escale' : `${n} escales`);
+const slot = (s) => { const h = +String(s).slice(11, 13); return h >= 5 && h < 12 ? 'm' : h >= 12 && h < 18 ? 'a' : 'e'; };
+const ago = (ms) => {
+  const m = Math.round((Date.now() - ms) / 60000);
+  return m < 2 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 48 * 60 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} jours`;
+};
+
+/* ---------- compagnies ---------- */
+const AIRLINES = {
+  AF: 'Air France', TO: 'Transavia France', HV: 'Transavia', U2: 'easyJet', EC: 'easyJet Europe', DS: 'easyJet Suisse', FR: 'Ryanair', RK: 'Ryanair UK',
+  AL: 'Malta Air', V7: 'Volotea', VY: 'Vueling', KL: 'KLM', LH: 'Lufthansa', LX: 'Swiss', AZ: 'ITA Airways', IB: 'Iberia', I2: 'Iberia Express',
+  UX: 'Air Europa', TP: 'TAP', AT: 'Royal Air Maroc', TU: 'Tunisair', AH: 'Air Algérie', TK: 'Turkish Airlines', PC: 'Pegasus', W6: 'Wizz Air',
+  W4: 'Wizz Air Malta', BA: 'British Airways', EI: 'Aer Lingus', SN: 'Brussels Airlines', OS: 'Austrian', LO: 'LOT', SK: 'SAS', AY: 'Finnair',
+  DY: 'Norwegian', D8: 'Norwegian', A3: 'Aegean', EW: 'Eurowings', LS: 'Jet2', BT: 'airBaltic', JU: 'Air Serbia', OU: 'Croatia Airlines',
+  RO: 'Tarom', FB: 'Bulgaria Air', EK: 'Emirates', QR: 'Qatar Airways', EY: 'Etihad', MS: 'EgyptAir', LY: 'El Al', DL: 'Delta', AA: 'American',
+  UA: 'United', AC: 'Air Canada', TS: 'Air Transat', SS: 'Corsair', BF: 'French bee', UU: 'Air Austral', TX: 'Air Caraïbes', XK: 'Air Corsica',
+  TN: 'Air Tahiti Nui', MK: 'Air Mauritius', BJ: 'Nouvelair', '3O': 'Air Arabia Maroc', G9: 'Air Arabia', SV: 'Saudia', WK: 'Edelweiss',
+  '4U': 'Eurowings', DE: 'Condor', X3: 'TUI fly', TB: 'TUI fly Belgium', BY: 'TUI Airways', OR: 'TUI fly Pays-Bas', '2L': 'Helvetic',
+  V8: 'Iberojet', NT: 'Binter', YW: 'Air Nostrum', EN: 'Air Dolomiti', LG: 'Luxair', WF: 'Widerøe', '5O': 'ASL Airlines France', ZB: 'Air Albania',
+};
+const airlineName = (c) => AIRLINES[c] || c || 'Compagnie';
+
+/* ---------- pont avec RustNgo ---------- */
+const bridge = (() => {
+  const wait = new Map();
+  const listeners = [];
+  let seq = 0, send = null;
+  const recv = (raw) => {
+    let m;
+    try { m = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
+    if (!m) return;
+    if (m.event) { for (const f of listeners) f(m); return; }
+    const w = wait.get(m.id);
+    if (w) { wait.delete(m.id); w(m); }
+  };
+  if (window.chrome && window.chrome.webview) {
+    send = (s) => window.chrome.webview.postMessage(s);
+    window.chrome.webview.addEventListener('message', (e) => recv(e.data));
+  } else if (window.RustNgoVols) {
+    send = (s) => window.RustNgoVols.postMessage(s);
+    window.RustNgoVols.onmessage = (e) => recv(e.data);
+  }
+  return {
+    ok: !!send,
+    on: (f) => listeners.push(f),
+    call(op, args = {}, timeout = 45000) {
+      return new Promise((resolve) => {
+        if (!send) return resolve({ ok: false, error: 'nobridge' });
+        const id = ++seq;
+        wait.set(id, resolve);
+        send(JSON.stringify({ ...args, n: NONCE, id, op }));
+        setTimeout(() => { if (wait.delete(id)) resolve({ id, ok: false, error: 'délai dépassé' }); }, timeout);
+      });
+    },
+  };
+})();
+const isAndroid = !!window.RustNgoVols;
+
+/* ---------- recherche d'aéroports (identique à la version liens) ---------- */
+/** Propositions : groupe de villes, aéroports, puis recherche de lieu. */
+function suggest(q) {
+  const n = norm(q);
+  if (n.length < 2) return [];
+  const out = [];
+  const alias = ALIAS[n];
+  if (Array.isArray(alias)) {
+    const list = alias.map((c) => BY[c]).filter(Boolean);
+    if (list.length) out.push({ kind: 'group', codes: list.map((a) => a[0]), ...center(list), text: q.trim(), sub: list.map((a) => a[0]).join(', ') });
+  }
+  const tok = typeof alias === 'string' ? alias : n;
+  const scored = [];
+  for (const a of AIRPORTS) {
+    let s = 0;
+    if (a[0].toLowerCase() === n) s = 1000;
+    else {
+      const city = norm(a[2]), name = norm(a[1]);
+      if (city === tok) s = 600;
+      else if (city.startsWith(tok)) s = 450;
+      else if ((' ' + name).includes(' ' + tok)) s = 300;
+      else if (city.includes(tok)) s = 150;
+    }
+    if (s) scored.push([s + a[6] * 20 + (a[3] === 'FR' ? 40 : EUROPE.has(a[3]) ? 20 : 0), a]);
+  }
+  scored.sort((x, y) => y[0] - x[0]);
+  const best = scored.slice(0, 7).map(([, a]) => a);
+  // plusieurs grands aéroports pour la même ville : proposer « tous »
+  if (!out.length && best.length > 1) {
+    const top = best[0];
+    const group = best.filter((a) => a[6] >= 2 && km(top[4], top[5], a[4], a[5]) < 90);
+    if (group.length > 1) out.push({ kind: 'group', codes: group.map((a) => a[0]), ...center(group), text: label(top), sub: group.map((a) => a[0]).join(', ') });
+  }
+  for (const a of best) out.push({ kind: 'airport', codes: [a[0]], lat: a[4], lon: a[5], text: `${a[1]}`, sub: `${a[0]} · ${a[2] || ''} (${a[3]})` });
+  out.push({ kind: 'place', text: q.trim(), sub: 'Chercher cette ville (OpenStreetMap)' });
+  return out;
+}
+
+const state = { from: null, to: null };
+
+function setupField(key) {
+  const input = $(key), box = $(key + 'Sugg'), place = $(key + 'Place');
+  let items = [], idx = -1;
+  const close = () => { box.classList.remove('show'); idx = -1; };
+  const choose = async (it) => {
+    close();
+    if (it.kind === 'place') {
+      place.textContent = 'Recherche du lieu…';
+      const p = await geocode(it.text);
+      if (!p) { place.textContent = ''; showError(`Lieu introuvable : « ${it.text} ».`); return; }
+      state[key] = p;
+      input.value = it.text;
+      place.textContent = '📍 ' + p.text;
+    } else {
+      state[key] = it;
+      input.value = it.kind === 'airport' ? `${it.text} (${it.codes[0]})` : it.text;
+      place.textContent = it.kind === 'group' ? `Aéroports : ${it.sub}` : `Aéroport ${it.codes[0]}`;
+    }
+    refresh();
+  };
+  const render = () => {
+    box.innerHTML = items.map((it, i) => `<button type="button" role="option" class="${i === idx ? 'on' : ''}" data-i="${i}"><b>${esc(it.kind === 'group' ? 'Tous les aéroports : ' + it.text : it.text)}</b><small>${esc(it.sub)}</small></button>`).join('');
+    box.classList.toggle('show', items.length > 0);
+    for (const b of box.querySelectorAll('button')) b.onmousedown = (e) => { e.preventDefault(); choose(items[+b.dataset.i]); };
+  };
+  input.addEventListener('input', () => { state[key] = null; place.textContent = ''; items = suggest(input.value); idx = -1; render(); });
+  input.addEventListener('keydown', (e) => {
+    if (!box.classList.contains('show')) return;
+    if (e.key === 'ArrowDown') { idx = Math.min(items.length - 1, idx + 1); render(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { idx = Math.max(0, idx - 1); render(); e.preventDefault(); }
+    else if (e.key === 'Enter' && idx >= 0) { choose(items[idx]); e.preventDefault(); }
+    else if (e.key === 'Escape') close();
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  return {
+    // texte tapé sans choisir dans la liste : meilleure proposition, sinon recherche du lieu
+    async resolve() {
+      if (state[key] || !input.value.trim()) return state[key];
+      const text = input.value;
+      const list = suggest(text).filter((it) => it.kind !== 'place');
+      const n = norm(text), al = ALIAS[n], tok = typeof al === 'string' ? al : n;
+      // Choix automatique prudent : code IATA, ville groupée, ou aéroport européen au nom exact (accents compris).
+      // Sinon on cherche le lieu (« Mâcon » ne doit pas devenir Macon, aux États-Unis).
+      let exact = list.find((it) => it.kind === 'group');
+      const first = list[0];
+      if (!exact && first && first.kind === 'airport') {
+        const a = BY[first.codes[0]], raw = text.trim().toLowerCase();
+        if (a[0].toLowerCase() === n) exact = first;
+        else if (EUROPE.has(a[3]) && (a[2].toLowerCase().startsWith(raw) || a[1].toLowerCase().includes(raw) || (typeof al === 'string' && norm(a[1] + ' ' + a[2]).includes(tok)))) exact = first;
+      }
+      await choose(exact || { kind: 'place', text });
+      return state[key];
+    },
+  };
+}
+
+const geoCache = Object.create(null);
+async function geocode(q) {
+  const k = norm(q);
+  if (k in geoCache) return geoCache[k];
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=fr&q=' + encodeURIComponent(q));
+    const j = await r.json();
+    const p = j && j[0] ? { kind: 'place', lat: +j[0].lat, lon: +j[0].lon, text: j[0].display_name.split(',').slice(0, 3).join(',').trim(), codes: [] } : null;
+    geoCache[k] = p;
+    return p;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Aéroports autour d'un point, les plus proches d'abord (les grands passent devant les petits). */
+function nearby(p, radius, max) {
+  const list = [];
+  for (const a of AIRPORTS) {
+    const d = km(p.lat, p.lon, a[4], a[5]);
+    if (d <= radius) list.push({ a, d });
+  }
+  list.sort((x, y) => (x.d - x.a[6] * 25) - (y.d - y.a[6] * 25));
+  return list.slice(0, max);
+}
+
+const fieldFrom = setupField('from');
+const fieldTo = setupField('to');
+let origins = [];
+function refresh() { if (S.q) renderAll(); }
+function showError(m) { $('err').textContent = m || ''; }
+
+/* ---------- état ---------- */
+let CFG = { hasToken: false, marker: '', alerts: [], checked: 0 };
+const S = { q: null, mode: 'route', offers: [], dests: [], fetched: new Set(), cal: null, busy: false, calSeq: 0, searchSeq: 0 };
+const radio = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value;
+const setRadio = (name, v) => { const r = document.querySelector(`input[name="${name}"][value="${v}"]`); if (r) r.checked = true; };
+const stayRange = () => $('stay').value.split('-').map(Number);
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, 6500);
+}
+
+function setStatus(text, busy) {
+  $('status').innerHTML = (busy ? '<span class="spin" aria-hidden="true"></span>' : '') + `<span>${esc(text)}</span>`;
+}
+
+/* ---------- clé ---------- */
+function renderSetup(message, isError) {
+  const need = bridge.ok && (!CFG.hasToken || message !== undefined);
+  $('setup').hidden = !need;
+  $('keyline').hidden = !(bridge.ok && CFG.hasToken);
+  $('tokenMsg').textContent = message || '';
+  $('tokenMsg').style.color = isError ? '#d93025' : 'var(--ok)';
+  if (CFG.marker && !$('marker').value) $('marker').value = CFG.marker;
+}
+
+$('saveToken').addEventListener('click', async () => {
+  const token = $('token').value.trim(), marker = $('marker').value.trim();
+  if (!token) { renderSetup('Collez d\'abord la clé.', true); return; }
+  $('saveToken').disabled = true;
+  $('tokenMsg').style.color = 'var(--muted)';
+  $('tokenMsg').textContent = 'Vérification de la clé auprès de Travelpayouts…';
+  const r = await bridge.call('setToken', { token, marker });
+  $('saveToken').disabled = false;
+  if (!r.ok) { renderSetup(r.error || 'La clé n\'a pas pu être enregistrée.', true); return; }
+  CFG = r.config;
+  $('token').value = '';
+  renderSetup();
+  toast(r.warning || 'Clé enregistrée : vous pouvez chercher des vols.');
+  $('from').focus();
+});
+$('changeKey').addEventListener('click', () => { renderSetup(''); $('token').focus(); });
+
+/* ---------- formulaire ---------- */
+function syncForm() {
+  const mode = radio('mode'), trip = radio('trip'), when = radio('when');
+  $('toField').hidden = mode !== 'route';
+  for (const el of document.querySelectorAll('[data-when]')) {
+    el.hidden = el.dataset.when !== when || (el.dataset.trip === 'rt' && trip !== 'rt');
+  }
+}
+for (const n of ['mode', 'trip', 'when']) for (const r of document.querySelectorAll(`input[name="${n}"]`)) r.addEventListener('change', syncForm);
+
+(() => {
+  const sel = $('month');
+  for (let i = 0; i < 12; i++) {
+    const m = monthAdd(THIS_MONTH, i);
+    const o = document.createElement('option');
+    o.value = m;
+    o.textContent = monthFmt(m).replace(/^./, (c) => c.toUpperCase());
+    sel.appendChild(o);
+  }
+  sel.value = monthAdd(THIS_MONTH, 1);
+  const dep = addDays(TODAY, 21);
+  $('dep').value = dep;
+  $('dep').min = TODAY;
+  $('ret').value = addDays(dep, 7);
+  $('ret').min = TODAY;
+  syncForm();
+})();
+$('dep').addEventListener('change', () => { if ($('ret').value && $('ret').value < $('dep').value) $('ret').value = addDays($('dep').value, 7); });
+
+/** Aéroports de destination à interroger : codes « ville » quand il y en a (Paris → PAR). */
+function destCodes(to) {
+  if (to.cityCode) return [to.cityCode];
+  const codes = to.codes && to.codes.length ? to.codes : nearby(to, 70, 4).map((x) => x.a[0]);
+  return [...new Set(codes.map((c) => AIRPORT_CITY[c] || c))].slice(0, 4);
+}
+const cityOf = (code) => AIRPORT_CITY[code] || code;
+
+async function readForm() {
+  const mode = radio('mode'), rt = radio('trip') === 'rt', when = radio('when');
+  const from = await fieldFrom.resolve();
+  if (!from) { showError('Indiquez une ville ou un aéroport de départ.'); return null; }
+  let dests = [];
+  if (mode === 'route') {
+    const to = await fieldTo.resolve();
+    if (!to) { showError('Indiquez une destination, ou choisissez « Partout ».'); return null; }
+    dests = destCodes(to);
+    if (!dests.length) { showError('Aucun aéroport trouvé près de cette destination.'); return null; }
+  }
+  const q = { mode, rt, when, dests, adults: +$('adults').value };
+  if (when === 'date') {
+    q.dep = $('dep').value;
+    q.ret = rt ? $('ret').value : '';
+    if (!q.dep || q.dep < TODAY) { showError('Choisissez une date d\'aller à venir.'); return null; }
+    if (rt && (!q.ret || q.ret < q.dep)) { showError('Choisissez une date de retour après l\'aller.'); return null; }
+  } else {
+    q.month = $('month').value;
+  }
+  // aéroports de départ : ceux choisis, puis ceux du rayon
+  const radius = +$('radius').value;
+  const prev = new Map(origins.map((o) => [o.a[0], o.on]));
+  const seen = new Set();
+  const list = [];
+  for (const c of from.codes || []) if (BY[c] && !seen.has(c)) { seen.add(c); list.push({ a: BY[c], d: 0, on: true }); }
+  const minR = from.codes && from.codes.length ? radius : Math.max(radius, 80);
+  if (minR > 0) {
+    for (const x of nearby(from, minR, 10)) {
+      if (seen.has(x.a[0])) continue;
+      seen.add(x.a[0]);
+      list.push({ a: x.a, d: x.d, on: x.a[6] >= 2 || list.length < 3 });
+    }
+  }
+  if (!list.length) { showError('Aucun aéroport avec des vols réguliers dans ce rayon : élargissez-le.'); return null; }
+  for (const o of list) if (prev.has(o.a[0])) o.on = prev.get(o.a[0]);
+  if (!list.some((o) => o.on)) list[0].on = true;
+  origins = list;
+  return q;
+}
+
+/* ---------- appels à l'API (par RustNgo, qui ajoute la clé) ---------- */
+class ApiError extends Error { constructor(kind, msg) { super(msg); this.kind = kind; } }
+const clean = (o) => { const r = {}; for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '' && v !== false) r[k] = v; return r; };
+const MARKETS = [null, 'fr'];
+
+/** Données d'une requête ; si le marché par défaut n'a rien, on essaie le marché français. */
+async function fetchData(path, params) {
+  let netErr = null;
+  for (const market of MARKETS) {
+    const p = clean({ ...params, currency: 'eur', market: market || undefined });
+    if (params.one_way === false) p.one_way = false;
+    const r = await bridge.call('api', { path, params: p });
+    if (!r.ok) {
+      if (r.error === 'notoken' || r.status === 401 || r.status === 403) throw new ApiError('token', 'clé refusée');
+      if (r.status === 429) throw new ApiError('rate', 'trop de recherches');
+      if (r.error === 'nobridge') throw new ApiError('bridge', 'hors de RustNgo');
+      netErr = r.error || `erreur ${r.status}`;
+      if (!r.status) break;
+      continue;
+    }
+    let j = null;
+    try { j = JSON.parse(r.body); } catch (e) {}
+    const data = j && j.data;
+    const n = Array.isArray(data) ? data.length : data && typeof data === 'object' ? Object.keys(data).length : 0;
+    if (n) return { data, market };
+    netErr = null;
+  }
+  if (netErr) throw new ApiError('net', netErr);
+  return { data: null, market: null };
+}
+
+/** Exécute des tâches, quelques-unes à la fois. */
+async function pool(tasks, n, onDone) {
+  const out = new Array(tasks.length);
+  let i = 0, done = 0;
+  const worker = async () => {
+    while (i < tasks.length) {
+      const k = i++;
+      try { out[k] = { ok: true, v: await tasks[k]() }; } catch (e) { out[k] = { ok: false, e }; }
+      if (onDone) onDone(++done, tasks.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, tasks.length) }, worker));
+  return out;
+}
+
+function checkFailures(results) {
+  const fails = results.filter((r) => !r.ok).map((r) => r.e);
+  const tokenErr = fails.find((e) => e && e.kind === 'token');
+  if (tokenErr) throw tokenErr;
+  const rate = fails.find((e) => e && e.kind === 'rate');
+  if (rate && fails.length === results.length) throw rate;
+  if (fails.length && fails.length === results.length) throw fails[0] || new ApiError('net', 'connexion');
+}
+
+function toOffer(d, market) {
+  const rt = !!d.return_at;
+  return {
+    price: Math.round(+d.price || 0), origin: d.origin_airport || d.origin || '', dest: d.destination_airport || d.destination || '',
+    city: d.destination || '', dep: d.departure_at || '', ret: d.return_at || '', airline: d.airline || '', flight: d.flight_number || '',
+    stops: +d.transfers || 0, rstops: +d.return_transfers || 0, durTo: +(d.duration_to || (!rt ? d.duration : 0) || 0), durBack: +(d.duration_back || 0),
+    link: d.link || '', market,
+  };
+}
+
+/* ---------- recherche ---------- */
+async function runSearch() {
+  if (S.busy) return;
+  showError('');
+  if (!bridge.ok) { showError('Cette page fonctionne dans RustNgo : ouvrez-la avec le bouton ✈ de la barre.'); return; }
+  if (!CFG.hasToken) { renderSetup(); $('setup').scrollIntoView({ behavior: 'smooth', block: 'start' }); showError('Ajoutez d\'abord votre clé Travelpayouts (une seule fois).'); return; }
+  S.busy = true;
+  $('search').disabled = true;
+  try {
+    const q = await readForm();
+    if (!q) return;
+    S.q = q;
+    S.failed = false;
+    S.mode = q.mode;
+    S.offers = [];
+    S.dests = [];
+    $('results').hidden = false;
+    renderOrigins();
+    renderAll();
+    $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (q.mode === 'route') {
+      loadCalendar(q.when === 'date' ? q.dep.slice(0, 7) : q.month);
+      await searchRoute(q);
+    } else {
+      S.cal = null;
+      await searchAnywhere(q);
+    }
+  } catch (e) {
+    handleError(e);
+  } finally {
+    S.busy = false;
+    $('search').disabled = false;
+    renderAll();
+  }
+}
+
+function handleError(e) {
+  const kind = e && e.kind;
+  S.failed = true;
+  if (kind === 'token') {
+    CFG.hasToken = false;
+    renderSetup('Travelpayouts a refusé la clé enregistrée : collez-la à nouveau.', true);
+    setStatus('Clé refusée par Travelpayouts.');
+    $('setup').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else if (kind === 'rate') {
+    setStatus('Trop de recherches en peu de temps : réessayez dans une minute.');
+  } else if (kind === 'net') {
+    setStatus('Impossible de joindre Aviasales. Vérifiez la connexion Internet, puis relancez la recherche.');
+  } else {
+    setStatus('La recherche a échoué. Relancez-la.');
+    console.error(e);
+  }
+  renderAll();
+}
+
+const depKey = (q) => (q.when === 'date' ? q.dep : q.month);
+const retKeys = (q) => (!q.rt ? [null] : q.when === 'date' ? [q.ret] : [q.month, monthAdd(q.month, 1)]);
+
+async function searchRoute(q, onlyOrigins) {
+  const seq = ++S.searchSeq;
+  const froms = (onlyOrigins || origins.filter((o) => o.on).map((o) => o.a[0])).slice(0, 6);
+  const tasks = [];
+  for (const o of froms) {
+    for (const d of q.dests) {
+      if (cityOf(o) === d || o === d) continue;
+      for (const r of retKeys(q)) {
+        tasks.push(() => fetchData('prices_for_dates', {
+          origin: o, destination: d, departure_at: depKey(q), return_at: r || undefined, one_way: !q.rt, sorting: 'price', limit: 30, direct: q.direct || undefined,
+        }).then(({ data, market }) => (Array.isArray(data) ? data : []).map((x) => toOffer(x, market))));
+      }
+    }
+  }
+  if (!tasks.length) { setStatus('Départ et destination sont dans la même ville.'); return; }
+  setStatus('Recherche des prix…', true);
+  const results = await pool(tasks, 6, (done, total) => { if (seq === S.searchSeq) setStatus(`Recherche des prix… ${done} sur ${total}`, true); });
+  if (seq !== S.searchSeq) return;
+  checkFailures(results);
+  const seen = new Set(S.offers.map(offerKey));
+  for (const r of results) if (r.ok) for (const o of r.v) { const k = offerKey(o); if (o.price > 0 && !seen.has(k)) { seen.add(k); S.offers.push(o); } }
+  for (const f of froms) S.fetched.add(f);
+  renderAll();
+}
+const offerKey = (o) => [o.origin, o.dest, o.dep, o.ret, o.airline + o.flight, o.price].join('|');
+
+async function searchAnywhere(q) {
+  const seq = ++S.searchSeq;
+  const froms = origins.filter((o) => o.on).map((o) => o.a[0]).slice(0, 6);
+  const tasks = [];
+  for (const o of froms) for (const r of retKeys(q)) {
+    tasks.push(() => fetchData('prices_for_dates', {
+      origin: o, departure_at: depKey(q), return_at: r || undefined, one_way: !q.rt, unique: true, sorting: 'price', limit: 100, direct: q.direct || undefined,
+    }).then(({ data, market }) => (Array.isArray(data) ? data : []).map((x) => toOffer(x, market))));
+  }
+  setStatus('Recherche des destinations…', true);
+  const results = await pool(tasks, 6, (done, total) => { if (seq === S.searchSeq) setStatus(`Recherche des destinations… ${done} sur ${total}`, true); });
+  if (seq !== S.searchSeq) return;
+  checkFailures(results);
+  const all = [];
+  for (const r of results) if (r.ok) all.push(...r.v);
+  S.offers = all.filter((o) => o.price > 0 && cityOf(o.origin) !== o.city && o.origin !== o.city);
+  for (const f of froms) S.fetched.add(f);
+  renderAll();
+}
+
+/* ---------- calendrier des prix ---------- */
+async function loadCalendar(month) {
+  const q = S.q;
+  if (!q || q.mode !== 'route') return;
+  const seq = ++S.calSeq;
+  S.cal = { month, days: {}, loading: true };
+  renderCal();
+  const froms = origins.filter((o) => o.on).map((o) => o.a[0]).slice(0, 4);
+  const tasks = [];
+  for (const o of froms) for (const d of q.dests.slice(0, 3)) {
+    if (cityOf(o) === d || o === d) continue;
+    tasks.push(() => fetchData('grouped_prices', { origin: o, destination: d, departure_at: month, group_by: 'departure_at', direct: q.direct || undefined }));
+  }
+  const results = await pool(tasks, 6);
+  if (seq !== S.calSeq) return;
+  const days = {};
+  for (const r of results) {
+    if (!r.ok || !r.v.data || Array.isArray(r.v.data)) continue;
+    for (const [k, it] of Object.entries(r.v.data)) {
+      const day = (it && it.departure_at ? it.departure_at : k).slice(0, 10);
+      const p = Math.round(+it.price || 0);
+      if (p > 0 && (!days[day] || p < days[day].price)) days[day] = { price: p, origin: it.origin_airport || it.origin };
+    }
+  }
+  S.cal = { month, days, loading: false, failed: results.length > 0 && results.every((r) => !r.ok) };
+  renderCal();
+}
+
+function renderCal() {
+  const c = S.cal;
+  $('calWrap').hidden = !c || S.mode !== 'route';
+  if (!c || S.mode !== 'route') return;
+  $('calTitle').textContent = monthFmt(c.month).replace(/^./, (x) => x.toUpperCase());
+  $('calPrev').disabled = c.month <= THIS_MONTH;
+  $('calNext').disabled = c.month >= monthAdd(THIS_MONTH, 11);
+  const [y, m] = c.month.split('-').map(Number);
+  const offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+  const ndays = new Date(y, m, 0).getDate();
+  const prices = Object.values(c.days).map((x) => x.price).sort((a, b) => a - b);
+  const t1 = prices[Math.floor(prices.length / 3)] ?? 0, t2 = prices[Math.floor((2 * prices.length) / 3)] ?? 0;
+  const sel = S.q && S.q.when === 'date' ? S.q.dep : '';
+  let h = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'].map((d) => `<div class="dow" aria-hidden="true">${d}</div>`).join('');
+  h += '<div></div>'.repeat(offset);
+  for (let d = 1; d <= ndays; d++) {
+    const key = `${c.month}-${pad(d)}`;
+    const x = c.days[key];
+    const past = key < TODAY;
+    const cls = !x ? 'none' : prices.length >= 3 && x.price <= t1 ? 'lo' : prices.length >= 3 && x.price > t2 ? 'hi' : '';
+    const txt = c.loading ? '…' : x ? money(x.price) : '—';
+    const aria = `${d} ${monthFmt(c.month)} : ${x ? 'dès ' + money(x.price) : 'pas de prix relevé'}`;
+    h += `<button type="button" class="${cls}${key === sel ? ' sel' : ''}" data-day="${key}" ${past ? 'disabled' : ''} aria-label="${esc(aria)}"><span class="d">${d}</span><span class="p">${txt}</span></button>`;
+  }
+  $('cal').innerHTML = h;
+  const none = !c.loading && !prices.length;
+  $('calNote').textContent = c.failed ? 'Le calendrier n\'a pas pu être chargé.'
+    : none ? 'Pas encore de prix relevés pour ce mois sur ce trajet.'
+    : 'Prix de l\'aller, par jour de départ' + (S.q && S.q.rt ? ' (le retour s\'ajoute)' : '') + '. Touchez un jour pour voir ses vols.';
+}
+
+$('cal').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-day]');
+  if (!b || b.disabled || S.busy) return;
+  const key = b.dataset.day;
+  const q = S.q;
+  const stay = q && q.rt ? (q.when === 'date' && q.ret ? nightsBetween(q.dep, q.ret) : Math.round((stayRange()[0] + stayRange()[1]) / 2)) : 0;
+  setRadio('when', 'date');
+  $('dep').value = key;
+  if (q && q.rt) $('ret').value = addDays(key, Math.max(1, stay));
+  syncForm();
+  runSearch();
+});
+$('calPrev').addEventListener('click', () => { if (S.cal) loadCalendar(monthAdd(S.cal.month, -1)); });
+$('calNext').addEventListener('click', () => { if (S.cal) loadCalendar(monthAdd(S.cal.month, 1)); });
+
+/* ---------- filtres ---------- */
+function readFilters() {
+  return {
+    stops: $('fStops').value,
+    budget: +$('fBudget').value || 0,
+    airline: $('fAirline').value,
+    sort: $('fSort').value,
+    region: $('fRegion').value,
+    times: new Set([...document.querySelectorAll('.times input:checked')].map((i) => i.value)),
+  };
+}
+const originOn = (code) => { const o = origins.find((x) => x.a[0] === code); return o ? o.on : true; };
+const countryOf = (o) => (CITY[o.city] ? CITY[o.city][1] : (BY[o.dest] || BY[o.city] || [])[3] || '');
+
+function passes(o, f) {
+  const st = Math.max(o.stops, o.ret ? o.rstops : 0);
+  if (f.stops !== 'any' && st > +f.stops) return false;
+  if (f.budget && o.price > f.budget) return false;
+  if (!originOn(o.origin)) return false;
+  if (S.q && S.q.rt && S.q.when === 'month' && o.ret) {
+    const [a, b] = stayRange(), n = nightsBetween(o.dep, o.ret);
+    if (n < a || n > b) return false;
+  }
+  if (S.mode === 'route') {
+    if (f.times.size && !f.times.has(slot(o.dep))) return false;
+    if (f.airline && o.airline !== f.airline) return false;
+  } else if (f.region !== 'all') {
+    const cc = countryOf(o);
+    if (f.region === 'FR' ? cc !== 'FR' : f.region === 'EU' ? !EUROPE.has(cc) : EUROPE.has(cc)) return false;
+  }
+  return true;
+}
+
+for (const id of ['fStops', 'fBudget', 'fAirline', 'fSort', 'fRegion', 'stay']) $(id).addEventListener(id === 'fBudget' ? 'input' : 'change', () => renderAll());
+for (const c of document.querySelectorAll('.times input')) c.addEventListener('change', () => renderAll());
+// « Vols directs seulement » : on redemande à Aviasales des vols directs (sinon les 30 moins chers peuvent tous avoir une escale)
+$('fStops').addEventListener('change', () => {
+  if (!S.q) return;
+  const want = $('fStops').value === '0';
+  if (!!S.q.direct !== want) { S.q.direct = want; S.offers = []; S.fetched.clear(); rerun(); }
+});
+async function rerun() {
+  if (!S.q || S.busy) return;
+  S.busy = true;
+  try {
+    if (S.mode === 'route') { await searchRoute(S.q); loadCalendar(S.cal ? S.cal.month : depKey(S.q).slice(0, 7)); } else await searchAnywhere(S.q);
+  } catch (e) { handleError(e); } finally { S.busy = false; renderAll(); }
+}
+
+/* ---------- affichage ---------- */
+function renderOrigins() {
+  $('origins').innerHTML = origins.map((o, i) => `<label class="chip"><input type="checkbox" data-i="${i}" ${o.on ? 'checked' : ''}><span><b>${o.a[0]}</b> ${esc(o.a[1])} <small>${o.d < 1 ? '' : Math.round(o.d) + ' km'}</small></span></label>`).join('');
+  for (const c of $('origins').querySelectorAll('input')) {
+    c.onchange = async () => {
+      const o = origins[+c.dataset.i];
+      o.on = c.checked;
+      renderAll();
+      // aéroport ajouté après coup : on va chercher ses prix
+      if (o.on && S.q && !S.fetched.has(o.a[0]) && !S.busy) {
+        S.busy = true;
+        try {
+          if (S.mode === 'route') await searchRoute(S.q, [o.a[0]]); else { S.fetched.clear(); await searchAnywhere(S.q); }
+        } catch (e) { handleError(e); } finally { S.busy = false; renderAll(); }
+      }
+    };
+  }
+}
+
+function cityName(code) {
+  if (CITY[code]) return CITY[code][0];
+  const a = BY[code];
+  if (!a) return code;
+  const n = String(a[2] || a[1]).split(',')[0].trim();
+  return FRN[norm(n)] || n;
+}
+const destName = (o) => (CITY[o.city] ? CITY[o.city][0] : cityName(o.dest || o.city));
+
+/** Lien de réservation Aviasales (nombre d'adultes et identifiant partenaire compris). */
+function bookUrl(o) {
+  const n = Math.min(9, Math.max(1, +$('adults').value || 1));
+  let u;
+  if (o.link) {
+    u = 'https://www.aviasales.com' + (o.link.startsWith('/') ? o.link : '/' + o.link);
+    if (n > 1) u = u.replace(/(\/search\/[A-Z]{3}\d{4}[A-Z]{3}(?:\d{4})?)1(?=[?/#]|$)/, `$1${n}`);
+  } else {
+    const dm = (s) => s.slice(8, 10) + s.slice(5, 7);
+    u = `https://www.aviasales.com/search/${o.origin}${dm(o.dep)}${o.dest}${o.ret ? dm(o.ret) : ''}${n}`;
+  }
+  if (CFG.marker) u += (u.includes('?') ? '&' : '?') + 'marker=' + encodeURIComponent(CFG.marker);
+  return u;
+}
+
+function logo(code) {
+  if (!/^[A-Z0-9]{2}$/.test(code)) return `<span class="code" aria-hidden="true">✈</span>`;
+  return `<img src="https://pics.avs.io/68/68/${code}.png" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;code&quot; aria-hidden=&quot;true&quot;>${code}</span>'">`;
+}
+
+function legHtml(time, from, to, date, minutes, stops) {
+  return `<div class="leg"><span class="t">${esc(hhmm(time))}</span><span class="r">${esc(from)} → ${esc(to)}</span><span class="m">${esc(dayFmt(date))}${minutes ? ' · ' + dur(minutes) : ''} · <span class="${stops === 0 ? 'direct' : ''}">${stopsTxt(stops)}</span></span></div>`;
+}
+
+function followBtn(o) {
+  const on = !!findAlert(o);
+  return `<button type="button" class="follow" data-follow="${esc(offerKey(o))}" aria-pressed="${on}">${on ? '🔔 Prix suivi' : '🔔 Suivre le prix'}</button>`;
+}
+
+function offerHtml(o) {
+  const n = +$('adults').value || 1;
+  const total = n > 1 ? `<div class="pp">par adulte · ${n} × = ${money(o.price * n)}</div>` : '<div class="pp">par adulte</div>';
+  let legs = legHtml(o.dep, o.origin, o.dest, o.dep, o.durTo, o.stops);
+  if (o.ret) legs += legHtml(o.ret, o.dest, o.origin, o.ret, o.durBack, o.rstops);
+  const stay = o.ret ? `<div class="stay">${nightsBetween(o.dep, o.ret)} nuits à ${esc(destName(o))}</div>` : '';
+  const url = bookUrl(o);
+  return `<article class="offer" aria-label="${esc(`${money(o.price)}, ${airlineName(o.airline)}, ${o.origin} vers ${o.dest}`)}">
+    <div class="al">${logo(o.airline)}<span>${esc(airlineName(o.airline))}${o.flight ? `<small class="hint" style="display:block">vol ${esc(o.airline)} ${esc(o.flight)}</small>` : ''}</span></div>
+    <div>${legs}${stay}</div>
+    <div class="buy"><div class="price">${money(o.price)}</div>${total}<a class="book" href="${esc(url)}" target="_blank" rel="noopener">Réserver</a>${followBtn(o)}</div>
+  </article>`;
+}
+
+function tileHtml(o) {
+  const cc = countryOf(o);
+  const st = Math.max(o.stops, o.ret ? o.rstops : 0);
+  return `<article class="tile">
+    <div class="city">${esc(destName(o))}</div>
+    <small>${esc(countryName(cc))}${o.city ? ' · ' + esc(o.city) : ''}</small>
+    <div class="price">dès ${money(o.price)}</div>
+    <small>${esc(dayFmt(o.dep))}${o.ret ? ' → ' + esc(dayFmt(o.ret)) : ''} · <span class="${st === 0 ? 'direct' : ''}">${stopsTxt(st)}</span> · depuis ${esc(o.origin)}</small>
+    <div class="acts"><button type="button" class="ghost" data-see="${esc(offerKey(o))}">Voir les vols</button><a class="book" href="${esc(bookUrl(o))}" target="_blank" rel="noopener">Réserver</a>${followBtn(o)}</div>
+  </article>`;
+}
+
+function renderAll() {
+  const q = S.q;
+  if (!q) return;
+  for (const el of document.querySelectorAll('[data-mode]')) el.hidden = el.dataset.mode !== S.mode;
+  const f = readFilters();
+  // compagnies présentes
+  if (S.mode === 'route') {
+    const cur = $('fAirline').value;
+    const codes = [...new Set(S.offers.map((o) => o.airline).filter(Boolean))].sort((a, b) => airlineName(a).localeCompare(airlineName(b), 'fr'));
+    $('fAirline').innerHTML = '<option value="">Toutes</option>' + codes.map((c) => `<option value="${esc(c)}">${esc(airlineName(c))}</option>`).join('');
+    $('fAirline').value = codes.includes(cur) ? cur : '';
+  }
+  let list = S.offers.filter((o) => passes(o, f));
+  if (S.mode === 'route') {
+    const key = f.sort === 'duration' ? (o) => o.durTo + o.durBack || 1e9 : f.sort === 'dep' ? (o) => o.dep : (o) => o.price;
+    list.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : a.price - b.price; });
+    $('list').innerHTML = list.slice(0, 60).map(offerHtml).join('');
+    $('list').hidden = !list.length;
+    $('tiles').hidden = true;
+  } else {
+    const best = new Map();
+    for (const o of list) { const k = o.city || o.dest; if (!best.has(k) || o.price < best.get(k).price) best.set(k, o); }
+    S.dests = [...best.values()].sort((a, b) => a.price - b.price);
+    $('tiles').innerHTML = S.dests.slice(0, 80).map(tileHtml).join('');
+    $('tiles').hidden = !S.dests.length;
+    $('list').hidden = true;
+  }
+  const shown = S.mode === 'route' ? list.length : S.dests.length;
+  if (!S.busy || shown) {
+    if (shown) {
+      const what = S.mode === 'route' ? `${shown} vol${shown > 1 ? 's' : ''}` : `${shown} destination${shown > 1 ? 's' : ''}`;
+      const hidden = S.offers.length - (S.mode === 'route' ? list.length : S.offers.filter((o) => passes(o, f)).length);
+      setStatus(`${what}, prix par adulte relevés ces derniers jours${hidden > 0 && S.mode === 'route' ? ` (${hidden} masqué${hidden > 1 ? 's' : ''} par les filtres)` : ''}.`, S.busy);
+    } else if (!S.busy && S.searchSeq && !S.failed) {
+      setStatus(S.offers.length ? 'Aucun résultat avec ces filtres.' : 'Aucun prix relevé.');
+    }
+  }
+  renderEmpty(shown);
+  renderCal();
+  renderSites();
+}
+
+function renderEmpty(shown) {
+  const el = $('empty');
+  if (shown || S.busy || !S.searchSeq || S.failed) { el.hidden = true; return; }
+  el.hidden = false;
+  if (S.offers.length) {
+    el.innerHTML = '<b>Aucun vol ne correspond aux filtres.</b><ul><li>Relâchez le budget, les escales ou l\'heure de départ.</li><li>Recochez des aéroports de départ.</li></ul>';
+    return;
+  }
+  el.innerHTML = `<b>Aucun prix relevé pour cette recherche.</b>
+    <ul>
+      <li>Essayez <b>Tout un mois</b> ou une autre date : les prix viennent des recherches faites par des voyageurs ces derniers jours, certains jours n'en ont pas.</li>
+      <li>Élargissez les aéroports autour du départ.</li>
+      <li>Ouvrez <b>Comparer aussi sur d'autres sites</b> ci-dessous.</li>
+      <li>Si aucune recherche ne donne jamais de prix, vérifiez dans Travelpayouts que vous avez bien rejoint le programme <b>Aviasales</b>.</li>
+    </ul>`;
+}
+
+/* ---------- comparateurs (en secours) ---------- */
+const yymmdd = (d) => d.slice(2).replace(/-/g, '');
+const kayak = (from, to, dep, ret, n) => `https://www.kayak.fr/flights/${from.join(',')}-${to.join(',')}/${dep}${ret ? '/' + ret : ''}/${n}adults?sort=price_a`;
+const skyscanner = (from, to, dep, ret, n) =>
+  `https://www.skyscanner.fr/transport/flights/${from.toLowerCase()}/${to.toLowerCase()}/${yymmdd(dep)}/${ret ? yymmdd(ret) + '/' : ''}?adultsv2=${n}&cabinclass=economy&rtn=${ret ? 1 : 0}`;
+const google = (from, to, dep, ret) => {
+  const qq = ret ? `flights from ${from} to ${to} on ${dep} return ${ret}` : `one way flights from ${from} to ${to} on ${dep}`;
+  return `https://www.google.com/travel/flights?q=${encodeURIComponent(qq)}&hl=fr&curr=EUR`;
+};
+const link = (text, url) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>`;
+
+function renderSites() {
+  const q = S.q;
+  if (!q) return;
+  const from = origins.filter((o) => o.on).map((o) => o.a[0]).slice(0, 6);
+  const n = q.adults;
+  let dep = q.when === 'date' ? q.dep : `${q.month}-15`;
+  if (dep < TODAY) dep = addDays(TODAY, 7);
+  const ret = q.rt ? (q.when === 'date' ? q.ret : addDays(dep, Math.round((stayRange()[0] + stayRange()[1]) / 2))) : '';
+  let h = '';
+  if (!from.length) { $('sites').innerHTML = '<p class="hint">Cochez au moins un aéroport de départ.</p>'; return; }
+  if (q.mode === 'anywhere') {
+    h += `<div class="site"><div class="name">Skyscanner<small>Toutes destinations</small></div><div class="links">${from.map((c) => link(`Depuis ${c}`, skyscanner(c, 'everywhere', dep, ret, n))).join('')}</div></div>`;
+    h += `<div class="site"><div class="name">Google Vols<small>Explorer les destinations</small></div><div class="links">${link('Ouvrir Explorer', 'https://www.google.com/travel/explore?hl=fr&curr=EUR')}</div></div>`;
+  } else {
+    const dest = q.dests;
+    h += `<div class="site"><div class="name">Kayak<small>Tous vos aéroports en une recherche</small></div><div class="links">${link(`${from.join(', ')} → ${dest.join(', ')}`, kayak(from, dest, dep, ret, n))}</div></div>`;
+    h += `<div class="site"><div class="name">Skyscanner<small>Une recherche par aéroport</small></div><div class="links">${from.map((c) => link(`${c} → ${dest[0]}`, skyscanner(c, dest[0], dep, ret, n))).join('')}</div></div>`;
+    h += `<div class="site"><div class="name">Google Vols<small>Graphique des prix</small></div><div class="links">${from.map((c) => link(`${c} → ${dest[0]}`, google(c, dest[0], dep, ret))).join('')}</div></div>`;
+  }
+  $('sites').innerHTML = h;
+}
+
+/* ---------- alertes de prix ---------- */
+const alertDep = (o) => (S.q && S.q.when === 'month' ? o.dep.slice(0, 7) : o.dep.slice(0, 10));
+const alertRet = (o) => (!o.ret ? '' : S.q && S.q.when === 'month' ? o.ret.slice(0, 7) : o.ret.slice(0, 10));
+const alertDest = (o) => o.city || o.dest;
+const alertIdOf = (o) => [o.origin, alertDest(o), alertDep(o), alertRet(o) || 'ow', S.q && S.q.direct ? 'd' : 'x'].join('-');
+const findAlert = (o) => (CFG.alerts || []).find((a) => a.id === alertIdOf(o));
+
+async function saveAlerts(list) {
+  const r = await bridge.call('saveAlerts', { alerts: list });
+  if (r.ok) { CFG = r.config; renderAlerts(); renderAll(); return true; }
+  toast('L\'alerte n\'a pas pu être enregistrée.');
+  return false;
+}
+
+async function toggleAlert(o) {
+  const id = alertIdOf(o);
+  let list = (CFG.alerts || []).slice();
+  if (list.some((a) => a.id === id)) {
+    list = list.filter((a) => a.id !== id);
+    if (await saveAlerts(list)) toast('Alerte supprimée.');
+    return;
+  }
+  if (list.length >= 20) { toast('20 alertes au maximum : supprimez-en une d\'abord.'); return; }
+  const a = {
+    id, origin: o.origin, destination: alertDest(o), from: cityName(o.origin), to: destName(o), departure_at: alertDep(o),
+    direct: !!(S.q && S.q.direct), price: o.price, first: o.price, low: o.price, created: Date.now(),
+  };
+  const r = alertRet(o);
+  if (r) a.return_at = r;
+  if (o.market) a.market = o.market;
+  list.push(a);
+  if (await saveAlerts(list)) toast(isAndroid ? 'Prix suivi : RustNgo le revérifie à chaque ouverture (au plus toutes les 6 h).' : 'Prix suivi : RustNgo le revérifie toutes les 6 heures et vous prévient s\'il baisse.');
+}
+
+function periodLabel(a) {
+  const d = a.departure_at || '';
+  let s = d.length === 7 ? 'en ' + monthFmt(d) : d ? 'le ' + dayFmt(d) : '';
+  if (a.return_at) s += a.return_at.length === 7 ? ', retour en ' + monthFmt(a.return_at) : ', retour le ' + dayFmt(a.return_at);
+  else s += ', aller simple';
+  return s;
+}
+
+function renderAlerts() {
+  const list = CFG.alerts || [];
+  $('alertsSec').hidden = !list.length;
+  $('alertsNote').textContent = isAndroid ? 'Vérifiées à chaque ouverture de RustNgo, au plus toutes les 6 heures.' : 'Vérifiées toutes les 6 heures tant que RustNgo est ouvert ; une baisse s\'affiche dans la barre verte en haut.';
+  $('alerts').innerHTML = list.map((a, i) => {
+    const diff = a.price != null && a.first != null ? Math.round(a.price - a.first) : 0;
+    const tr = diff < 0 ? `<span class="trend down">▼ ${money(-diff)} depuis le suivi</span>` : diff > 0 ? `<span class="trend up">▲ ${money(diff)} depuis le suivi</span>` : '<span class="trend">inchangé</span>';
+    const name = `${a.from || a.origin} → ${a.to || a.destination}`;
+    return `<div class="alert">
+      <div><b>${esc(name)}</b><small>${esc(periodLabel(a))}${a.direct ? ', vols directs' : ''} · ${a.checked ? 'vérifié ' + esc(ago(a.checked)) : 'pas encore revérifié'}</small></div>
+      <div class="ap"><b>${a.price != null ? money(a.price) : '—'}</b>${tr}</div>
+      <div class="acts"><button type="button" class="ghost" data-alert-see="${i}">Voir</button><button type="button" class="ghost" data-alert-del="${i}" aria-label="Supprimer l'alerte ${esc(name)}">Supprimer</button></div>
+    </div>`;
+  }).join('');
+}
+
+$('alerts').addEventListener('click', async (e) => {
+  const del = e.target.closest('[data-alert-del]');
+  const see = e.target.closest('[data-alert-see]');
+  const list = (CFG.alerts || []).slice();
+  if (del) {
+    list.splice(+del.dataset.alertDel, 1);
+    if (await saveAlerts(list)) toast('Alerte supprimée.');
+  } else if (see) {
+    const a = list[+see.dataset.alertSee];
+    if (a) openAlert(a);
+  }
+});
+
+/** Remplit le formulaire avec le trajet d'une alerte, puis cherche. */
+function openAlert(a) {
+  setRadio('mode', 'route');
+  const o = BY[a.origin];
+  state.from = o ? { kind: 'airport', codes: [a.origin], lat: o[4], lon: o[5], text: o[1], sub: a.origin } : null;
+  $('from').value = o ? `${o[1]} (${a.origin})` : a.origin;
+  $('fromPlace').textContent = `Aéroport ${a.origin}`;
+  $('radius').value = '0';
+  setDestination(a.destination, a.to);
+  setRadio('trip', a.return_at ? 'rt' : 'ow');
+  if ((a.departure_at || '').length === 7) {
+    setRadio('when', 'month');
+    if (![...$('month').options].some((x) => x.value === a.departure_at)) return toast('Ce mois est passé : supprimez cette alerte.');
+    $('month').value = a.departure_at;
+  } else {
+    setRadio('when', 'date');
+    $('dep').value = a.departure_at;
+    if (a.return_at) $('ret').value = a.return_at;
+  }
+  $('fStops').value = a.direct ? '0' : 'any';
+  syncForm();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  runSearch();
+}
+
+function setDestination(code, name) {
+  const a = BY[code];
+  if (CITY[code] || !a) {
+    const any = Object.keys(AIRPORT_CITY).find((k) => AIRPORT_CITY[k] === code && BY[k]);
+    const ref = any ? BY[any] : null;
+    state.to = { kind: 'city', cityCode: code, codes: [], lat: ref ? ref[4] : 0, lon: ref ? ref[5] : 0, text: name || code };
+    $('to').value = name || (CITY[code] ? CITY[code][0] : code);
+    $('toPlace').textContent = `Tous les aéroports : ${code}`;
+  } else {
+    state.to = { kind: 'airport', codes: [code], lat: a[4], lon: a[5], text: a[1], sub: code };
+    $('to').value = `${name || cityName(code)} (${code})`;
+    $('toPlace').textContent = `Aéroport ${code}`;
+  }
+}
+
+$('checkNow').addEventListener('click', async () => {
+  const b = $('checkNow');
+  b.disabled = true;
+  b.textContent = 'Vérification…';
+  const r = await bridge.call('checkAlerts', {}, 150000);
+  b.disabled = false;
+  b.textContent = 'Vérifier maintenant';
+  if (!r.ok) { toast('La vérification a échoué. Réessayez plus tard.'); return; }
+  CFG = r.config;
+  renderAlerts();
+  renderAll();
+  toast(r.messages && r.messages.length ? 'Baisse de prix : ' + r.messages.join(' · ') : 'Aucune baisse depuis la dernière vérification.');
+});
+
+bridge.on((m) => {
+  if (m.event === 'alerts' && m.config) {
+    CFG = m.config;
+    renderAlerts();
+    renderAll();
+    if (m.messages && m.messages.length) toast('Baisse de prix : ' + m.messages.join(' · '));
+  }
+});
+
+/* ---------- clics dans les résultats ---------- */
+document.addEventListener('click', (e) => {
+  const fol = e.target.closest('[data-follow]');
+  if (fol) {
+    const o = S.offers.find((x) => offerKey(x) === fol.dataset.follow);
+    if (o) toggleAlert(o);
+    return;
+  }
+  const see = e.target.closest('[data-see]');
+  if (see) {
+    const o = S.offers.find((x) => offerKey(x) === see.dataset.see);
+    if (!o) return;
+    setRadio('mode', 'route');
+    setDestination(o.city || o.dest, destName(o));
+    syncForm();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    runSearch();
+    return;
+  }
+  // liens externes : ouverts dans un nouvel onglet de RustNgo
+  const a = e.target.closest('a[target="_blank"]');
+  if (a && bridge.ok && /^https:\/\//.test(a.href)) {
+    e.preventDefault();
+    bridge.call('open', { url: a.href }, 3000);
+  }
+});
+
+$('form').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
+
+/* ---------- démarrage ---------- */
+(async () => {
+  if (!bridge.ok) {
+    $('setup').hidden = true;
+    showError('Cette page fonctionne dans RustNgo : ouvrez-la avec le bouton ✈ de la barre.');
+    return;
+  }
+  const r = await bridge.call('config', {}, 8000);
+  if (r.ok && r.config) CFG = r.config;
+  renderSetup();
+  renderAlerts();
+})();
+</script>
+</body>
+</html>

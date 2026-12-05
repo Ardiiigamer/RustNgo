@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#4553EB</color>
+    <color name="bg">#FFFFFF</color>
+    <color name="bar">#F1F2F8</color>
+    <color name="field">#FFFFFF</color>
+    <color name="field_line">#D6DAEE</color>
+    <color name="text">#1E2257</color>
+    <color name="muted">#5B6086</color>
+    <color name="icon">#3A3F6B</color>
+    <color name="private_bar">#E4DDFB</color>
+    <color name="danger_bg">#FCE8E6</color>
+    <color name="danger_text">#5F2120</color>
+    <color name="warn">#E8710A</color>
+    <color name="danger">#D93025</color>
+    <color name="ok">#1F9D6B</color>
+</resources>

@@ -62,3 +62,7 @@
 ||connatix.com^$third-party
 ##script[data-cfasync="false"][src*="/14/"]
 ##script[data-zone][src*="/tag.min.js"]
+
+! Uqload (lecteur vidéo) : script de pub et bandeau
+||uqload.*/js2/
+uqload.*###uqcs-bar

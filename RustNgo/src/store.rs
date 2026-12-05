@@ -42,6 +42,14 @@ pub struct Settings {
     pub user_rules: Vec<String>,
     // Performances
     pub suspend_after_min: u32,
+    /// vidéos dans un format que la carte graphique décode (moins de processeur)
+    pub light_video: bool,
+    /// préparer la page suivante au survol d'un lien
+    pub preload_links: bool,
+    /// sous-titres des vidéos traduits en français
+    pub subs_fr: bool,
+    /// service de traduction : "auto" (Google puis le traducteur local), "local", "online"
+    pub translator: String,
     pub discard_after_min: u32,
     pub cache_max_mb: u32,
     // Confidentialité
@@ -65,6 +73,8 @@ pub struct Settings {
     // Sécurité des sites (contrôle passif)
     pub security_checks: bool,
     pub security_ignored: Vec<String>,
+    /// dernière version lancée (pour l'avis « nouveautés » après une mise à jour)
+    pub seen_version: String,
 }
 
 impl Default for Settings {
@@ -79,6 +89,10 @@ impl Default for Settings {
             adblock_images: false,
             user_rules: vec![],
             suspend_after_min: 5,
+            light_video: true,
+            preload_links: true,
+            subs_fr: true,
+            translator: "auto".into(),
             discard_after_min: 30,
             cache_max_mb: 250,
             history_days: 30,
@@ -94,6 +108,7 @@ impl Default for Settings {
             claude_allow_actions: false,
             security_checks: true,
             security_ignored: Vec::new(),
+            seen_version: String::new(),
             claude_blocked_sites: vec![
                 "*banque*".into(),
                 "*bank*".into(),
@@ -233,6 +248,189 @@ impl History {
             let _ = save_json(path, &self.entries);
         }
         self.dirty = false;
+    }
+}
+
+// ---------------------------------------------------------------- Barre d'adresse
+
+/// Une suggestion sous la barre d'adresse.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Sugg {
+    /// « tab » onglet ouvert, « fav » favori, « hist » historique, « go » adresse tapée,
+    /// « search » recherche, « cmd » commande de RustNgo
+    pub kind: &'static str,
+    pub title: String,
+    pub url: String,
+    /// onglet à afficher (kind « tab »)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab: Option<u32>,
+    /// action ou panneau à ouvrir (kind « cmd »)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub act: String,
+}
+
+/// Minuscules sans accents : « Téléchargements » et « telechargements » se valent.
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ç' => 'c',
+            'ÿ' => 'y',
+            c => c,
+        })
+        .collect()
+}
+
+/// Adresse sans « https:// » ni « www. » : ce que l'on tape.
+pub fn bare_url(url: &str) -> &str {
+    let u = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+    u.strip_prefix("www.").unwrap_or(u)
+}
+
+/// Commandes de RustNgo accessibles depuis la barre (nom, action, panneau ?).
+const COMMANDS: &[(&str, &str)] = &[
+    ("Réglages", "panel:settings"),
+    ("Historique", "panel:history"),
+    ("Téléchargements", "panel:downloads"),
+    ("Favoris", "panel:bookmarks"),
+    ("Nettoyage et optimisation du PC", "panel:system"),
+    ("Bouclier et bloqueur de pubs", "panel:shield"),
+    ("Vols pas chers", "vols"),
+    ("Nouveautés de RustNgo", "nouveautes"),
+    ("Navigation privée", "togglePrivate"),
+    ("Rouvrir l'onglet fermé", "reopenTab"),
+];
+
+/// Suggestions pour ce qui est tapé : d'abord ce que fera Entrée, puis les commandes de RustNgo,
+/// les onglets ouverts, les favoris et l'historique, du plus pertinent au moins pertinent.
+/// `tabs_only` : recherche dans les onglets ouverts (Ctrl+Maj+A).
+pub fn omnibox(q: &str, tabs: &[(u32, String, String)], favs: &[Bookmark], hist: &History, tabs_only: bool, limit: usize) -> Vec<Sugg> {
+    let q = q.trim();
+    let fq = fold(q);
+    let toks: Vec<&str> = fq.split_whitespace().collect();
+    let mut out: Vec<Sugg> = Vec::new();
+    // ce que fera Entrée sans rien choisir
+    let looks_url = !q.contains(' ') && (q.contains("://") || (q.contains('.') && !q.ends_with('.')) || q.starts_with("localhost"));
+    if !tabs_only && !q.is_empty() {
+        out.push(if looks_url {
+            Sugg { kind: "go", title: q.to_string(), url: q.to_string(), tab: None, act: String::new() }
+        } else {
+            Sugg { kind: "search", title: q.to_string(), url: String::new(), tab: None, act: String::new() }
+        });
+    }
+    // commandes : chaque mot tapé commence un mot du nom (« tele » → Téléchargements)
+    if !tabs_only && fq.chars().count() >= 3 {
+        for (name, act) in COMMANDS {
+            let words: Vec<String> = fold(name).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect();
+            if toks.iter().all(|t| words.iter().any(|w| w.starts_with(t))) {
+                out.push(Sugg { kind: "cmd", title: name.to_string(), url: String::new(), tab: None, act: act.to_string() });
+            }
+        }
+    }
+    // score d'une page : l'adresse qui commence par ce qui est tapé passe devant
+    let score = |title: &str, url: &str| -> Option<i32> {
+        if toks.is_empty() {
+            return Some(0);
+        }
+        let ft = fold(title);
+        let fu = url.to_lowercase();
+        if !toks.iter().all(|t| ft.contains(t) || fu.contains(t)) {
+            return None;
+        }
+        let bare = bare_url(&fu);
+        Some(if bare.starts_with(fq.as_str()) {
+            40
+        } else if toks.iter().all(|t| ft.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(t))) {
+            20
+        } else if bare.split('/').next().map(|h| toks.iter().all(|t| h.contains(t))).unwrap_or(false) {
+            12
+        } else {
+            5
+        })
+    };
+    let mut found: Vec<(i32, Sugg)> = Vec::new();
+    for (id, title, url) in tabs {
+        if let Some(sc) = score(title, url) {
+            found.push((sc + 14, Sugg { kind: "tab", title: title.clone(), url: url.clone(), tab: Some(*id), act: String::new() }));
+        }
+    }
+    if !tabs_only && !toks.is_empty() {
+        for b in favs {
+            if let Some(sc) = score(&b.title, &b.url) {
+                found.push((sc + 9, Sugg { kind: "fav", title: b.title.clone(), url: b.url.clone(), tab: None, act: String::new() }));
+            }
+        }
+        let mut seen: std::collections::HashMap<&str, (usize, &str, u64)> = Default::default();
+        for e in hist.entries.iter().rev().take(20_000) {
+            let c = seen.entry(&e.url).or_insert((0, &e.title, e.ts));
+            c.0 += 1;
+            if c.1.is_empty() {
+                c.1 = &e.title;
+            }
+        }
+        for (url, (n, title, _)) in seen {
+            if let Some(sc) = score(title, url) {
+                found.push((sc + (n as i32).min(12), Sugg { kind: "hist", title: title.to_string(), url: url.to_string(), tab: None, act: String::new() }));
+            }
+        }
+    }
+    // une adresse n'apparaît qu'une fois : l'onglet ouvert d'abord, puis le favori
+    let rank = |k: &str| match k {
+        "tab" => 0,
+        "fav" => 1,
+        _ => 2,
+    };
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(rank(a.1.kind).cmp(&rank(b.1.kind))).then(a.1.url.len().cmp(&b.1.url.len())));
+    let mut urls: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (_, s) in found {
+        if out.len() >= limit {
+            break;
+        }
+        let key = bare_url(&s.url.to_lowercase()).trim_end_matches('/').to_string();
+        let fresh = urls.insert(key);
+        if s.kind != "tab" && !fresh {
+            continue;
+        }
+        out.push(s);
+    }
+    out.truncate(limit);
+    out
+}
+
+// ---------------------------------------------------------------- Reprise de lecture
+
+/// Où en est la lecture d'une série (scans) : dernier chapitre ouvert et position dans la page.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct ReadPos {
+    pub series: String,
+    pub title: String,
+    pub url: String,
+    /// 0 = haut du chapitre, 1 = bas
+    pub frac: f32,
+    pub ts: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default)]
+pub struct Reading {
+    pub items: Vec<ReadPos>,
+}
+
+impl Reading {
+    /// La série remonte en tête avec son dernier chapitre ; 150 séries au plus.
+    pub fn update(&mut self, series: &str, title: &str, url: &str, frac: f32) {
+        if series.is_empty() || !url.starts_with("http") {
+            return;
+        }
+        self.items.retain(|r| r.series != series);
+        let title: String = title.chars().take(160).collect();
+        let url: String = url.chars().take(2000).collect();
+        self.items.insert(0, ReadPos { series: series.chars().take(200).collect(), title, url, frac: frac.clamp(0.0, 1.0), ts: now_ms() });
+        self.items.truncate(150);
     }
 }
 
@@ -437,11 +635,22 @@ impl Paths {
     pub fn history(&self) -> PathBuf {
         self.config.join("history.json")
     }
+    pub fn reading(&self) -> PathBuf {
+        self.config.join("lecture.json")
+    }
     pub fn downloads(&self) -> PathBuf {
         self.config.join("downloads.json")
     }
     pub fn session(&self) -> PathBuf {
         self.config.join("session.json")
+    }
+    /// Vols : clé Travelpayouts et alertes de prix (à part des réglages affichés dans les panneaux)
+    pub fn vols(&self) -> PathBuf {
+        self.config.join("vols.json")
+    }
+    /// Traduction des scans : mémoire des séries (noms, corrections, vouvoiement)
+    pub fn scans(&self) -> PathBuf {
+        self.config.join("scans.json")
     }
     pub fn bookmarks(&self) -> PathBuf {
         self.config.join("bookmarks.json")
@@ -465,6 +674,47 @@ impl Paths {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn reprise_de_lecture() {
+        let mut r = Reading::default();
+        r.update("atsu.moe/read/3oCB", "Chapter 1", "https://atsu.moe/read/3oCB/DOnSQ3", 0.4);
+        r.update("atsu.moe/read/2QgJ", "Lazy - Chapter 9", "https://atsu.moe/read/2QgJ/W1nWSN", 1.3);
+        r.update("atsu.moe/read/3oCB", "Chapter 2", "https://atsu.moe/read/3oCB/S205ZP#rs=f:0.5", 0.5);
+        assert_eq!(r.items.len(), 2);
+        assert_eq!(r.items[0].title, "Chapter 2");
+        assert_eq!(r.items[1].frac, 1.0);
+        r.update("x", "t", "javascript:alert(1)", 0.1);
+        assert_eq!(r.items.len(), 2);
+    }
+
+    #[test]
+    fn barre_d_adresse() {
+        let mut h = History::default();
+        for (u, t) in [("https://www.youtube.com/", "YouTube"), ("https://www.youtube.com/", "YouTube"), ("https://atsu.moe/read/3oCB/S205ZP", "The Flawed Swordsman Becomes a Conqueror"), ("https://fr.wikipedia.org/wiki/Mâcon", "Mâcon — Wikipédia")] {
+            h.entries.push(HistoryEntry { url: u.into(), title: t.into(), ts: 1 });
+        }
+        let favs = vec![Bookmark { url: "https://atsu.moe/".into(), title: "Atsu".into(), folder: String::new(), added: 0 }];
+        let tabs = vec![(7u32, "Flawed Swordsman - Chapter 2".to_string(), "https://atsu.moe/read/3oCB/S205ZP".to_string())];
+        let s = omnibox("you", &tabs, &favs, &h, false, 8);
+        assert_eq!(s[0].kind, "search");
+        assert_eq!(s[1].url, "https://www.youtube.com/");
+        // l'onglet ouvert passe devant la même page dans l'historique, qui n'est pas répétée
+        let s = omnibox("swordsman", &tabs, &favs, &h, false, 8);
+        assert_eq!(s[1].kind, "tab");
+        assert_eq!(s.iter().filter(|x| x.url.contains("S205ZP")).count(), 1);
+        // sans accents, et commandes
+        let s = omnibox("macon", &tabs, &favs, &h, false, 8);
+        assert!(s.iter().any(|x| x.url.contains("wikipedia")));
+        let s = omnibox("telech", &tabs, &favs, &h, false, 8);
+        assert_eq!(s[1].act, "panel:downloads");
+        // adresse tapée
+        assert_eq!(omnibox("atsu.moe", &tabs, &favs, &h, false, 8)[0].kind, "go");
+        // recherche dans les onglets : rien d'autre
+        let s = omnibox("", &tabs, &favs, &h, true, 8);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].tab, Some(7));
+    }
     use super::*;
 
     #[test]

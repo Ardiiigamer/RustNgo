@@ -245,6 +245,15 @@ R.shield = () => {
     h += r.length ? `<div class="note">Derniers domaines coupés : ${r.map(esc).join(', ')}</div>` : '<div class="note">Aucune pour le moment.</div>';
     h += '</div>';
   }
+  if (s.players && s.players.length) {
+    h += `<h2>Lecteurs vidéo de la page</h2><div class="card"><p class="note">Chaque lecteur reçoit ses propres règles. Un lecteur pose problème ? Copie le rapport et colle-le à Claude.</p>`;
+    s.players.forEach((p, i) => {
+      h += `<div class="cat"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><b>${esc(p.name || 'Lecteur')}</b> <span class="note">${esc(p.host)}</span><br><span class="note">${p.requests} requête${p.requests > 1 ? 's' : ''}${p.blocked ? ' · ' + p.blocked + ' bloquée' + (p.blocked > 1 ? 's' : '') : ''}</span></span>
+        <span class="sz">${p.samples.length ? `<button class="small" data-pl="${i}" aria-expanded="false">Voir</button>` : ''}</span></div>
+        <div class="note" id="pl${i}" hidden style="word-break:break-all">${p.samples.map(([k, u]) => `${esc(k)} · ${esc(u)}`).join('<br>')}</div>`;
+    });
+    h += `<div class="row"><button id="plCopy">Copier le rapport</button><span class="note" id="plDone" role="status"></span></div></div>`;
+  }
   if (s.host) {
     h += `<h2>Sites tiers contactés par cette page</h2><div class="card"><p class="note">${s.seen} requêtes vérifiées. Une pub ou un pop-up passe encore ? Bloque le domaine suspect (souvent un nom bizarre, ex. « xqzvbrtf.net »).</p>`;
     if (!s.domains.length) h += '<div class="note">Aucun site tiers pour le moment.</div>';
@@ -259,6 +268,23 @@ R.shield = () => {
   for (const b of document.querySelectorAll('[data-block]')) b.onclick = () => { b.disabled = true; send({ t: 'blockDomain', host: b.dataset.block, on: b.dataset.on === '1' }); };
   $('tracking').value = s.tracking;
   if ($('secUnignore')) $('secUnignore').onclick = () => send({ t: 'secUnignore' });
+  for (const b of document.querySelectorAll('[data-pl]')) b.onclick = () => {
+    const d = $('pl' + b.dataset.pl), open = d.hidden;
+    d.hidden = !open; b.textContent = open ? 'Masquer' : 'Voir'; b.setAttribute('aria-expanded', String(open));
+  };
+  if ($('plCopy')) $('plCopy').onclick = async () => {
+    let t = `Rapport RustNgo ${s.version} — lecteurs vidéo\nPage : ${s.page}\n`;
+    s.players.forEach((p, i) => {
+      t += `\n${i + 1}. ${p.name || 'Lecteur inconnu'} (${p.host})\n   Adresse : ${p.url}\n   Requêtes : ${p.requests}, bloquées : ${p.blocked}\n`;
+      for (const [k, u] of p.samples) t += `   - [${k}] ${u}\n`;
+    });
+    let ok = false;
+    try { await navigator.clipboard.writeText(t); ok = true; } catch (e) {
+      const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e2) {} ta.remove();
+    }
+    $('plDone').textContent = ok ? 'Copié : colle-le dans la conversation avec Claude.' : 'La copie a échoué.';
+  };
   const on = (id, f) => { const e = $(id); if (e) e.onchange = f; };
   on('siteOn', (e) => send({ t: 'siteAllow', allow: !e.target.checked }));
   on('trust', (e) => send({ t: 'siteTrust', trust: e.target.checked }));
@@ -277,6 +303,11 @@ const SCHEMA = [
   ['Performances', [
     ['suspend_after_min', 'select', 'Mettre en veille les onglets inactifs après', [[1, '1 min'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [0, 'Jamais']]],
     ['discard_after_min', 'select', 'Libérer la mémoire des onglets inactifs après', [[15, '15 min'], [30, '30 min'], [60, '1 h'], [180, '3 h'], [0, 'Jamais']]],
+    ['light_video', 'check', 'Vidéos légères : format que la carte graphique décode elle-même (nouveaux onglets)'],
+    ['translator', 'select', 'Service de traduction (scans, sous-titres, pages)', [['auto', 'Google, puis le traducteur du PC si Google refuse (recommandé)'], ['local', 'Traducteur du PC uniquement : sans limite, rien ne sort de l’ordinateur'], ['online', 'Google uniquement']]],
+    ['', 'note', 'Avec Google, les textes à traduire (bulles, sous-titres, textes de la page) lui sont envoyés, sans tes cookies ni ton compte. Le traducteur du PC garde tout sur l’ordinateur. En navigation privée, rien n’est gardé sur le disque.'],
+    ['subs_fr', 'check', 'Sous-titres des vidéos traduits en français (dans toutes les vidéos qui en ont)'],
+    ['preload_links', 'check', 'Préparer la page suivante quand la souris reste sur un lien (nouveaux onglets)'],
     ['cache_max_mb', 'select', 'Taille maximale du cache (au prochain démarrage)', [[100, '100 Mo'], [250, '250 Mo'], [500, '500 Mo'], [1000, '1 Go'], [0, 'Automatique']]],
   ]],
   ['Confidentialité et cookies', [
@@ -318,7 +349,8 @@ R.settings = (first) => {
   for (const [title, fields] of SCHEMA) {
     h += `<h2>${title}</h2><div class="card">`;
     for (const [k, type, label, opts] of fields) {
-      if (type === 'check') h += `<label class="chk"><input type="checkbox" data-k="${k}" ${s[k] ? 'checked' : ''}>${esc(label)}</label>`;
+      if (type === 'note') h += `<p class="note">${esc(label)}</p>`;
+      else if (type === 'check') h += `<label class="chk"><input type="checkbox" data-k="${k}" ${s[k] ? 'checked' : ''}>${esc(label)}</label>`;
       else if (type === 'select') h += `<div class="field"><span>${esc(label)}</span><select data-k="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(s[k]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
       else if (type === 'text') h += `<div class="field"><span>${esc(label)}</span><input type="text" data-k="${k}" value="${esc(s[k])}"></div>`;
       else if (type === 'list') h += `<div class="field"><span>${esc(label)}</span><textarea data-k="${k}" spellcheck="false">${esc((s[k] || []).join('\n'))}</textarea></div>`;
@@ -326,8 +358,10 @@ R.settings = (first) => {
     h += '</div>';
   }
   h += `<p class="note">RustNgo ${esc(D.version)} · moteur Edge WebView2 ${esc(D.engine)}<br>Données : <code>${esc(D.dataDir)}</code></p>`;
+  h += '<div class="row"><button id="news">Voir les nouveautés</button></div>';
   $('main').innerHTML = h;
   bindDefault();
+  $('news').onclick = () => send({ t: 'nouveautes' });
   for (const el of document.querySelectorAll('[data-k]')) {
     el.addEventListener('change', () => {
       const k = el.dataset.k;

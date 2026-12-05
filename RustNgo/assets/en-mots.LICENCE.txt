@@ -1,0 +1,4 @@
+en-mots.txt : les 60 000 mots anglais les plus fréquents, dans l'ordre de fréquence.
+Liste tirée des données de wordfreq (Robyn Speer, https://github.com/rspeer/wordfreq),
+publiées sous licence Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0).
+Ce fichier reste sous cette licence ; il sert seulement à corriger les lettres mal lues des scans.

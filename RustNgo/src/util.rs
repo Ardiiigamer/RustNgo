@@ -187,8 +187,114 @@ pub fn decode_data_url(url: &str) -> Option<(String, Vec<u8>)> {
     Some((if mime.is_empty() { "text/plain".into() } else { mime.into() }, bytes))
 }
 
+/// Adresse web publique d'après sa forme : http(s), nom de domaine complet ou adresse IP publique.
+/// Refuse localhost, les noms sans point (machines du réseau local), les adresses IP privées et les
+/// écritures numériques détournées (« 2130706433 », « 0x7f.1 », « 127.1 » valent 127.0.0.1).
+pub fn public_url(url: &str) -> bool {
+    let Some(host) = url_host(url) else { return false };
+    if host.is_empty() || host == "localhost" || [".localhost", ".local", ".internal", ".lan", ".home", ".arpa", ".corp", ".intranet"].iter().any(|s| host.ends_with(s)) {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return ip_public(ip);
+    }
+    let numeric = host.chars().any(|c| c.is_ascii_digit()) && host.chars().all(|c| c.is_ascii_hexdigit() || c == '.' || c == 'x');
+    !numeric && host.contains('.') && !host.ends_with('.') && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+/// Nom de serveur (en minuscules) d'une adresse http(s), sans port ni identifiants.
+pub fn url_host(url: &str) -> Option<String> {
+    let lower = url.get(..8)?.to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") { &url[8..] } else if lower.starts_with("http://") { &url[7..] } else { return None };
+    let auth = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    let host = auth.rsplit('@').next().unwrap_or("");
+    let host = if let Some(v6) = host.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
+    Some(host.trim_end_matches('.').to_ascii_lowercase())
+}
+
+/// Toutes les adresses du serveur sont publiques (résolution faite ici, juste avant la requête).
+pub fn resolves_public(url: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    let Some(host) = url_host(url) else { return false };
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return ip_public(ip);
+    }
+    match (host.as_str(), 443u16).to_socket_addrs() {
+        Ok(addrs) => {
+            let list: Vec<std::net::SocketAddr> = addrs.collect();
+            !list.is_empty() && list.iter().all(|a| ip_public(a.ip()))
+        }
+        Err(_) => false,
+    }
+}
+
+pub fn ip_public(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v) => {
+            let o = v.octets();
+            !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xC0) == 64)
+                || o[0] >= 240
+                || (o[0] == 198 && (o[1] & 0xFE) == 18)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0))
+        }
+        std::net::IpAddr::V6(v) => {
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return ip_public(std::net::IpAddr::V4(v4));
+            }
+            let s0 = v.segments()[0];
+            !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || (s0 & 0xfe00) == 0xfc00 || (s0 & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Adresse complète d'une redirection (« Location » absolue, relative au site ou au dossier).
+pub fn join_url(base: &str, loc: &str) -> Option<String> {
+    let loc = loc.trim();
+    let lower = loc.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Some(loc.to_string());
+    }
+    let scheme_end = base.find("://")? + 3;
+    if let Some(rest) = loc.strip_prefix("//") {
+        return Some(format!("{}{rest}", &base[..scheme_end]));
+    }
+    let path_start = base[scheme_end..].find('/').map(|i| i + scheme_end).unwrap_or(base.len());
+    if loc.starts_with('/') {
+        return Some(format!("{}{loc}", &base[..path_start]));
+    }
+    let clean = base.split(['?', '#']).next().unwrap_or(base);
+    let dir_end = clean.rfind('/').filter(|i| *i >= path_start).map(|i| i + 1);
+    Some(match dir_end {
+        Some(e) => format!("{}{loc}", &clean[..e]),
+        None => format!("{clean}/{loc}"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn adresses_publiques() {
+        for ok in ["https://cdn.atsu.moe/x/1.avif", "http://example.com:8080/a.jpg", "https://8.8.8.8/i.png", "https://user@site.fr/p"] {
+            assert!(public_url(ok), "{ok}");
+        }
+        for bad in ["http://localhost/a", "http://127.0.0.1/", "http://192.168.1.1/cam.jpg", "http://10.0.0.5/", "http://[::1]/", "http://[fe80::1]/",
+            "http://2130706433/", "http://0x7f000001/", "http://127.1/", "http://router/", "http://nas.local/x", "file:///C:/x",
+            "http://169.254.169.254/latest", "http://100.64.0.1/", "http://[::ffff:192.168.0.1]/", "http://box.lan/", "javascript:alert(1)"] {
+            assert!(!public_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn redirections() {
+        assert_eq!(join_url("https://a.com/x/y.jpg?q=1", "z.jpg").as_deref(), Some("https://a.com/x/z.jpg"));
+        assert_eq!(join_url("https://a.com/x/y.jpg", "/r/1.jpg").as_deref(), Some("https://a.com/r/1.jpg"));
+        assert_eq!(join_url("https://a.com/x", "//b.net/i.png").as_deref(), Some("https://b.net/i.png"));
+        assert_eq!(join_url("https://a.com", "http://192.168.0.1/").as_deref(), Some("http://192.168.0.1/"));
+        assert_eq!(join_url("https://a.com", "i.png").as_deref(), Some("https://a.com/i.png"));
+    }
     use super::*;
 
     #[test]

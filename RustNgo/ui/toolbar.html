@@ -34,6 +34,7 @@ button.ic{width:34px;height:32px;border:0;border-radius:8px;background:transpare
 button.ic:hover:not(:disabled){background:rgba(127,127,127,.16)}
 button.ic:disabled{opacity:.3}
 button.ic.on{background:rgba(37,99,235,.14);color:var(--accent)}
+button.ic .tx{font:700 12.5px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:-.02em}
 .badge{position:absolute;top:1px;right:0;background:var(--accent);color:#fff;font-size:9.5px;line-height:14px;border-radius:7px;padding:0 4px;min-width:14px;text-align:center;font-weight:600}
 .badge:empty{display:none}
 #shield.off{opacity:.45}
@@ -63,6 +64,8 @@ body.private #priv{background:rgba(255,255,255,.22)}
 #lock.sec2{color:#e8710a}#lock.sec3{color:#d93025}
 #info.danger{background:#fce8e6;color:#5f2120;border-color:#f3b8b2}#info.danger .txt{font-weight:500}
 @media (prefers-color-scheme: dark){#info.danger{background:#4a1714;color:#ffd7d2;border-color:#7a2a24}}
+#info.good{background:#e6f4ea;color:#0d3b1e;border-color:#a8d5b5}
+@media (prefers-color-scheme: dark){#info.good{background:#123522;color:#c9f0d6;border-color:#1f5a37}}
 </style>
 </head>
 <body>
@@ -76,6 +79,9 @@ body.private #priv{background:rgba(255,255,255,.22)}
   <button class="ic" id="shield" title="Bloqueur de pubs et pisteurs"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.4-3 7.7-7 9-4-1.3-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="badge" id="nblock"></span></button>
   <button class="ic" id="priv" title="Navigation privée dans cet onglet (Ctrl+Maj+N)"><svg viewBox="0 0 24 24"><path d="M3 10h18"/><path d="M6 10l2-5h8l2 5"/><circle cx="7.5" cy="15.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/><path d="M10 15.5h4"/></svg></button>
   <div id="sep"></div>
+  <!-- icône d'avion : Lucide (licence ISC) -->
+  <button class="ic" id="vols" title="Vols pas chers"><svg viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg></button>
+  <button class="ic" id="scans" title="Traduire les scans (manhwa, manga, manhua)" aria-pressed="false"><span class="tx">文A</span></button>
   <button class="ic" id="p-bookmarks" title="Favoris et import Chrome (Ctrl+Maj+O)"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
   <button class="ic" id="p-downloads" title="Téléchargements (Ctrl+J)"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg><span class="badge" id="ndl"></span></button>
   <button class="ic" id="p-history" title="Historique (Ctrl+H)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
@@ -108,6 +114,9 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 function U(state) { S = state; try { render(); } catch (e) { try { window.ipc.postMessage(JSON.stringify({ t: 'jsError', m: 'render: ' + e.message })); } catch (x) {} } }
 function render() {
   document.body.classList.toggle('private', S.private);
+  $('scans').classList.toggle('on', !!S.scans);
+  $('scans').setAttribute('aria-pressed', String(!!S.scans));
+  $('scans').title = S.scans ? 'Arrêter la traduction des scans' : 'Traduire les scans (manhwa, manga, manhua)';
   let h = '';
   for (const t of S.tabs) {
     let fav;
@@ -144,13 +153,14 @@ function render() {
   const info = $('info');
   info.classList.toggle('show', !!S.info);
   if (S.info) {
-    const sec = S.info.kind === 'sec';
+    const sec = S.info.kind === 'sec', vols = S.info.kind === 'vols', maj = S.info.kind === 'maj', restart = S.info.kind === 'restart';
     info.classList.toggle('danger', sec);
+    info.classList.toggle('good', vols || maj || restart);
     $('info-txt').textContent = S.info.text;
     $('i-always').style.display = S.info.site ? '' : 'none';
-    $('i-deny').textContent = sec ? 'Fermer' : 'Refuser';
+    $('i-deny').textContent = restart ? 'Plus tard' : sec || vols || maj ? 'Fermer' : 'Refuser';
     $('i-always').textContent = sec ? 'Ne plus avertir pour ce site' : 'Toujours sur ce site';
-    $('i-allow').textContent = sec ? 'Voir le détail' : 'Autoriser';
+    $('i-allow').textContent = sec ? 'Voir le détail' : vols ? 'Voir les vols' : maj ? 'Voir les nouveautés' : restart ? 'Redémarrer' : 'Autoriser';
   }
 }
 
@@ -166,6 +176,35 @@ function SUG(q, url) {
   }
 }
 function FOCUS() { const a = $('addr'); a.focus(); a.select(); }
+function BLUR() { SG = null; tabsMode = false; $('addr').blur(); }
+
+// Liste des suggestions (affichée par RustNgo sous la barre) : flèches pour choisir, Entrée pour ouvrir
+let SG = null, tabsMode = false, sugT = 0;
+function askSug(ac) {
+  clearTimeout(sugT);
+  sugT = setTimeout(() => {
+    const r = $('wrap').getBoundingClientRect();
+    send({ t: 'suggest', q: typed, ac, tabs: tabsMode, x: r.left, w: r.width, y: r.bottom });
+  }, 35);
+}
+function SUGS(q, items) {
+  if (q !== typed) return;
+  SG = items.length ? { items, sel: 0, v0: $('addr').value } : null;
+}
+function TABSEARCH() {
+  tabsMode = true;
+  const a = $('addr');
+  a.focus();
+  a.value = '';
+  typed = '';
+  askSug(false);
+}
+function hideSug() {
+  clearTimeout(sugT);
+  if (SG || tabsMode) send({ t: 'suggHide' });
+  SG = null;
+  tabsMode = false;
+}
 
 document.addEventListener('mousedown', (e) => {
   const x = e.target.closest('[data-close]');
@@ -185,6 +224,8 @@ $('home').onclick = () => send({ t: 'home' });
 $('priv').onclick = () => send({ t: 'action', a: 'togglePrivate' });
 $('shield').onclick = () => send({ t: 'panel', name: 'shield' });
 for (const p of ['bookmarks', 'downloads', 'history', 'system', 'claude', 'settings']) $('p-' + p).onclick = () => send({ t: 'panel', name: p });
+$('vols').onclick = () => send({ t: 'action', a: 'vols' });
+$('scans').onclick = () => send({ t: 'action', a: 'scans' });
 $('star').onclick = () => send({ t: 'star' });
 $('i-allow').onclick = () => send({ t: 'info', answer: 'allow' });
 $('lock').onclick = () => { if ($('lock').className) send({ t: 'panel', name: 'shield' }); };
@@ -195,16 +236,38 @@ const addr = $('addr');
 addr.addEventListener('focus', () => setTimeout(() => addr.select(), 0));
 addr.addEventListener('input', (e) => {
   typed = addr.value;
-  if (e.inputType && e.inputType.startsWith('insert') && typed.length >= 2 && !typed.includes(' ')) send({ t: 'suggest', q: typed });
+  if (!typed && !tabsMode) { hideSug(); return; }
+  askSug(!!(e.inputType && e.inputType.startsWith('insert')));
 });
 addr.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { send({ t: 'go', text: addr.value, newTab: e.altKey }); addr.blur(); }
-  else if (e.key === 'Escape') { addr.value = S ? S.url : ''; addr.blur(); send({ t: 'action', a: 'focusPage' }); }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && SG) {
+    e.preventDefault();
+    const n = SG.items.length;
+    SG.sel = (SG.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+    const it = SG.items[SG.sel];
+    addr.value = SG.sel === 0 && (it.kind === 'go' || it.kind === 'search') ? SG.v0 : it.kind === 'cmd' || it.kind === 'search' ? it.title : it.url || it.title;
+    send({ t: 'suggSel', i: SG.sel });
+  } else if (e.key === 'Enter') {
+    const it = SG && SG.items[SG.sel];
+    if (it && (SG.sel > 0 || it.kind === 'tab' || it.kind === 'cmd')) send({ t: 'pick', i: SG.sel, newTab: e.altKey });
+    else send({ t: 'go', text: addr.value, newTab: e.altKey });
+    SG = null;
+    tabsMode = false;
+    addr.blur();
+  } else if (e.key === 'Escape') {
+    if (SG) { hideSug(); addr.value = typed; return; } // la première fois, ferme seulement la liste
+    addr.value = S ? S.url : '';
+    addr.blur();
+    send({ t: 'action', a: 'focusPage' });
+  }
 });
+// clic dans la liste : elle reçoit l'appui avant que la barre ne perde la main
+addr.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== addr) hideSug(); }, 150));
 
 document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   let a = null;
+  if (e.ctrlKey && e.shiftKey && !e.altKey && k === 'a') { e.preventDefault(); TABSEARCH(); return; }
   if (e.ctrlKey && !e.altKey) {
     if (k === 't') a = 'newTab';
     else if (k === 'n' && e.shiftKey) a = 'togglePrivate';

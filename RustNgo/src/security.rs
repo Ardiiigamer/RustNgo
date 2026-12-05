@@ -3,6 +3,9 @@
 //! mots de passe envoyés sans chiffrement, logiciels serveur en fin de vie…).
 
 use serde::Serialize;
+
+/// Script injecté dans la page après son chargement (lecture seule).
+pub const SECURITY_JS: &str = include_str!("../assets/security.js");
 use serde_json::Value;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]

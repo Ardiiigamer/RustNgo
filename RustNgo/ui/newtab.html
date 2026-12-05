@@ -2,6 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nouvel onglet</title>
 <style>
 :root{--bg:#f3f5f9;--card:#fff;--text:#1d2128;--muted:#5f6875;--accent:#2563eb;--border:#dfe3ea}
@@ -21,6 +22,15 @@ a.tile:hover{transform:translateY(-2px);border-color:var(--accent)}
 .av{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:#fff;font-weight:700;font-size:18px}
 .lbl{font-size:12.5px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .empty{color:var(--muted);font-size:13px}
+.read{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+a.rd{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--border);color:var(--text);text-decoration:none;min-width:0;transition:border-color .08s}
+a.rd:hover{border-color:var(--accent)}
+a.rd:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rt{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rm{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:12px}
+.rm span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:4px;border-radius:2px;background:var(--border);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent)}
 </style>
 </head>
 <body>
@@ -46,7 +56,25 @@ function tiles(list) {
     return `<a class="tile" href="${esc(x.u)}" title="${esc(x.u)}"><span class="av" style="background:${color(h)}">${esc((h[0] || '?').toUpperCase())}</span><span class="lbl">${esc(name)}</span></a>`;
   }).join('') + '</div>';
 }
+// reprise de lecture : dernier chapitre ouvert de chaque série, et où la lecture s'est arrêtée
+const ago = (m) => m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`;
+// « Série - Chapter 12 » → nom de la série, « Chapitre 12 »
+const split = (t) => {
+  const m = /^(.*?)[\s\-–—:|,]*\b(?:chap(?:ter|itre)?|ch\.?|episode|épisode|ep\.?)\s*(\d+(?:\.\d+)?)/i.exec(t || '');
+  return m && m[1] ? [m[1].trim(), 'Chapitre ' + m[2]] : [t || '', ''];
+};
+function reading(list) {
+  return '<div class="read">' + list.map((x) => {
+    const pct = Math.round((x.f || 0) * 100);
+    const [name, chap] = split(x.t);
+    const left = (chap ? chap + ', ' : '') + (pct >= 97 ? 'terminé' : `${pct} % lu`);
+    return `<a class="rd" href="${esc(x.u)}" title="${esc((x.t || '') + ' (' + host(x.u) + ')')}"><span class="rt">${esc(name || host(x.u))}</span>`
+      + `<span class="rm"><span>${esc(left)}</span><span>${ago(x.ago || 0)}</span></span>`
+      + `<span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span></a>`;
+  }).join('') + '</div>';
+}
 let h = '';
+if (D.read && D.read.length) h += '<h2>Reprendre la lecture</h2>' + reading(D.read);
 if (D.favs.length) h += '<h2>Favoris</h2>' + tiles(D.favs.slice(0, 12));
 if (D.top.length) h += '<h2>Les plus visités</h2>' + tiles(D.top);
 if (!h) h = '<h2>Bienvenue</h2><p class="empty">Tes favoris (étoile dans la barre d\'adresse, ou Ctrl+D) et tes sites les plus visités apparaîtront ici.</p>';

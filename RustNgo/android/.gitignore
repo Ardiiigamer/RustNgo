@@ -1,0 +1,12 @@
+.gradle/
+build/
+app/build/
+local.properties
+app/src/main/jniLibs/
+app/src/main/assets/newtab.html
+app/src/main/assets/vols.html
+app/src/main/assets/airports.json
+rust/target/
+keystore/
+*.jks
+keystore.properties

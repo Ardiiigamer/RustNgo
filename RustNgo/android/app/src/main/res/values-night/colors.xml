@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#121318</color>
+    <color name="bar">#1C1D26</color>
+    <color name="field">#2A2B36</color>
+    <color name="field_line">#3A3C4D</color>
+    <color name="text">#E8EAFF</color>
+    <color name="muted">#A3A8CC</color>
+    <color name="icon">#D2D5F5</color>
+    <color name="private_bar">#2B2148</color>
+    <color name="danger_bg">#4A1714</color>
+    <color name="danger_text">#FFD7D2</color>
+</resources>

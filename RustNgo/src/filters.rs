@@ -286,6 +286,22 @@ pub fn scriptlets_for(engine: &Engine, url: &str) -> Option<String> {
     ))
 }
 
+/// Règles propres au site d'un lecteur vidéo en iframe : correctifs (scriptlets) et éléments
+/// à masquer, exécutés seulement dans les cadres de ce site (le script est ajouté à tout l'onglet).
+pub fn frame_script(engine: &Engine, url: &str) -> Option<String> {
+    let scriptlets = scriptlets_for(engine, url);
+    let cosmetic = cosmetic_script(engine, url).map(|css| {
+        let host = serde_json::to_string(&crate::util::host_of(url)).unwrap_or_else(|_| "\"\"".into());
+        format!(
+            "(function(){{const h=location.hostname.replace(/^www\\./,'');const e={host};if(h!==e&&!h.endsWith('.'+e))return;const go=()=>{css};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();}})();"
+        )
+    });
+    match (scriptlets, cosmetic) {
+        (None, None) => None,
+        (a, b) => Some(format!("{}\n{}", a.unwrap_or_default(), b.unwrap_or_default())),
+    }
+}
+
 /// Script qui ajoute une feuille de style masquant les emplacements publicitaires de la page.
 pub fn cosmetic_script(engine: &Engine, url: &str) -> Option<String> {
     let res = engine.url_cosmetic_resources(url);
@@ -670,5 +686,24 @@ mod pac_tests {
         assert!(hosts.iter().take(500).all(|h| bloom_has(&bits, h)));
         let sample: Vec<&String> = hosts.iter().step_by(997).collect();
         let _ = fs::write(std::env::temp_dir().join("rustngo-pac-sample.txt"), sample.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod uqload_tests {
+    use super::*;
+
+    #[test]
+    fn uqload_rules() {
+        let e = builtin_engine();
+        let check = |url: &str, src: &str, ty: &str| should_block(&e, url, src, ty);
+        // script de pub du lecteur bloqué, le lecteur et la vidéo passent
+        assert!(check("https://uqload.cx/js2/a1b2c3.js", "https://uqload.cx/embed-abc.html", "script"));
+        assert!(!check("https://uqload.cx/player/jw8/jwplayer.js", "https://uqload.cx/embed-abc.html", "script"));
+        assert!(!check("https://m71.uqload.cx/3rfkx/v.mp4", "https://uqload.cx/embed-abc.html", "media"));
+        assert!(!check("https://uqload.cx/embed-abc.html", "https://papadustream.example/film", "sub_frame"));
+        // le site entier n'est jamais coupé par le filtre réseau
+        let hosts = blocked_hosts(&[include_str!("../assets/builtin-filters.txt").to_string()]);
+        assert!(!hosts.iter().any(|h| h.contains("uqload")));
     }
 }

@@ -49,6 +49,61 @@
     return true;
   };
 
+  // Fenêtre factice rendue quand une ouverture est bloquée. Les scripts de pub des lecteurs
+  // « ouvrent une fenêtre puis relancent le clic sur la vidéo » : avec null, ils plantent avant
+  // de relancer le clic et la vidéo ne démarre jamais. Avec ce leurre, ils vont jusqu'au bout.
+  const fakeWin = (() => {
+    const noop = function () {};
+    const loc = new Proxy({}, { get: (t, p) => (p === 'href' ? 'about:blank' : p === 'toString' ? () => 'about:blank' : noop), set: () => true });
+    let doc = {};
+    try { doc = document.implementation.createHTMLDocument(''); } catch (e) {}
+    let fw = null;
+    fw = new Proxy({}, {
+      get(t, p) {
+        if (p === 'closed') return false;
+        if (p === 'location') return loc;
+        if (p === 'document') return doc;
+        if (p === 'window' || p === 'self' || p === 'top' || p === 'parent' || p === 'frames') return fw;
+        if (p === 'opener') return window;
+        if (p === 'name') return '';
+        if (p === 'length') return 0;
+        if (p === Symbol.toStringTag) return 'Window';
+        if (p === 'then' || typeof p === 'symbol') return undefined;
+        return noop;
+      },
+      set: () => true,
+    });
+    return fw;
+  })();
+
+  // Calque retiré : le clic est transmis à ce qu'il y a dessous (souvent le bouton « lecture »).
+  const passThrough = (e, layer) => {
+    try {
+      layer.style.setProperty('pointer-events', 'none', 'important');
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      try { layer.remove(); } catch (x) {}
+      if (under && under !== layer && !layer.contains(under) && e.type === 'click') {
+        under.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: e.clientX, clientY: e.clientY, button: 0 }));
+      }
+    } catch (x) {}
+  };
+
+  // Bibliothèques de pub connues (Adcash…) : arrêtées dès qu'elles se cherchent elles-mêmes.
+  const abortOn = (name, mode) => {
+    try {
+      let v;
+      Object.defineProperty(window, name, {
+        configurable: false,
+        get() { if (mode === 'read') throw new ReferenceError(name); return v; },
+        set(x) { if (mode === 'write') throw new ReferenceError(name); v = x; },
+      });
+    } catch (e) {}
+  };
+  abortOn('aclib', 'read');
+  abortOn('AtcshAltNm', 'read');
+  // Uqload : déclencheur de pop-under accroché au premier clic sur la vidéo
+  if (/(^|\.)uqloads?\./i.test(location.hostname)) abortOn('onClickTrigger', 'write');
+
   let last = { t: 0, target: null };
   addEventListener('pointerdown', (e) => { last = { t: Date.now(), target: e.target }; }, true);
 
@@ -59,8 +114,7 @@
     if (invisible(a) && (covers(a) || overMedia(a))) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      a.style.setProperty('pointer-events', 'none', 'important');
-      try { a.remove(); } catch (x) {}
+      passThrough(e, a);
     }
   };
   addEventListener('click', trap, true);
@@ -83,7 +137,7 @@
   const guardOpen = (orig) => new Proxy(orig, {
     apply(target, self, args) {
       const url = args[0] === undefined ? '' : String(args[0]);
-      if (blocked(url)) return null;
+      if (blocked(url)) return fakeWin;
       return Reflect.apply(target, self, args);
     },
   });
@@ -116,6 +170,8 @@
     if (a && (adLink(a.href) || (inFrame && anchorBad(a, false)))) {
       e.preventDefault();
       e.stopImmediatePropagation();
+      // calque de pub posé sur le lecteur : on l'enlève et le clic va à la vidéo
+      if (covers(a) || overMedia(a)) passThrough(e, a);
     }
   };
   addEventListener('click', frameTrap, true);

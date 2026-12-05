@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nouveautés de RustNgo</title>
+<style>
+:root{--bg:#f3f5f9;--card:#fff;--text:#1d2128;--muted:#5f6875;--accent:#2563eb;--border:#dfe3ea;--rail:#cfd6e2;--now:#16a34a}
+@media (prefers-color-scheme: dark){:root{--bg:#17191e;--card:#24272e;--text:#e8eaed;--muted:#9aa1ab;--accent:#7aa7ff;--border:#33373f;--rail:#3a3f49;--now:#4ade80}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:8vh 24px 64px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:8px}
+header i{width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#7c3aed);display:grid;place-items:center;color:#fff;font-style:normal;font-size:22px;flex:none}
+h1{font-size:26px;margin:0;letter-spacing:-.3px}
+.lead{color:var(--muted);margin:0 0 30px 58px}
+.lead b{color:var(--text)}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 30px 58px}
+nav button{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:16px;padding:4px 12px;font:inherit;font-size:13px;cursor:pointer}
+nav button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme: dark){nav button[aria-pressed="true"]{color:#10131a}}
+nav button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+ol{list-style:none;margin:0;padding:0;position:relative}
+ol::before{content:"";position:absolute;left:21px;top:8px;bottom:8px;width:2px;background:var(--rail)}
+li.v{position:relative;padding:0 0 26px 58px}
+li.v::before{content:"";position:absolute;left:15px;top:6px;width:14px;height:14px;border-radius:50%;background:var(--bg);border:2px solid var(--rail)}
+li.v.now::before{border-color:var(--now);background:var(--now)}
+li.v.big::before{border-color:var(--accent)}
+.head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.num{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+.date{color:var(--muted);font-size:12.5px}
+.tag{font-size:11.5px;font-weight:600;color:var(--now);border:1px solid currentColor;border-radius:10px;padding:0 8px}
+.title{margin:2px 0 6px;font-weight:600}
+ul{margin:0;padding-left:18px}
+ul li{margin:3px 0}
+ul li::marker{color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 16px 12px 14px}
+.empty{color:var(--muted)}
+footer{margin:10px 0 0 58px;color:var(--muted);font-size:12.5px}
+@media (max-width:560px){.lead,nav,footer{margin-left:0}}
+</style>
+</head>
+<body>
+<main>
+  <header><i>»</i><h1>Nouveautés de RustNgo</h1></header>
+  <p class="lead" id="lead"></p>
+  <nav id="filters" aria-label="Filtrer par sujet"></nav>
+  <ol id="list"></ol>
+  <footer>Chaque mise à jour s'installe toute seule au lancement suivant de RustNgo. Tes réglages, favoris et traductions sont conservés.</footer>
+</main>
+<script>
+'use strict';
+const CURRENT = '__VERSION__';
+// sujets : scans (traduction des scans), trad (sous-titres, pages, traducteur), pubs (bloqueur, pop-ups), vols, secu, nav (navigateur, confort)
+const V = [
+  { v: '0.2.22', d: '5 décembre 2026', t: 'Barre d\'adresse et reprise de lecture', s: ['nav', 'scans'], i: [
+    'Suggestions sous la barre d\'adresse pendant la frappe : onglets ouverts, favoris, historique et recherche. Flèches pour choisir, Entrée pour ouvrir, Échap pour fermer la liste.',
+    'Commandes depuis la barre : tape « téléch », « réglages », « vols » ou « nouveautés » pour y aller directement.',
+    'Ctrl+Maj+A : chercher parmi les onglets ouverts.',
+    'Page Nouvel onglet : « Reprendre la lecture » montre le dernier chapitre de chaque série, où tu t\'es arrêté et depuis quand.',
+    'Sur atsu.moe, les corrections et le vouvoiement sont retenus pour toute la série, et plus seulement pour un chapitre.',
+  ] },
+  { v: '0.2.21', d: '5 décembre 2026', t: 'Mises à jour sans fermer à la main', s: ['nav'], i: [
+    'Quand une nouvelle version est prête alors que RustNgo est ouvert, un avis propose « Redémarrer » : tout est enregistré et tes onglets sont rouverts.',
+    'Lancer la nouvelle version sans fermer l\'ancienne ne la laisse plus de côté : l\'ancienne fenêtre propose aussitôt de redémarrer.',
+  ] },
+  { v: '0.2.20', d: '5 décembre 2026', t: 'Sécurité et fiabilité vérifiées de bout en bout', s: ['secu', 'scans', 'trad', 'nav'], i: [
+    'Une page ne peut plus faire lire à RustNgo une image du PC ou du réseau local (box, caméra, NAS) : chaque redirection et chaque nom de serveur sont vérifiés.',
+    'Quota par onglet : une page ne peut pas faire tourner la traduction en continu à son profit.',
+    'La clé Travelpayouts est chiffrée pour ton compte Windows sur le disque.',
+    'Modèles du traducteur du PC à version figée et vérifiés par empreinte : un fichier modifié ou abîmé est refusé puis retéléchargé.',
+    'Navigation privée : aucune traduction, page ou phrase gardée sur le disque, et les sites visités n\'apparaissent plus dans le journal.',
+    'Une erreur imprévue pendant la lecture d\'une image ne ferme plus le navigateur : elle est notée dans le journal.',
+    'Plus rapide : la page passe à RustNgo les images qu\'elle a déjà reçues (plus de second téléchargement), et les connexions vers Google resservent.',
+    'Moins de ressources : 64 Mo d\'images en mémoire au plus, libérés quand la traduction s\'arrête ; pages gardées limitées à 300 Mo ; sous-titres analysés au plus 4 fois par seconde.',
+    'Les gros fichiers de sous-titres (plus de 64 Ko) sont traduits aussi.',
+    'Réglages : une note dit clairement ce qui part chez Google et ce qui reste sur le PC.',
+  ] },
+  { v: '0.2.19', d: '5 décembre 2026', t: 'Page des nouveautés', s: ['nav'], i: [
+    'Cette page : tout ce qui a changé, version par version, avec un tri par sujet.',
+    'Après chaque mise à jour, un avis dans la barre propose de la voir. On la retrouve aussi dans les Réglages (« Voir les nouveautés »).',
+  ] },
+  { v: '0.2.18', d: '5 décembre 2026', t: 'Lecture continue et traductions plus justes', s: ['scans', 'trad'], i: [
+    'Les pages suivantes se traduisent pendant le défilement : certains lecteurs (atsu.moe) réécrivent l\'adresse en continu, et tout repartait de zéro.',
+    'Lettres mal lues corrigées avec un dictionnaire anglais : « ANP » devient AND, « WAITIN& » devient WAITING, « PIPN\'T » devient DIDN\'T.',
+    'Le traducteur du PC ne saute plus de phrase dans les bulles qui en ont plusieurs, et va environ trois fois plus vite.',
+    'Bulles ombrées : le français recouvre tout le texte d\'origine et suit l\'ombre de la bulle ; le gras se décide pour la page entière.',
+    'Filigranes et décor lus comme du texte ne sont plus traduits.',
+    'Une page en échec est retentée toute seule, deux fois au plus.',
+  ] },
+  { v: '0.2.17', d: '5 décembre 2026', t: 'Images AVIF', s: ['scans'], i: [
+    'Les pages en AVIF (atsu.moe) sont décodées par l\'onglet lui-même : plus besoin de l\'extension AV1 de Windows.',
+    'L\'outil « Entourer une bulle oubliée » marche aussi sur ces images.',
+  ] },
+  { v: '0.2.16', d: '5 décembre 2026', t: 'Traducteur sur le PC', s: ['trad', 'scans'], i: [
+    'Un traducteur qui tourne sur ton PC, sans Internet ni limite, prend le relais quand Google refuse.',
+    'Nouveau réglage « Service de traduction » : Google puis le PC (conseillé), le PC uniquement, ou Google uniquement.',
+    'Les modèles de langue se téléchargent une seule fois, à la première utilisation de chaque langue.',
+  ] },
+  { v: '0.2.15', d: '5 décembre 2026', t: 'Google plus fiable', s: ['trad'], i: [
+    'Quand le premier service de Google refuse, le second prend la suite pendant 30 minutes.',
+  ] },
+  { v: '0.2.14', d: '5 décembre 2026', t: 'Sous-titres et texte des pages', s: ['trad'], i: [
+    'Sous-titres des vidéos traduits en français : fichiers .vtt, .srt et .ass, pistes des vidéos, sous-titres affichés par les lecteurs.',
+    'Sur YouTube, la traduction automatique du lecteur est choisie quand elle existe.',
+    'Bouton « Traduire le texte de la page » (menus, résumés, commentaires), automatique sur les pages dans une autre langue.',
+  ] },
+  { v: '0.2.13', d: '5 décembre 2026', t: 'Bulles en attente', s: ['scans'], i: [
+    'Quand Google ne répond pas, les bulles restées sans traduction sont retraduites un peu plus tard, sans rien faire.',
+  ] },
+  { v: '0.2.12', d: '5 décembre 2026', t: 'Bulles oubliées et navigation plus rapide', s: ['scans', 'nav'], i: [
+    '« Entourer une bulle oubliée » : tu entoures à la souris une bulle que RustNgo a ratée, et elle est traduite.',
+    'Vidéos légères : les sites envoient un format que la carte graphique décode elle-même (moins de processeur, de chauffe et de batterie).',
+    'La page suivante se prépare quand la souris reste sur un lien.',
+    'Les onglets en arrière-plan prennent moins de mémoire.',
+  ] },
+  { v: '0.2.11', d: '4 décembre 2026', t: 'Plus de superpositions', s: ['scans'], i: [
+    'Les traductions d\'une page précédente ne se superposent plus aux nouvelles (lecteurs qui recyclent leurs images).',
+    'Taille du texte mieux ajustée dans les bulles écrites en capitales.',
+  ] },
+  { v: '0.2.10', d: '4 décembre 2026', t: 'Texte à la bonne taille, noms gardés', s: ['scans'], i: [
+    'Le français ne sort plus des bulles, n\'est jamais plus gros que l\'original, et n\'est en gras que si l\'original l\'est.',
+    'Noms et clans gardés tels quels (Jegal, Namgung…), avec une lecture coréenne pour les noms d\'origine chinoise.',
+    'Traductions gardées en mémoire : une page déjà vue s\'affiche tout de suite.',
+    'Option « Garder les pages pour améliorer » : les pages traduites restent sur ce PC pour corriger les erreurs.',
+  ] },
+  { v: '0.2.9', d: '4 décembre 2026', t: 'Traduction des scans', s: ['scans'], i: [
+    'Bouton 文A : traduit en français les manhwa, manga, manhua et scans anglais, directement sur l\'image.',
+    'Clique sur une bulle pour corriger sa traduction : RustNgo s\'en souvient pour toute la série.',
+    'Vouvoiement réglable série par série.',
+    'Installation guidée de la lecture du coréen, du japonais ou du chinois dans Windows.',
+  ] },
+  { v: '0.2.8', d: '4 décembre 2026', t: 'Lecteurs vidéo', s: ['pubs'], i: [
+    'Le bouclier liste les lecteurs vidéo de la page, avec leurs règles et un rapport à copier en cas de souci.',
+    'Si les listes de filtres ne peuvent pas être mises à jour, les copies déjà sur le PC sont utilisées.',
+  ] },
+  { v: '0.2.7', d: '4 décembre 2026', t: 'Prix des vols dans RustNgo', s: ['vols'], i: [
+    'Les prix s\'affichent directement dans la page Vols (données Aviasales), du moins cher au plus cher.',
+    'Calendrier des prix par jour, filtres (escales, heure de départ, budget) et vols directs seulement.',
+    'Bouton « Suivre le prix » : RustNgo prévient quand le prix baisse.',
+  ] },
+  { v: '0.2.6', d: '4 décembre 2026', t: 'Mises à jour automatiques', s: ['nav', 'pubs', 'vols'], i: [
+    'Les nouvelles versions s\'installent toutes seules au lancement suivant.',
+    'Calques de pub posés sur les lecteurs vidéo retirés : le clic va directement à la vidéo.',
+    'Connexion de la clé Travelpayouts pour les prix des vols.',
+  ] },
+  { v: '0.2.5', d: '4 décembre 2026', t: 'Vols pas chers', s: ['vols'], i: [
+    'Bouton avion : à partir de ta ville, RustNgo trouve les aéroports dans un rayon choisi et prépare les recherches triées par prix (Kayak, Skyscanner, Google Vols).',
+    'Liste des pièges à vérifier avant de payer (bagages, abonnements ajoutés, billets séparés).',
+  ] },
+  { v: '0.2.4', d: '4 décembre 2026', t: 'Navigateur par défaut', s: ['nav'], i: [
+    'Un bouton dans les Réglages fait de RustNgo ton navigateur par défaut : les liens des autres applications s\'ouvrent dans un nouvel onglet.',
+  ] },
+  { v: '0.2.3', d: '4 décembre 2026', t: 'Sécurité des sites', s: ['secu'], i: [
+    'Le cadenas devient orange ou rouge quand un site montre des signes de faille : bibliothèques avec failles connues, erreurs de base de données affichées, mots de passe envoyés sans chiffrement, logiciel serveur en fin de vie.',
+    'Analyse passive : RustNgo lit seulement ce que la page affiche, rien n\'est envoyé au site.',
+  ] },
+  { v: '0.2.2', d: '4 décembre 2026', t: 'Pop-ups des lecteurs vidéo', s: ['pubs', 'nav'], i: [
+    'Fenêtres surgissantes bloquées aussi dans les lecteurs vidéo intégrés, y compris les régies qui changent de domaine en permanence.',
+    'Programmes au démarrage classés par compte (le tien ou tous les utilisateurs).',
+  ] },
+  { v: '0.2.1', d: '4 décembre 2026', t: 'Favoris et page Nouvel onglet', s: ['nav', 'pubs'], i: [
+    'Favoris (Ctrl+D) et panneau des favoris (Ctrl+Maj+O).',
+    'Import des favoris et de l\'historique depuis Chrome, Edge, Brave ou Vivaldi.',
+    'Page Nouvel onglet avec tes favoris et tes sites les plus visités ; plein écran avec F11.',
+    'Filtre réseau : les régies publicitaires sont coupées avant même la connexion.',
+  ] },
+  { v: '0.1.5', d: '4 décembre 2026', t: 'Fiabilité', s: ['pubs', 'nav'], i: [
+    'Blocage des pubs plus fiable dès l\'ouverture d\'un onglet.',
+    'L\'assistant Claude n\'a jamais accès aux onglets privés.',
+  ] },
+  { v: '0.1.4', d: '4 décembre 2026', t: 'Pubs bloquées dès le premier chargement', s: ['pubs'], i: [
+    'Garde anti-pubs installée avant chaque page : les pubs « in-page push » sont bloquées dès le premier chargement.',
+  ] },
+  { v: '0.1.3', d: '4 décembre 2026', t: 'Bouclier', s: ['pubs', 'nav'], i: [
+    'Bloqueur renforcé contre les fausses alertes publicitaires (« Updates Available »).',
+    'Le bouclier liste les sites tiers contactés par la page, avec un bouton « Bloquer ».',
+    'Une seule fenêtre RustNgo à la fois.',
+  ] },
+  { v: '0.1.2', d: '4 décembre 2026', t: 'Première version', s: ['nav', 'pubs'], i: [
+    'Navigateur léger sur le moteur Edge WebView2, avec bloqueur de pubs et de pisteurs intégré.',
+    'Navigation privée dans le même onglet (Ctrl+Maj+N), historique, téléchargements.',
+    'Panneau « Nettoyage et optimisation » : fichiers temporaires, programmes au démarrage, point de restauration.',
+    'Panneau « Claude » : accès optionnel de l\'assistant, désactivé par défaut.',
+  ] },
+];
+const TOPICS = [['', 'Tout'], ['scans', 'Scans'], ['trad', 'Sous-titres et pages'], ['pubs', 'Pubs et pop-ups'], ['vols', 'Vols'], ['secu', 'Sécurité'], ['nav', 'Navigateur']];
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = (id) => document.getElementById(id);
+const known = V.some((x) => x.v === CURRENT);
+$('lead').innerHTML = known
+  ? `Tu utilises la version <b>${esc(CURRENT)}</b>. Voici tout ce qui a changé, de la plus récente à la plus ancienne.`
+  : `Tu utilises la version <b>${esc(CURRENT)}</b>.`;
+let topic = '';
+function render() {
+  const list = V.filter((x) => !topic || x.s.includes(topic));
+  $('list').innerHTML = list.length ? list.map((x) => {
+    const now = x.v === CURRENT;
+    return `<li class="v${now ? ' now' : ''}" id="v${esc(x.v)}"><div class="head"><span class="num">${esc(x.v)}</span><span class="date">${esc(x.d)}</span>${now ? '<span class="tag">installée</span>' : ''}</div>`
+      + `<div class="card"><div class="title">${esc(x.t)}</div><ul>${x.i.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div></li>`;
+  }).join('') : '<li class="empty">Rien sur ce sujet pour l\'instant.</li>';
+  for (const b of $('filters').children) b.setAttribute('aria-pressed', String(b.dataset.t === topic));
+}
+$('filters').innerHTML = TOPICS.map(([k, l]) => `<button type="button" data-t="${k}">${esc(l)}</button>`).join('');
+$('filters').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  topic = b.dataset.t;
+  render();
+});
+render();
+</script>
+</body>
+</html>

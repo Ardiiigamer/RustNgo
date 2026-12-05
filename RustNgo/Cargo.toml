@@ -1,6 +1,6 @@
 [package]
 name = "rustngo"
-version = "0.2.4"
+version = "0.2.22"
 edition = "2021"
 description = "RustNgo - navigateur léger pour Windows (WebView2) avec bloqueur, nettoyage et accès Claude sécurisé"
 license = "MIT"
@@ -26,14 +26,30 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+regex = "1.13"
 
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.58.2", features = ["devtools"] }
 tao = "0.38.0"
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
+windows-future = "0.3.2"
 windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics",
+    "Graphics_Imaging",
+    "Media",
+    "Media_Ocr",
+    "Storage",
+    "Storage_Streams",
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Networking_WinInet",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
@@ -58,4 +74,5 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# « unwind » : une erreur dans un fil de travail (lecture d'une image, connexion) ne ferme pas tout le navigateur
+panic = "unwind"

@@ -1,0 +1,51 @@
+RustNgo — navigateur léger pour Windows 10 / 11
+================================================
+Site : https://ardiiigamer.github.io/RustNgo/
+Code source : https://github.com/Ardiiigamer/RustNgo (licence MIT)
+
+LANCER
+1. Décompresse tout le dossier (clic droit sur le .zip > « Extraire tout ») sur ton disque.
+   RustNgo.exe, rustngo-mcp.exe, rustngo-traducteur.exe, onnxruntime.dll et WebView2Loader.dll
+   doivent rester côte à côte.
+2. Double-clique sur RustNgo.exe.
+3. Au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur »
+   (le programme n'est pas signé). Clique sur « Informations complémentaires »
+   puis « Exécuter quand même ».
+
+Si un message parle de « WebView2 Runtime » : installe-le (gratuit, Microsoft) depuis
+https://go.microsoft.com/fwlink/p/?LinkId=2124703 — il est déjà présent sur la plupart des PC.
+
+METTRE À JOUR
+Remplace les fichiers de ce dossier par ceux de la nouvelle version (RustNgo fermé).
+Tu peux aussi déposer le nouveau RustNgo.exe sous le nom RustNgo.new.exe : RustNgo propose alors
+de redémarrer et rouvre tes onglets sur la nouvelle version.
+Tes réglages, favoris et historique sont conservés (ils sont rangés ailleurs, voir plus bas).
+Ce qui a changé : Réglages > « Voir les nouveautés ».
+
+RACCOURCIS
+Ctrl+T nouvel onglet · Ctrl+W fermer · Ctrl+Maj+T rouvrir l'onglet fermé
+Ctrl+Maj+N passer l'onglet en navigation privée (et revenir)
+Ctrl+L ou F6 barre d'adresse (flèches pour choisir une suggestion) · Ctrl+Maj+A chercher un onglet
+Ctrl+Tab onglet suivant · Ctrl+1…9 aller à l'onglet
+Ctrl+D ajouter aux favoris · Ctrl+Maj+O favoris et import Chrome
+Ctrl+H historique · Ctrl+J téléchargements · Ctrl+F rechercher
+F11 plein écran (Échap pour sortir) · F12 outils de développement
+
+SÉCURITÉ DES SITES
+Le cadenas devient orange (points faibles) ou rouge (faille grave) selon ce que le site affiche.
+Clique dessus pour le détail. L'analyse est passive : rien n'est envoyé au site.
+Elle peut être désactivée dans les Réglages.
+
+TRADUCTION (scans, sous-titres, pages)
+Bouton 文A dans la barre. Par défaut, le texte à traduire est envoyé à Google (sans cookies
+ni compte) ; si Google refuse, le traducteur du PC prend le relais. Dans les Réglages, choisis
+« Traducteur du PC uniquement » pour que tout reste sur l'ordinateur. Les modèles de langue
+(environ 110 Mo chacun) se téléchargent une seule fois, à la première utilisation.
+
+OÙ SONT MES DONNÉES ?
+Réglages, historique, favoris, téléchargements : %APPDATA%\RustNgo
+Cache et listes de filtres : %LOCALAPPDATA%\RustNgo
+En cas de souci, un journal est écrit dans %LOCALAPPDATA%\RustNgo\debug.log
+
+DÉSINSTALLER
+Supprime le dossier RustNgo et les deux dossiers ci-dessus.

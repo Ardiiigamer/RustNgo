@@ -4,6 +4,8 @@ mod claude;
 mod features;
 mod proxy;
 mod default_browser;
+mod local;
+mod ocr;
 mod sys;
 mod systools;
 mod wv2;
@@ -28,8 +30,12 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 
 const TOOLBAR_HTML: &str = include_str!("../../ui/toolbar.html");
 const PANEL_HTML: &str = include_str!("../../ui/panel.html");
+const SUGGEST_HTML: &str = include_str!("../../ui/suggest.html");
 const NEWTAB_HTML: &str = include_str!("../../ui/newtab.html");
-const SECURITY_JS: &str = include_str!("../../assets/security.js");
+const VOLS_HTML: &str = include_str!("../../ui/vols.html");
+const NOUVEAUTES_HTML: &str = include_str!("../../ui/nouveautes.html");
+const AIRPORTS_JSON: &str = include_str!("../../assets/airports.json");
+use rustngo::security::SECURITY_JS;
 const ICON_RGBA: &[u8] = include_bytes!("../../assets/icon64.rgba");
 
 const TAB_H: f64 = 36.0;
@@ -72,6 +78,18 @@ pub enum Ev {
     ClaudeLabels(u32, Vec<(u64, String)>),
     System(String, Value),
     Imported(Box<rustngo::import::Imported>, String),
+    /// message de la page « Vols » (onglet, adresse de la page, JSON)
+    Vols(u32, String, String),
+    /// réponse prête pour la page « Vols » (onglet, JSON)
+    VolsReply(u32, String),
+    /// clé Travelpayouts vérifiée (onglet, n° de requête, clé, identifiant partenaire, résultat)
+    VolsToken(u32, u64, String, String, Result<(), String>),
+    /// alertes de prix vérifiées (page qui l'a demandé, résultats bruts par alerte)
+    VolsChecked(Option<(u32, u64)>, Vec<(String, Option<String>)>),
+    /// lecteur vidéo en iframe repéré : lui injecter ses propres règles (onglet, adresse du lecteur)
+    FrameRules(u32, String),
+    /// traduction d'une image de scan prête (onglet, JSON)
+    ScanDone(u32, String),
 }
 
 // ------------------------------------------------------------------ État partagé avec les rappels COM
@@ -130,6 +148,16 @@ struct TabShared {
     domains: RefCell<HashMap<String, (u32, u32)>>,
     /// En-têtes HTTP du document affiché (contrôle de sécurité)
     doc_headers: RefCell<Vec<(String, String)>>,
+    /// Pages ouvertes dans des iframes (lecteurs vidéo…) : site → adresse
+    frames: RefCell<HashMap<String, String>>,
+    /// Lecteurs vidéo de la page (iframes d'autres sites) et ce qui y a été bloqué
+    players: RefCell<Vec<rustngo::players::Seen>>,
+    /// Règles propres aux lecteurs injectées pour la page en cours (identifiants des scripts)
+    frame_scripts: RefCell<Vec<String>>,
+    /// Traduction des scans active dans cet onglet (elle suit l'onglet d'un chapitre à l'autre)
+    scans_on: Cell<bool>,
+    /// écoute des images reçues (seulement pendant la traduction des scans : rien ne ralentit les autres pages)
+    img_token: Cell<Option<i64>>,
 }
 
 struct Tab {
@@ -190,6 +218,7 @@ fn key_action(k: &wv2::Keys) -> Option<String> {
         (true, false, false, 0x54) | (true, false, false, 0x4E) => "newTab",
         (true, true, false, 0x54) => "reopenTab",
         (true, true, false, 0x4E) => "togglePrivate",
+        (true, true, false, 0x41) => "tabSearch",
         (true, false, false, 0x57) | (true, false, false, 0x73) => "closeTab",
         (true, _, false, 0x4C) | (false, false, false, 0x75) | (false, false, true, 0x44) => "focusAddress",
         (true, false, false, 0x48) => "history",
@@ -210,6 +239,7 @@ fn serve_ui(_id: wry::WebViewId, req: wry::http::Request<Vec<u8>>) -> wry::http:
     let body: Option<&'static str> = match req.uri().path() {
         "/toolbar.html" => Some(TOOLBAR_HTML),
         "/panel.html" => Some(PANEL_HTML),
+        "/suggest.html" => Some(SUGGEST_HTML),
         _ => None,
     };
     let builder = wry::http::Response::builder()
@@ -240,9 +270,42 @@ pub fn debug_log(paths: &Paths, line: &str) {
 }
 
 const NEWTAB: &str = "rustngo:newtab";
+/// Outil « Vols pas chers » (page intégrée)
+const VOLS: &str = "rustngo:vols";
+/// Page des nouveautés (historique des versions)
+const NOUVEAUTES: &str = "rustngo:nouveautes";
+
+/// Pages intégrées à RustNgo (chargées en HTML, sans adresse web)
+fn is_internal(url: &str) -> bool {
+    url == NEWTAB || url == VOLS || url == NOUVEAUTES
+}
+
+const SCANS_JS: &str = include_str!("../../assets/scans.js");
+const PERF_JS: &str = include_str!("../../assets/perf.js");
+const TR_JS: &str = include_str!("../../assets/translate.js");
+const SCANS_FONTS: &str = include_str!("../../assets/scans-fonts.css");
+
+/// Script de traduction des scans pour la page (polices et jeton de session compris).
+/// Textes reçus d'une page : au plus 400, chacun limité.
+fn clean_texts(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().take(400).map(|x| x.as_str().unwrap_or("").chars().take(3000).collect()).collect()).unwrap_or_default()
+}
+
+/// Script de traduction des sous-titres (tous les cadres de la page).
+fn tr_script(nonce: &str, subs: bool) -> String {
+    TR_JS.replace("__TRNONCE__", nonce).replace("__TRCFG__", &json!({"subs": subs}).to_string())
+}
+
+fn scans_script(nonce: &str) -> String {
+    SCANS_JS.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into()))
+}
+
+fn vols_html(nonce: &str) -> String {
+    VOLS_HTML.replace("__NONCE__", nonce).replace("__AIRPORTS__", &AIRPORTS_JSON.replace("</", "<\\/"))
+}
 
 fn display_url(url: &str) -> String {
-    if url == "about:blank" || url == NEWTAB || url.starts_with("data:") {
+    if url == "about:blank" || is_internal(url) || url.starts_with("data:") {
         String::new()
     } else {
         url.to_string()
@@ -257,10 +320,18 @@ struct App {
     paths: Paths,
     settings: Settings,
     history: History,
+    /// reprise de lecture des scans (dernier chapitre et position, par série)
+    reading: rustngo::store::Reading,
     downloads: Downloads,
     shared: Rc<Shared>,
     toolbar: WebView,
     panel: Option<WebView>,
+    /// liste des suggestions sous la barre d'adresse (créée à la première frappe)
+    suggest: Option<WebView>,
+    sugg: Vec<rustngo::store::Sugg>,
+    sugg_q: String,
+    /// position de la barre d'adresse dans la fenêtre (gauche, largeur, bas)
+    sugg_at: (f64, f64, f64),
     panel_kind: String,
     env: ICoreWebView2Environment,
     tabs: Vec<Tab>,
@@ -296,6 +367,36 @@ struct App {
     filt_port: Option<u16>,
     filt_full: bool,
     filt_checked: bool,
+    /// vols : clé, alertes, jeton de la page, vérification en cours, message de baisse de prix
+    vols: rustngo::flights::Store,
+    vols_nonce: String,
+    vols_checking: bool,
+    vols_notice: Option<String>,
+    /// avis « RustNgo est passé à la version… » (une fois, après une mise à jour)
+    maj_notice: Option<String>,
+    /// nouvelle version prête sur le disque pendant que cette fenêtre reste ouverte : « Redémarrer »
+    restart_notice: Option<String>,
+    restart_requested: bool,
+    restart_dismissed: Option<String>,
+    update_checked: Instant,
+    /// travail demandé par chaque onglet sur la dernière minute (début, caractères, images) : une page
+    /// ne peut pas faire tourner la traduction en continu à son profit
+    work_budget: HashMap<u32, (Instant, usize, usize)>,
+    /// dernière demande d'installation de la lecture d'une langue à Windows
+    last_install: Option<Instant>,
+    vols_after: Instant,
+    /// traduction des scans : fil de travail, mémoire des séries, jeton de session, script de page
+    scans_tx: Option<ocr::Workers>,
+    /// jeton du script de traduction des sous-titres (tous les cadres)
+    tr_nonce: String,
+    /// service de traduction choisi (Google puis local, local seul, Google seul)
+    tr_mode: Arc<std::sync::atomic::AtomicU8>,
+    scans_mem: Arc<std::sync::Mutex<rustngo::scans::Memory>>,
+    scans_images: Arc<std::sync::Mutex<ocr::ImageCache>>,
+    /// décodage vidéo par la carte graphique : 1 = AV1, 2 = VP9, 4 = connu
+    hw_video: Arc<std::sync::atomic::AtomicU8>,
+    scans_nonce: String,
+    scans_js: Rc<String>,
     _ctx: WebContext,
 }
 
@@ -319,7 +420,18 @@ pub fn main() {
     };
     let _ = std::fs::create_dir_all(&paths.config);
     let _ = std::fs::create_dir_all(&paths.data);
+    // erreur interne : notée dans le journal avec son endroit, pour être corrigée
+    {
+        let log = paths.clone();
+        std::panic::set_hook(Box::new(move |info| {
+            let at = info.location().map(|l| format!(" ({}:{})", l.file(), l.line())).unwrap_or_default();
+            let what = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
+            let fil = std::thread::current().name().unwrap_or("principal").to_string();
+            debug_log(&log, &format!("ERREUR INTERNE dans « {fil} »{at} : {what}"));
+        }));
+    }
     let settings: Settings = load_json(&paths.settings());
+    let settings_translator = settings.translator.clone();
 
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -337,6 +449,18 @@ pub fn main() {
         }
     };
 
+    // décodage vidéo par la carte graphique : dernier résultat connu tout de suite, vérifié de nouveau en arrière-plan
+    let hw_video = {
+        let hw = Arc::new(std::sync::atomic::AtomicU8::new(std::fs::read_to_string(paths.data.join("video-materiel.txt")).ok().and_then(|t| t.trim().parse::<u8>().ok()).unwrap_or(0)));
+        let (h2, file) = (hw.clone(), paths.data.join("video-materiel.txt"));
+        let _ = std::thread::Builder::new().name("video".into()).spawn(move || {
+            let (av1, vp9) = sys::hw_video_decode();
+            let v = 4 | av1 as u8 | (vp9 as u8) << 1;
+            h2.store(v, std::sync::atomic::Ordering::Relaxed);
+            let _ = std::fs::write(file, v.to_string());
+        });
+        hw
+    };
     let mut ctx = WebContext::new(Some(paths.webview()));
     let mut args = String::from("--disable-features=msWebOOUI,msPdfOOUI");
     if settings.cache_max_mb > 0 {
@@ -409,20 +533,34 @@ pub fn main() {
     *shared.popups.borrow_mut() = filters::load_popups(&paths.filters());
 
     let history = History::load(&paths.history(), settings.history_days);
+    let reading: rustngo::store::Reading = load_json(&paths.reading());
     let bookmarks = Bookmarks::load(&paths.bookmarks());
     let downloads = Downloads::load(&paths.downloads());
     shared.dl_next.set(downloads.next_id);
 
+    let scans_mem: rustngo::scans::Memory = load_json(&paths.scans());
+    let scans_nonce = sys::random_token();
+    let mut vols: rustngo::flights::Store = load_json(&paths.vols());
+    // clé Travelpayouts : chiffrée pour ce compte Windows sur le disque, en clair seulement en mémoire
+    let plain_on_disk = !vols.token.is_empty();
+    if vols.token.is_empty() && !vols.token_protected.is_empty() {
+        vols.token = sys::unprotect(&vols.token_protected).unwrap_or_default();
+    }
     let mut app = App {
         window,
         proxy,
         paths,
         settings,
         history,
+        reading,
         downloads,
         shared,
         toolbar,
         panel: None,
+        suggest: None,
+        sugg: Vec::new(),
+        sugg_q: String::new(),
+        sugg_at: (0.0, 0.0, 0.0),
         panel_kind: String::new(),
         env,
         tabs: vec![],
@@ -456,8 +594,41 @@ pub fn main() {
         filt_port,
         filt_full,
         filt_checked: false,
+        vols,
+        vols_nonce: sys::random_token(),
+        vols_checking: false,
+        vols_notice: None,
+        maj_notice: None,
+        restart_notice: None,
+        restart_requested: false,
+        restart_dismissed: None,
+        update_checked: Instant::now(),
+        work_budget: HashMap::new(),
+        last_install: None,
+        vols_after: Instant::now() + Duration::from_secs(90),
+        scans_tx: None,
+        tr_nonce: sys::random_token(),
+        tr_mode: Arc::new(std::sync::atomic::AtomicU8::new(local::mode_of(&settings_translator))),
+        scans_mem: Arc::new(std::sync::Mutex::new(scans_mem)),
+        scans_images: Arc::new(std::sync::Mutex::new(ocr::ImageCache::default())),
+        hw_video,
+        scans_nonce: scans_nonce.clone(),
+        scans_js: Rc::new(scans_script(&scans_nonce)),
         _ctx: ctx,
     };
+    // juste après une mise à jour : un avis propose la page des nouveautés (une seule fois)
+    let current = env!("CARGO_PKG_VERSION");
+    if app.settings.seen_version != current {
+        let updated = std::env::args().any(|a| a == "--after-update") || !app.settings.seen_version.is_empty();
+        if updated {
+            app.maj_notice = Some(format!("RustNgo est passé à la version {current}."));
+        }
+        app.settings.seen_version = current.to_string();
+        let _ = save_json(&app.paths.settings(), &app.settings);
+    }
+    if plain_on_disk {
+        app.save_vols(); // ancienne clé enregistrée en clair : chiffrée dès maintenant
+    }
     app.start();
 
     event_loop.run(move |event, _, control_flow| {
@@ -565,8 +736,14 @@ impl App {
     fn handle(&mut self, event: Event<Ev>, cf: &mut ControlFlow) {
         match event {
             Event::NewEvents(StartCause::Init) => {}
-            Event::WindowEvent { event: WindowEvent::Resized(_), .. } | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => self.layout(),
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
+                self.hide_suggest();
+                self.layout();
+            }
+            Event::WindowEvent { event: WindowEvent::Moved(_), .. } => self.hide_suggest(),
             Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
+                // fenêtre ramenée au premier plan (par exemple par la nouvelle version lancée à côté)
+                self.check_ready_update(true);
                 // retour depuis Paramètres de Windows : l'état « navigateur par défaut » a pu changer
                 if self.panel.is_some() && self.panel_kind == "settings" {
                     self.panel_dirty = true;
@@ -579,6 +756,17 @@ impl App {
             }
             Event::UserEvent(ev) => self.on_event(ev),
             _ => {}
+        }
+        if self.restart_requested {
+            // « Redémarrer » : tout est enregistré, la nouvelle version rouvre les onglets
+            debug_log(&self.paths, "mise à jour : redémarrage sur la nouvelle version");
+            self.shutdown();
+            sys::spawn_updated();
+            *cf = ControlFlow::Exit;
+            return;
+        }
+        if self.update_checked.elapsed() > Duration::from_secs(120) {
+            self.check_ready_update(false);
         }
         self.count_filtered();
 
@@ -678,6 +866,14 @@ impl App {
                                 if let Some(wv) = &self.tabs[i].wv {
                                     let _ = wv.load_html(&html);
                                 }
+                            } else if real == VOLS {
+                                if let Some(wv) = &self.tabs[i].wv {
+                                    let _ = wv.load_html(&vols_html(&self.vols_nonce));
+                                }
+                            } else if real == NOUVEAUTES {
+                                if let Some(wv) = &self.tabs[i].wv {
+                                    let _ = wv.load_html(&NOUVEAUTES_HTML.replace("__VERSION__", env!("CARGO_PKG_VERSION")));
+                                }
                             } else if let Some(wv) = &self.tabs[i].wv {
                                 let _ = wv.load_url(&real);
                             }
@@ -711,7 +907,7 @@ impl App {
                             &self.paths,
                             &format!(
                                 "page {} : {} requêtes vues, {} bloquées (total appels {}, réponses {}), moteur {} | filtre réseau : PAC {}×, {} connexions, {} coupées",
-                                host_of(&url),
+                                if t.private { "(onglet privé)".to_string() } else { host_of(&url) },
                                 t.ts.seen.get(),
                                 t.ts.blocked.get(),
                                 wv2::RAW_REQUESTS.load(std::sync::atomic::Ordering::Relaxed),
@@ -727,7 +923,7 @@ impl App {
                 if let Some(i) = self.idx_of(id) {
                     let t = &mut self.tabs[i];
                     t.loading = started;
-                    if !url.is_empty() && !(t.url == NEWTAB && (url.starts_with("about:") || url.starts_with("data:"))) {
+                    if !url.is_empty() && !(is_internal(&t.url) && (url.starts_with("about:") || url.starts_with("data:"))) {
                         t.url = url;
                     }
                     if started {
@@ -755,7 +951,7 @@ impl App {
             Ev::Source(id, url) => {
                 if let Some(i) = self.idx_of(id) {
                     let t = &mut self.tabs[i];
-                    if (url.starts_with("about:blank") || url.starts_with("data:")) && (t.url == NEWTAB || t.pending_url.is_some()) {
+                    if (url.starts_with("about:blank") || url.starts_with("data:")) && (is_internal(&t.url) || t.pending_url.is_some()) {
                         return;
                     }
                     t.url = url.clone();
@@ -789,6 +985,64 @@ impl App {
                     self.window.set_minimized(false);
                 }
                 self.window.set_focus();
+            }
+            Ev::FrameRules(id, url) => {
+                // Règles des listes propres au site du lecteur (correctifs uBlock, éléments à masquer),
+                // exécutées seulement dans les cadres de ce site.
+                let js = self.shared.engine.borrow().as_ref().and_then(|e| filters::frame_script(e, &url));
+                if let (Some(js), Some(i)) = (js, self.idx_of(id)) {
+                    let t = &self.tabs[i];
+                    if let Some(wv) = &t.wv {
+                        let ts = t.ts.clone();
+                        wv2::add_doc_script(&wv.webview(), &js, move |sid| {
+                            if let Some(sid) = sid {
+                                ts.frame_scripts.borrow_mut().push(sid);
+                            }
+                        });
+                    }
+                }
+            }
+            Ev::Vols(id, source, msg) => self.on_vols(id, &source, &msg),
+            Ev::ScanDone(id, json) => self.scans_post(id, &json),
+            Ev::VolsReply(id, json) => self.vols_post(id, &json),
+            Ev::VolsToken(id, rid, token, marker, res) => {
+                let warn = match &res {
+                    Ok(()) => None,
+                    Err(e) if e.starts_with("refus") => {
+                        let msg = "Travelpayouts refuse cette clé. Recopiez-la depuis votre profil (onglet « API token »).";
+                        self.vols_post(id, &json!({"id": rid, "ok": false, "error": msg}).to_string());
+                        return;
+                    }
+                    Err(_) => Some("Clé enregistrée, mais pas encore vérifiée : la connexion à Travelpayouts a échoué."),
+                };
+                self.vols.token = token;
+                self.vols.marker = marker;
+                self.save_vols();
+                self.vols_post(id, &json!({"id": rid, "ok": true, "warning": warn, "config": self.vols.public()}).to_string());
+            }
+            Ev::VolsChecked(reply, results) => {
+                self.vols_checking = false;
+                let now = now_ms();
+                let msgs = rustngo::flights::apply_results(&mut self.vols.alerts, &results, now);
+                self.vols.checked = now;
+                self.save_vols();
+                if let Some(n) = rustngo::flights::notice(&msgs) {
+                    // la page Vols ouverte au premier plan montre déjà la baisse
+                    let on_page = reply.is_some() && self.tabs.get(self.active).map(|t| t.url == VOLS).unwrap_or(false);
+                    if !on_page {
+                        self.vols_notice = Some(n);
+                        self.layout();
+                        self.ui_dirty = true;
+                    }
+                }
+                let ev = json!({"event": "alerts", "config": self.vols.public(), "messages": msgs}).to_string();
+                let ids: Vec<u32> = self.tabs.iter().filter(|t| t.url == VOLS).map(|t| t.id).collect();
+                for id in ids {
+                    self.vols_post(id, &ev);
+                }
+                if let Some((id, rid)) = reply {
+                    self.vols_post(id, &json!({"id": rid, "ok": true, "config": self.vols.public(), "messages": msgs}).to_string());
+                }
             }
             Ev::Security(id, url, res) => {
                 let Some(i) = self.idx_of(id) else { return };
@@ -1007,7 +1261,7 @@ impl App {
     }
 
     fn info_visible(&self) -> bool {
-        !self.claude.pending.is_empty() || self.sec_warning().is_some()
+        !self.claude.pending.is_empty() || self.sec_warning().is_some() || self.vols_notice.is_some() || self.maj_notice.is_some() || self.restart_notice.is_some()
     }
 
     fn client_size(&self) -> (f64, f64) {
@@ -1040,6 +1294,19 @@ impl App {
 
     // -------------------------------------------------------------- Onglets
 
+    /// Script de performance de la page : formats vidéo décodés par la carte graphique,
+    /// préchargement au survol des liens (pas en navigation privée).
+    fn perf_script(&self, private: bool) -> String {
+        let hw = self.hw_video.load(std::sync::atomic::Ordering::Relaxed);
+        let known = hw & 4 != 0;
+        let cfg = json!({
+            "noAv1": self.settings.light_video && known && hw & 1 == 0,
+            "noVp9": self.settings.light_video && known && hw & 2 == 0,
+            "preload": self.settings.preload_links && !private,
+        });
+        PERF_JS.replace("__PERF__", &cfg.to_string())
+    }
+
     fn build_webview(&self, tab: &Tab, visible: bool) -> Option<WebView> {
         let id = tab.id;
         let private = tab.private;
@@ -1058,6 +1325,8 @@ impl App {
             .with_visible(visible)
             .with_devtools(true)
             .with_initialization_script(filters::early_script(self.settings.adblock_enabled, &self.settings.adblock_allowlist))
+            .with_initialization_script(self.perf_script(private))
+            .with_initialization_script(tr_script(&self.tr_nonce, self.settings.subs_fr))
             .with_document_title_changed_handler(move |t| {
                 let _ = p1.send_event(Ev::Title(id, t));
             })
@@ -1100,6 +1369,23 @@ impl App {
         let private = tab.private;
         let core = wv.webview();
 
+        // Traduction des scans déjà active (onglet recréé) : écoute des images reçues
+        tab.ts.img_token.set(None);
+        if tab.ts.scans_on.get() {
+            tab.ts.img_token.set(self.image_hook(&core, &tab.ts));
+        }
+        // Page intégrée « Vols » : demandes de prix (vérifiées dans on_vols).
+        {
+            let p = self.proxy.clone();
+            wv2::on_web_message(&core, move |source, msg| {
+                // les images de scan envoyées par la page peuvent peser plusieurs Mo, un fichier de sous-titres quelques centaines de Ko
+                let big = (msg.starts_with("{\"rng\":\"scans\"") && msg.len() < 40 * 1024 * 1024) || (msg.starts_with("{\"rng\":\"tr\"") && msg.len() < 4 * 1024 * 1024);
+                if msg.len() < 64 * 1024 || big {
+                    let _ = p.send_event(Ev::Vols(id, source, msg));
+                }
+            });
+        }
+
         // Début de navigation : page principale + scripts anti-anti-bloqueur, anti-pop-up et YouTube.
         {
             let ts = tab.ts.clone();
@@ -1114,6 +1400,11 @@ impl App {
                 ts.blocked.set(0);
                 ts.seen.set(0);
                 ts.domains.borrow_mut().clear();
+                ts.players.borrow_mut().clear();
+                ts.frames.borrow_mut().clear();
+                for old in ts.frame_scripts.borrow_mut().drain(..) {
+                    wv2::remove_doc_script(sender, &old);
+                }
                 if let Some(old) = ts.script_id.borrow_mut().take() {
                     wv2::remove_doc_script(sender, &old);
                 }
@@ -1145,7 +1436,7 @@ impl App {
             let ts = tab.ts.clone();
             let sh = self.shared.clone();
             let p = self.proxy.clone();
-            let report = wv2::on_resource(&core, wv.environment(), self.settings.adblock_images, move |url, rtype| {
+            let report = wv2::on_resource(&core, wv.environment(), self.settings.adblock_images, move |url, rtype, referer| {
                 let top = ts.top.borrow();
                 ts.seen.set(ts.seen.get() + 1);
                 let host = host_of(url);
@@ -1165,9 +1456,39 @@ impl App {
                 } else {
                     rtype
                 };
+                // Page qui demande vraiment la ressource : un lecteur en iframe (Uqload sur anime-sama…)
+                // charge ses propres scripts ; les juger « venus de la page principale » les ferait passer
+                // pour des scripts tiers et bloquerait le lecteur. Le Referer indique la bonne page.
+                // Sans Referer, un fichier du même site qu'une iframe ouverte est attribué à cette iframe.
+                if rtype == "subdocument" {
+                    let mut fr = ts.frames.borrow_mut();
+                    if fr.len() > 64 {
+                        fr.clear();
+                    }
+                    fr.insert(host.clone(), url.to_string());
+                }
+                let frame_src = if referer.is_none() && rtype != "subdocument" { ts.frames.borrow().get(&host).cloned() } else { None };
+                let source = match referer {
+                    Some(r) if rtype != "subdocument" && (r.starts_with("https://") || r.starts_with("http://")) => r,
+                    _ => frame_src.as_deref().unwrap_or(top.as_str()),
+                };
                 let engine = sh.engine.borrow();
                 let Some(e) = engine.as_ref() else { return wv2::Verdict::Allow };
-                let verdict = match filters::decide(e, url, &top, rtype) {
+                let decision = filters::decide(e, url, source, rtype);
+                // Lecteurs vidéo : chaque iframe d'un autre site est suivie à part, avec ses propres règles.
+                let top_host = host_of(&top);
+                let same_site = |a: &str, b: &str| a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"));
+                if rtype == "subdocument" && !host.is_empty() && !same_site(&host, &top_host) {
+                    if rustngo::players::note_frame(&mut ts.players.borrow_mut(), &host, url) && decision == Decision::Allow {
+                        let _ = p.send_event(Ev::FrameRules(id, url.to_string()));
+                    }
+                } else {
+                    let src_host = host_of(source);
+                    if !src_host.is_empty() && !same_site(&src_host, &top_host) {
+                        rustngo::players::note_request(&mut ts.players.borrow_mut(), &src_host, rtype, url, decision != Decision::Allow);
+                    }
+                }
+                let verdict = match decision {
                     Decision::Allow => return wv2::Verdict::Allow,
                     Decision::Block => wv2::Verdict::Block,
                     Decision::Redirect(d) => match decode_data_url(&d) {
@@ -1201,8 +1522,13 @@ impl App {
         {
             let ts = tab.ts.clone();
             let sh = self.shared.clone();
+            let scans_js = self.scans_js.clone();
             wv2::on_dom_loaded(&core, move |sender| {
                 let top = ts.top.borrow().clone();
+                // traduction des scans : elle continue au chapitre suivant
+                if ts.scans_on.get() && top.starts_with("http") {
+                    wv2::exec_quiet(sender, &scans_js);
+                }
                 if !sh.active_for(&top) {
                     return;
                 }
@@ -1301,6 +1627,7 @@ impl App {
                         t.last_active = Instant::now();
                     }
                     let _ = wv.set_visible(false);
+                    wv2::memory_low(&wv.webview(), true);
                 }
             }
         }
@@ -1322,6 +1649,7 @@ impl App {
         t.last_active = Instant::now();
         if let Some(wv) = &t.wv {
             let _ = wv.set_bounds(cr);
+            wv2::memory_low(&wv.webview(), false);
             let _ = wv.set_visible(true);
             let _ = wv.focus();
         }
@@ -1361,6 +1689,12 @@ impl App {
         }
         let tab = self.tabs.remove(i);
         self.claude.labels.remove(&tab.id);
+        self.work_budget.remove(&tab.id);
+        if tab.ts.scans_on.get() && !self.tabs.iter().any(|t| t.ts.scans_on.get()) {
+            if let Ok(mut c) = self.scans_images.lock() {
+                c.clear();
+            }
+        }
         if !tab.private && tab.url.starts_with("http") {
             self.closed.push(SessionTab { url: tab.url.clone(), title: tab.title.clone() });
             if self.closed.len() > 25 {
@@ -1459,6 +1793,37 @@ impl App {
 
     fn action(&mut self, a: &str) {
         match a {
+            "scans" => {
+                if let Some(t) = self.tabs.get(self.active) {
+                    let on = !t.ts.scans_on.get();
+                    t.ts.scans_on.set(on);
+                    if let Some(wv) = &t.wv {
+                        let js = if on { self.scans_js.as_str().to_string() } else { "window.__rngScans&&window.__rngScans.stop()".to_string() };
+                        wv2::exec_quiet(&wv.webview(), &js);
+                    }
+                    self.ui_dirty = true;
+                }
+                let a = self.active;
+                self.sync_image_hook(a);
+            }
+            "nouveautes" => {
+                // un seul onglet « Nouveautés » : on y revient s'il existe déjà
+                if let Some(i) = self.tabs.iter().position(|t| t.url == NOUVEAUTES) {
+                    self.show_tab(i);
+                } else {
+                    let private = self.tabs.get(self.active).map(|t| t.private).unwrap_or(false);
+                    self.open_tab(NOUVEAUTES, private, true, true);
+                }
+            }
+            "vols" => {
+                // un seul onglet « Vols » : on y revient s'il existe déjà
+                if let Some(i) = self.tabs.iter().position(|t| t.url == VOLS) {
+                    self.show_tab(i);
+                } else {
+                    let private = self.tabs.get(self.active).map(|t| t.private).unwrap_or(false);
+                    self.open_tab(VOLS, private, true, true);
+                }
+            }
             "newTab" => {
                 self.open_tab(NEWTAB, false, true, false);
                 self.focus_address();
@@ -1486,6 +1851,11 @@ impl App {
             }
             "togglePrivate" => self.toggle_private(),
             "focusAddress" => self.focus_address(),
+            "tabSearch" => {
+                // Ctrl+Maj+A : la barre d'adresse liste les onglets ouverts, la frappe les filtre
+                let _ = self.toolbar.focus();
+                let _ = self.toolbar.evaluate_script("TABSEARCH()");
+            }
             "focusPage" => {
                 if let Some(wv) = self.active_wv() {
                     let _ = wv.focus();
@@ -1519,6 +1889,104 @@ impl App {
                     self.show_tab(i);
                 }
             }
+        }
+    }
+
+    // -------------------------------------------------------------- Suggestions de la barre d'adresse
+
+    fn suggest_for(&mut self, q: &str, complete: bool, tabs_only: bool) {
+        let active = self.tabs.get(self.active).map(|t| t.id);
+        let tabs: Vec<(u32, String, String)> = self
+            .tabs
+            .iter()
+            .filter(|t| Some(t.id) != active && (t.url.starts_with("http") || is_internal(&t.url)))
+            .map(|t| (t.id, t.title.clone(), if is_internal(&t.url) { String::new() } else { t.url.clone() }))
+            .collect();
+        let mut items = rustngo::store::omnibox(q, &tabs, &self.bookmarks.items, &self.history, tabs_only, 8);
+        // saisie semi-automatique : l'adresse connue qui commence par ce qui est tapé complète la frappe,
+        // et devient ce que fait Entrée
+        if complete && !tabs_only && !q.contains(' ') && q.chars().count() >= 2 {
+            let fq = rustngo::store::fold(q);
+            if let Some(pos) = items.iter().position(|s| matches!(s.kind, "hist" | "fav") && rustngo::store::bare_url(&s.url.to_lowercase()).starts_with(fq.as_str())) {
+                let hit = items.remove(pos);
+                let _ = self.toolbar.evaluate_script(&format!("SUG({},{})", json!(q), json!(hit.url)));
+                let bare = rustngo::store::bare_url(&hit.url).trim_end_matches('/').to_string();
+                items[0] = rustngo::store::Sugg { kind: "go", title: bare, url: hit.url, tab: None, act: String::new() };
+            }
+        }
+        self.sugg_q = q.to_string();
+        self.sugg = items;
+        let _ = self.toolbar.evaluate_script(&format!("SUGS({},{})", json!(q), json!(self.sugg)));
+        if self.sugg.is_empty() || (q.is_empty() && !tabs_only) {
+            self.hide_suggest();
+            return;
+        }
+        if self.suggest.is_none() {
+            let p = self.proxy.clone();
+            self.suggest = WebViewBuilder::new()
+                .with_environment(self.env.clone())
+                .with_custom_protocol("rustngo".into(), serve_ui)
+                .with_url("rustngo://localhost/suggest.html")
+                .with_visible(false)
+                .with_focused(false)
+                .with_bounds(rect(0.0, 0.0, 10.0, 10.0))
+                .with_ipc_handler(move |req| {
+                    if ui_origin_ok(req.uri()) {
+                        let _ = p.send_event(Ev::Toolbar(req.into_body()));
+                    }
+                })
+                .with_browser_accelerator_keys(false)
+                .build_as_child(&self.window)
+                .ok();
+        }
+        self.render_suggest();
+    }
+
+    /// Affiche la liste juste sous la barre d'adresse, par-dessus la page, sans lui prendre le clavier.
+    fn render_suggest(&self) {
+        let Some(wv) = &self.suggest else { return };
+        if self.sugg.is_empty() {
+            return;
+        }
+        let (x, w, y) = self.sugg_at;
+        let (cw, ch) = self.client_size();
+        let width = w.max(320.0).min(cw - x.max(0.0));
+        let height = (self.sugg.len() as f64 * 36.0 + 10.0).min(ch - y - 4.0);
+        let _ = wv.set_bounds(rect(x.max(0.0), y + 1.0, width, height.max(40.0)));
+        let _ = wv.evaluate_script(&format!("R({},{},0)", json!(self.sugg_q), json!(self.sugg)));
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW};
+            let _ = SetWindowPos(wv.hwnd(), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = wv.controller().SetIsVisible(true);
+        }
+    }
+
+    fn hide_suggest(&self) {
+        if let Some(wv) = &self.suggest {
+            let _ = wv.set_visible(false);
+        }
+    }
+
+    fn pick_suggest(&mut self, i: usize, new_tab: bool) {
+        self.hide_suggest();
+        let Some(s) = self.sugg.get(i).cloned() else { return };
+        let _ = self.toolbar.evaluate_script("BLUR()");
+        match s.kind {
+            "tab" => {
+                if let Some(idx) = s.tab.and_then(|id| self.idx_of(id)) {
+                    self.show_tab(idx);
+                }
+            }
+            "cmd" => match s.act.strip_prefix("panel:") {
+                Some(p) => {
+                    if !(self.panel.is_some() && self.panel_kind == p) {
+                        self.toggle_panel(p);
+                    }
+                }
+                None => self.action(&s.act),
+            },
+            "search" => self.navigate(&s.title, new_tab),
+            _ => self.navigate(&s.url, new_tab),
         }
     }
 
@@ -1563,6 +2031,14 @@ impl App {
         top.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
         let top: Vec<Value> = top.into_iter().take(10).map(|(h, (_, u, _))| json!({"u": u, "t": h})).collect();
         let favs: Vec<Value> = self.bookmarks.items.iter().take(20).map(|b| json!({"u": b.url, "t": b.title})).collect();
+        let now = now_ms();
+        let read: Vec<Value> = self
+            .reading
+            .items
+            .iter()
+            .take(6)
+            .map(|r| json!({"u": r.url, "t": r.title, "f": r.frac, "ago": now.saturating_sub(r.ts) / 60_000}))
+            .collect();
         let engine = match self.settings.search_engine.as_str() {
             "duckduckgo" => ("https://duckduckgo.com/", "DuckDuckGo"),
             "qwant" => ("https://www.qwant.com/", "Qwant"),
@@ -1574,7 +2050,7 @@ impl App {
         NEWTAB_HTML
             .replace("__ACTION__", engine.0)
             .replace("__ENGINE__", engine.1)
-            .replace("__DATA__", &json!({"top": top, "favs": favs}).to_string().replace("</", "<\\/"))
+            .replace("__DATA__", &json!({"top": top, "favs": favs, "read": read}).to_string().replace("</", "<\\/"))
     }
 
     fn push_ui(&mut self) {
@@ -1599,13 +2075,18 @@ impl App {
         let site_allowed = !host.is_empty() && self.settings.adblock_allowlist.iter().any(|p| host_matches(&host, p));
         let state = json!({
             "tabs": tabs, "active": a.id, "url": display_url(&a.url), "private": a.private, "loading": a.loading,
-            "canBack": can_back, "canForward": can_fwd,
+            "canBack": can_back, "canForward": can_fwd, "scans": a.ts.scans_on.get(),
             "bookmarked": self.bookmarks.contains(&a.url),
             "adblock": self.settings.adblock_enabled, "siteAllowed": site_allowed, "blocked": a.ts.blocked.get(),
             "downloads": self.downloads.active_count(), "panel": if self.panel.is_some() { self.panel_kind.as_str() } else { "" },
             "info": match self.claude.pending.front() {
                 Some(p) => Some(json!({"text": p.text, "site": !p.host.is_empty(), "kind": "claude"})),
-                None => self.sec_warning().map(|text| json!({"text": text, "site": true, "kind": "sec"})),
+                None => self
+                    .sec_warning()
+                    .map(|text| json!({"text": text, "site": true, "kind": "sec"}))
+                    .or_else(|| self.vols_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "vols"})))
+                    .or_else(|| self.maj_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "maj"})))
+                    .or_else(|| self.restart_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "restart"}))),
             },
             "sec": self.tabs.get(self.active).filter(|t| t.sec_url == t.url).map(|t| t.security.iter().map(|f| f.level).max().unwrap_or(0)).unwrap_or(0),
             "secChecked": self.tabs.get(self.active).map(|t| t.sec_url == t.url && t.url.starts_with("http")).unwrap_or(false),
@@ -1665,15 +2146,27 @@ impl App {
                 self.navigate(&home, false);
             }
             "go" => {
+                self.hide_suggest();
                 let text = m["text"].as_str().unwrap_or("").to_string();
                 self.navigate(&text, m["newTab"].as_bool().unwrap_or(false));
             }
             "suggest" => {
-                let q = m["q"].as_str().unwrap_or("");
-                if let Some((url, _)) = self.history.suggest(q, 1).into_iter().next() {
-                    let js = format!("SUG({},{})", json!(q), json!(url));
-                    let _ = self.toolbar.evaluate_script(&js);
+                let q: String = m["q"].as_str().unwrap_or("").chars().take(500).collect();
+                let tabs_only = m["tabs"].as_bool().unwrap_or(false);
+                self.sugg_at = (m["x"].as_f64().unwrap_or(0.0), m["w"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0));
+                self.suggest_for(&q, m["ac"].as_bool().unwrap_or(false), tabs_only);
+            }
+            "suggSel" => {
+                if let Some(wv) = &self.suggest {
+                    let _ = wv.evaluate_script(&format!("SEL({})", m["i"].as_u64().unwrap_or(0)));
                 }
+            }
+            "suggHide" => self.hide_suggest(),
+            "suggReady" => self.render_suggest(),
+            "pick" => {
+                let i = m["i"].as_u64().unwrap_or(0) as usize;
+                let new_tab = m["newTab"].as_bool().unwrap_or(false);
+                self.pick_suggest(i, new_tab);
             }
             "panel" => {
                 let name = m["name"].as_str().unwrap_or("").to_string();
@@ -1687,6 +2180,32 @@ impl App {
                 let answer = m["answer"].as_str().unwrap_or("deny").to_string();
                 if !self.claude.pending.is_empty() {
                     self.claude_answer(&answer);
+                } else if self.sec_warning().is_none() && self.vols_notice.is_some() {
+                    // baisse de prix : « Voir les vols » ou « Fermer »
+                    self.vols_notice = None;
+                    if answer == "allow" {
+                        self.action("vols");
+                    }
+                    self.layout();
+                    self.ui_dirty = true;
+                } else if self.sec_warning().is_none() && self.vols_notice.is_none() && self.maj_notice.is_none() && self.restart_notice.is_some() {
+                    // nouvelle version prête : « Redémarrer » ou « Plus tard »
+                    if answer == "allow" {
+                        self.restart_requested = true;
+                    } else {
+                        self.restart_dismissed = self.restart_notice.take();
+                    }
+                    self.restart_notice = None;
+                    self.layout();
+                    self.ui_dirty = true;
+                } else if self.sec_warning().is_none() && self.maj_notice.is_some() {
+                    // après une mise à jour : « Voir les nouveautés » ou « Fermer »
+                    self.maj_notice = None;
+                    if answer == "allow" {
+                        self.action("nouveautes");
+                    }
+                    self.layout();
+                    self.ui_dirty = true;
                 } else if let Some(t) = self.tabs.get_mut(self.active) {
                     match answer.as_str() {
                         // « Voir le détail » : panneau du bouclier (section Sécurité)
@@ -1796,6 +2315,12 @@ impl App {
                     "tracking": s.tracking_prevention, "clearCookies": s.clear_cookies_on_exit,
                     "lists": self.lists_status,
                     "seen": active.map(|t| t.ts.seen.get()).unwrap_or(0),
+                    "page": active.map(|t| t.url.clone()).unwrap_or_default(),
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "players": active.map(|t| t.ts.players.borrow().iter().map(|p| json!({
+                        "name": p.name, "host": p.host, "url": p.url, "requests": p.requests, "blocked": p.blocked,
+                        "samples": p.samples.iter().map(|(k, u)| json!([k, u])).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>()).unwrap_or_default(),
                     "domains": active.map(|t| {
                         let mut v: Vec<(String, (u32, u32))> = t.ts.domains.borrow().iter().map(|(k, v)| (k.clone(), *v)).collect();
                         v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
@@ -1935,6 +2460,10 @@ impl App {
                     self.set_setting("trusted_sites", json!(list));
                 }
             }
+            "nouveautes" => {
+                self.close_panel();
+                self.action("nouveautes");
+            }
             "makeDefault" => {
                 if let Ok(exe) = std::env::current_exe() {
                     default_browser::register(&exe);
@@ -2016,6 +2545,7 @@ impl App {
         let Ok(new) = serde_json::from_value::<Settings>(v) else { return };
         let old = std::mem::replace(&mut self.settings, new);
         let s = &self.settings;
+        self.tr_mode.store(local::mode_of(&s.translator), std::sync::atomic::Ordering::Relaxed);
         self.shared.adblock.set(s.adblock_enabled);
         self.shared.youtube.set(s.adblock_youtube);
         *self.shared.allow.borrow_mut() = s.adblock_allowlist.clone();
@@ -2190,6 +2720,403 @@ impl App {
 
     // -------------------------------------------------------------- Maintenance
 
+    // -------------------------------------------------------------- Vols (page intégrée)
+
+    /// Message de la page « Vols ». Accepté seulement si l'onglet affiche bien la page
+    /// intégrée (document sans adresse web) et si le jeton de session est le bon.
+    /// Démarre les fils de traduction (images et textes) au premier besoin.
+    fn ensure_workers(&mut self) {
+        if self.scans_tx.is_some() {
+            return;
+        }
+        let p = self.proxy.clone();
+        let paths = self.paths.clone();
+        self.scans_tx = Some(ocr::start(
+            self.scans_mem.clone(),
+            self.paths.data.join("scans-cache"),
+            self.scans_images.clone(),
+            self.tr_mode.clone(),
+            move |tab, json| {
+                let _ = p.send_event(Ev::ScanDone(tab, json));
+            },
+            move |line| debug_log(&paths, &line),
+        ));
+    }
+
+    /// Sous-titres et textes des lecteurs vidéo (script présent dans tous les cadres, relayé par la page).
+    fn on_tr(&mut self, id: u32, m: Value) {
+        // sous-titres : seulement si la traduction des sous-titres est activée
+        if m["n"].as_str() != Some(self.tr_nonce.as_str()) || self.idx_of(id).is_none() || !self.settings.subs_fr {
+            return;
+        }
+        let rid = m["id"].as_u64().unwrap_or(0);
+        let cost: usize = match m["op"].as_str() {
+            Some("file") => m["text"].as_str().map(|t| t.len() / 2).unwrap_or(0),
+            _ => m["texts"].as_array().map(|a| a.iter().map(|x| x.as_str().map(|t| t.chars().count().min(3000)).unwrap_or(0)).sum()).unwrap_or(0),
+        };
+        if !self.allow_work(id, cost, 0) {
+            return self.scans_post(id, &json!({"rng": "tr", "id": rid, "ok": false, "error": "trop de texte demandé d'un coup"}).to_string());
+        }
+        let work = match m["op"].as_str().unwrap_or("") {
+            "texts" => ocr::TextWork::Texts { texts: clean_texts(&m["texts"]), spoken: m["spoken"].as_bool().unwrap_or(true) },
+            "file" => {
+                let t = m["text"].as_str().unwrap_or("");
+                if t.len() > 3_000_000 {
+                    return self.scans_post(id, &json!({"rng": "tr", "id": rid, "ok": false, "error": "fichier trop grand"}).to_string());
+                }
+                ocr::TextWork::File(t.to_string())
+            }
+            _ => return,
+        };
+        self.ensure_workers();
+        if let Some(w) = &self.scans_tx {
+            let _ = w.text.send(ocr::TextJob { tab: id, rid, channel: "tr", work });
+        }
+    }
+
+    fn on_vols(&mut self, id: u32, source: &str, msg: &str) {
+        if msg.starts_with("{\"rng\":\"tr\"") {
+            if let Ok(m) = serde_json::from_str::<Value>(msg) {
+                self.on_tr(id, m);
+            }
+            return;
+        }
+        if msg.starts_with("{\"rng\":\"scans\"") {
+            if let Ok(m) = serde_json::from_str::<Value>(msg) {
+                self.on_scans(id, source, m);
+            }
+            return;
+        }
+        let Some(i) = self.idx_of(id) else { return };
+        if self.tabs[i].url != VOLS || !(source.is_empty() || source.starts_with("about:") || source.starts_with("data:")) {
+            return;
+        }
+        let Ok(m) = serde_json::from_str::<Value>(msg) else { return };
+        if m["n"].as_str() != Some(self.vols_nonce.as_str()) {
+            return;
+        }
+        let rid = m["id"].as_u64().unwrap_or(0);
+        let reply = |ok: bool, extra: Value| {
+            let mut r = json!({"id": rid, "ok": ok});
+            if let (Some(r), Some(e)) = (r.as_object_mut(), extra.as_object()) {
+                r.extend(e.clone());
+            }
+            r.to_string()
+        };
+        match m["op"].as_str().unwrap_or("") {
+            "config" => self.vols_post(id, &reply(true, json!({"config": self.vols.public()}))),
+            "setToken" => {
+                let token = m["token"].as_str().unwrap_or("").trim().to_string();
+                let marker = m["marker"].as_str().unwrap_or("").trim().to_string();
+                if !rustngo::flights::valid_token(&token) {
+                    let e = "Cette clé n'a pas le bon format : une suite de lettres et de chiffres (32 en général), copiée depuis Travelpayouts.";
+                    return self.vols_post(id, &reply(false, json!({"error": e})));
+                }
+                if !rustngo::flights::valid_marker(&marker) {
+                    return self.vols_post(id, &reply(false, json!({"error": "L'identifiant partenaire ne contient que des chiffres."})));
+                }
+                let p = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let res = match sys::http_get(&rustngo::flights::token_check_url(), &[("X-Access-Token", &token)]) {
+                        Ok((401 | 403, _)) => Err("refusée".to_string()),
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(e),
+                    };
+                    let _ = p.send_event(Ev::VolsToken(id, rid, token, marker, res));
+                });
+            }
+            "forgetToken" => {
+                self.vols.token.clear();
+                self.save_vols();
+                self.vols_post(id, &reply(true, json!({"config": self.vols.public()})));
+            }
+            "api" => {
+                if self.vols.token.is_empty() {
+                    return self.vols_post(id, &reply(false, json!({"error": "notoken"})));
+                }
+                let url = match rustngo::flights::api_url(m["path"].as_str().unwrap_or(""), &m["params"]) {
+                    Ok(u) => u,
+                    Err(e) => return self.vols_post(id, &reply(false, json!({"error": e}))),
+                };
+                let (p, token) = (self.proxy.clone(), self.vols.token.clone());
+                std::thread::spawn(move || {
+                    let r = match sys::http_get(&url, &[("X-Access-Token", &token)]) {
+                        Ok((status, body)) => json!({"id": rid, "ok": status == 200, "status": status, "body": body}),
+                        Err(e) => json!({"id": rid, "ok": false, "status": 0, "error": e}),
+                    };
+                    let _ = p.send_event(Ev::VolsReply(id, r.to_string()));
+                });
+            }
+            "saveAlerts" => {
+                self.vols.alerts = rustngo::flights::sanitize_alerts(&m["alerts"]);
+                self.save_vols();
+                self.vols_post(id, &reply(true, json!({"config": self.vols.public()})));
+            }
+            "checkAlerts" => {
+                if self.vols_checking || self.vols.alerts.is_empty() || self.vols.token.is_empty() {
+                    return self.vols_post(id, &reply(true, json!({"config": self.vols.public(), "messages": []})));
+                }
+                self.start_vols_check(Some((id, rid)));
+            }
+            "open" => {
+                let url = m["url"].as_str().unwrap_or("");
+                if rustngo::flights::safe_open_url(url) {
+                    let private = self.tabs[i].private;
+                    self.open_tab(url, private, true, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // -------------------------------------------------------------- traduction des scans
+
+    /// Message du script de traduction des scans. Accepté seulement si la traduction est active
+    /// dans cet onglet et si le jeton de session est le bon.
+    fn on_scans(&mut self, id: u32, source: &str, m: Value) {
+        let Some(i) = self.idx_of(id) else { return };
+        if !self.tabs[i].ts.scans_on.get() || m["n"].as_str() != Some(self.scans_nonce.as_str()) {
+            return;
+        }
+        let rid = m["id"].as_u64().unwrap_or(0);
+        let series: String = m["series"].as_str().unwrap_or("").chars().take(200).collect();
+        let reply = |extra: Value| {
+            let mut r = json!({"rng": "scans", "id": rid, "ok": true});
+            if let (Some(r), Some(e)) = (r.as_object_mut(), extra.as_object()) {
+                r.extend(e.clone());
+            }
+            r.to_string()
+        };
+        match m["op"].as_str().unwrap_or("") {
+            "img" => {
+                let url: String = m["url"].as_str().unwrap_or("").chars().take(4096).collect();
+                let data = m["data"].as_str().and_then(rustngo::scans::b64);
+                if data.is_none() && !ocr::public_url(&url) {
+                    return self.scans_post(id, &reply(json!({"ok": false, "error": "adresse d'image refusée"})));
+                }
+                let referer = if source.starts_with("http") { source.to_string() } else { self.tabs[i].ts.top.borrow().clone() };
+                let zone = m["zone"].as_array().filter(|a| a.len() == 4).map(|a| {
+                    let g = |k: usize| a[k].as_f64().unwrap_or(0.0).clamp(0.0, 100_000.0) as f32;
+                    [g(0), g(1), g(2), g(3)]
+                });
+                // la question « déjà traduite ? » ne compte pas, l'image à lire oui
+                if !self.allow_work(id, 0, if m["ask"].as_bool() == Some(true) { 0 } else { 1 }) {
+                    return self.scans_post(id, &reply(json!({"ok": false, "error": "trop d'images demandées d'un coup : nouvel essai dans un moment"})));
+                }
+                let private = self.tabs[i].private;
+                let ask = m["ask"].as_bool().unwrap_or(false);
+                let job = ocr::Job { tab: id, rid, url, referer, data, lang: m["lang"].as_str().and_then(rustngo::scans::Lang::from_code), series, zone, private, ask };
+                self.ensure_workers();
+                if let Some(w) = &self.scans_tx {
+                    let _ = w.img.send(job);
+                }
+            }
+            "texts" => {
+                // texte de la page (barre 文A)
+                let texts = clean_texts(&m["texts"]);
+                if !self.allow_work(id, texts.iter().map(|t| t.chars().count()).sum(), 0) {
+                    return self.scans_post(id, &reply(json!({"ok": false, "error": "trop de texte demandé d'un coup"})));
+                }
+                self.ensure_workers();
+                if let Some(w) = &self.scans_tx {
+                    let _ = w.text.send(ocr::TextJob { tab: id, rid, channel: "scans", work: ocr::TextWork::Texts { texts, spoken: false } });
+                }
+            }
+            "subs" => {
+                let on = m["on"].as_bool().unwrap_or(true);
+                self.settings.subs_fr = on;
+                let _ = save_json(&self.paths.settings(), &self.settings);
+                if let Some(wv) = &self.tabs[i].wv {
+                    wv2::exec_quiet(&wv.webview(), &format!("window.__rngTr&&window.__rngTr.setSubs({on})"));
+                }
+                self.scans_post(id, &reply(json!({})));
+            }
+            "progress" => {
+                // où en est la lecture (jamais en navigation privée)
+                if !self.tabs[i].private {
+                    let title = m["title"].as_str().unwrap_or("");
+                    let url = m["url"].as_str().unwrap_or("");
+                    let frac = m["frac"].as_f64().unwrap_or(0.0) as f32;
+                    self.reading.update(&series, title, url, frac);
+                    let _ = save_json(&self.paths.reading(), &self.reading);
+                }
+                self.scans_post(id, &reply(json!({"ok": true})));
+            }
+            "check" => {
+                let langs: Vec<&str> = ocr::available().iter().map(|l| l.code()).collect();
+                let etude = self.scans_mem.lock().map(|m| !m.etude_off).unwrap_or(false);
+                self.scans_post(id, &reply(json!({"available": langs, "etude": etude, "subs": self.settings.subs_fr})));
+            }
+            "install" => {
+                // une demande à Windows toutes les deux minutes au plus (une page ne peut pas en enchaîner)
+                if self.last_install.map(|t| t.elapsed() < Duration::from_secs(120)).unwrap_or(false) {
+                    return self.scans_post(id, &reply(json!({"started": false})));
+                }
+                self.last_install = Some(Instant::now());
+                let want: Vec<rustngo::scans::Lang> = m["langs"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(rustngo::scans::Lang::from_code)).collect()).unwrap_or_default();
+                let have = ocr::available();
+                let missing: Vec<rustngo::scans::Lang> = want.into_iter().filter(|l| !have.contains(l)).collect();
+                let started = ocr::install(&missing);
+                debug_log(&self.paths, &format!("scans : installation de la lecture demandée ({}) → {}", missing.iter().map(|l| l.code()).collect::<Vec<_>>().join(", "), if started { "lancée" } else { "refusée ou impossible" }));
+                self.scans_post(id, &reply(json!({"started": started})));
+            }
+            "correct" => {
+                let src: String = m["src"].as_str().unwrap_or("").chars().take(600).collect();
+                let before: String = m["before"].as_str().unwrap_or("").chars().take(600).collect();
+                let after: String = m["fr"].as_str().unwrap_or("").chars().take(600).collect();
+                let (src, before) = (src.as_str(), before.as_str());
+                if !src.is_empty() && !after.trim().is_empty() && !series.is_empty() {
+                    if let Ok(mut mem) = self.scans_mem.lock() {
+                        mem.correct(&series, src, before, &after);
+                        let _ = save_json(&self.paths.scans(), &*mem);
+                    }
+                }
+                self.scans_post(id, &reply(json!({})));
+            }
+            "vous" => {
+                let known = self.scans_mem.lock().map(|m| m.series.contains_key(&series) || m.series.len() < 400).unwrap_or(false);
+                if !series.is_empty() && known {
+                    if let Ok(mut mem) = self.scans_mem.lock() {
+                        mem.series.entry(series.clone()).or_default().vous = m["on"].as_bool().unwrap_or(false);
+                        let _ = save_json(&self.paths.scans(), &*mem);
+                    }
+                }
+                self.scans_post(id, &reply(json!({})));
+            }
+            "etude" => {
+                if let Ok(mut mem) = self.scans_mem.lock() {
+                    mem.etude_off = !m["on"].as_bool().unwrap_or(true);
+                    let _ = save_json(&self.paths.scans(), &*mem);
+                }
+                self.scans_post(id, &reply(json!({})));
+            }
+            "off" => {
+                self.tabs[i].ts.scans_on.set(false);
+                self.ui_dirty = true;
+                self.sync_image_hook(i);
+            }
+            _ => {}
+        }
+    }
+
+    /// Écoute des images reçues par la page, pour la traduction des scans.
+    fn image_hook(&self, core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2, ts: &Rc<TabShared>) -> Option<i64> {
+        let cache = self.scans_images.clone();
+        let ts = ts.clone();
+        wv2::on_image_response(core, move || ts.scans_on.get(), move |url, bytes| {
+            if let Ok(mut c) = cache.lock() {
+                c.put(url, bytes);
+            }
+        })
+    }
+
+    /// Branche ou débranche l'écoute des images selon l'état de la traduction dans l'onglet.
+    fn sync_image_hook(&self, i: usize) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let Some(wv) = &t.wv else { return };
+        let core = wv.webview();
+        match (t.ts.scans_on.get(), t.ts.img_token.get()) {
+            (true, None) => t.ts.img_token.set(self.image_hook(&core, &t.ts)),
+            (false, Some(tok)) => {
+                wv2::off_image_response(&core, tok);
+                t.ts.img_token.set(None);
+            }
+            _ => {}
+        }
+        if !self.tabs.iter().any(|t| t.ts.scans_on.get()) {
+            if let Ok(mut c) = self.scans_images.lock() {
+                c.clear();
+            }
+        }
+    }
+
+    /// Quota par onglet et par minute : 500 000 caractères à traduire et 300 images. Largement
+    /// au-dessus d'une lecture normale (un chapitre entier, un épisode sous-titré), mais une page
+    /// ne peut pas s'en servir pour faire travailler le PC ou épuiser l'accès à Google.
+    fn allow_work(&mut self, id: u32, chars: usize, images: usize) -> bool {
+        let now = Instant::now();
+        let e = self.work_budget.entry(id).or_insert((now, 0, 0));
+        if now.duration_since(e.0) > Duration::from_secs(60) {
+            *e = (now, 0, 0);
+        }
+        if e.1 + chars > 500_000 || e.2 + images > 300 {
+            return false;
+        }
+        e.1 += chars;
+        e.2 += images;
+        true
+    }
+
+    fn scans_post(&self, id: u32, json: &str) {
+        if let Some(t) = self.idx_of(id).and_then(|i| self.tabs.get(i)) {
+            if let Some(wv) = &t.wv {
+                wv2::post_string(&wv.webview(), json);
+            }
+        }
+    }
+
+    /// Nouvelle version déposée pendant que RustNgo est ouvert : un avis propose de redémarrer
+    /// (jamais d'office : un téléchargement ou un formulaire en cours ne doit pas être coupé).
+    fn check_ready_update(&mut self, now: bool) {
+        if !now && self.update_checked.elapsed() < Duration::from_secs(120) {
+            return;
+        }
+        self.update_checked = Instant::now();
+        let Some(v) = sys::ready_update() else { return };
+        let text = format!("La version {v} de RustNgo est prête. Redémarrer pour l'utiliser ? Tes onglets seront rouverts.");
+        if self.restart_notice.as_deref() != Some(text.as_str()) && self.restart_dismissed.as_deref() != Some(text.as_str()) {
+            self.restart_notice = Some(text);
+            self.layout();
+            self.ui_dirty = true;
+        }
+    }
+
+    /// Enregistre vols.json avec la clé chiffrée (DPAPI) ; en clair seulement si le chiffrement échoue.
+    fn save_vols(&self) {
+        let mut v = self.vols.clone();
+        if let Some(p) = sys::protect(&v.token) {
+            v.token_protected = p;
+            v.token.clear();
+        } else {
+            v.token_protected.clear();
+        }
+        let _ = save_json(&self.paths.vols(), &v);
+    }
+
+    /// Envoie une réponse à l'onglet « Vols » (s'il l'affiche toujours).
+    fn vols_post(&self, id: u32, json: &str) {
+        if let Some(t) = self.idx_of(id).and_then(|i| self.tabs.get(i)) {
+            if t.url == VOLS {
+                if let Some(wv) = &t.wv {
+                    wv2::post_string(&wv.webview(), json);
+                }
+            }
+        }
+    }
+
+    /// Vérifie les alertes de prix en arrière-plan (toutes les 6 heures, ou à la demande).
+    fn start_vols_check(&mut self, reply: Option<(u32, u64)>) {
+        let reqs = rustngo::flights::alert_requests(&self.vols.alerts);
+        if reqs.is_empty() || self.vols.token.is_empty() {
+            return;
+        }
+        self.vols_checking = true;
+        let (p, token) = (self.proxy.clone(), self.vols.token.clone());
+        std::thread::spawn(move || {
+            let results: Vec<(String, Option<String>)> = reqs
+                .into_iter()
+                .map(|(aid, url)| {
+                    let body = match sys::http_get(&url, &[("X-Access-Token", &token)]) {
+                        Ok((200, b)) => Some(b),
+                        _ => None,
+                    };
+                    (aid, body)
+                })
+                .collect();
+            let _ = p.send_event(Ev::VolsChecked(reply, results));
+        });
+    }
+
     fn maintenance(&mut self) {
         let suspend = Duration::from_secs(self.settings.suspend_after_min as u64 * 60);
         let discard = Duration::from_secs(self.settings.discard_after_min as u64 * 60);
@@ -2228,6 +3155,9 @@ impl App {
         }
         if self.last_autoclean.elapsed() >= Duration::from_secs(6 * 3600) {
             self.auto_clean_downloads();
+        }
+        if !self.vols_checking && Instant::now() >= self.vols_after && self.vols.due(now_ms()) {
+            self.start_vols_check(None);
         }
         if self.history.entries.len() > 100 && self.settings.history_days > 0 {
             self.history.prune(self.settings.history_days, now_ms());

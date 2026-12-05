@@ -20,6 +20,164 @@ pub fn download_url(url: &str, dest: &Path) -> bool {
     }
 }
 
+/// Requête HTTP GET (WinINet, sans cache) : renvoie le code et le corps de la réponse.
+/// Les en-têtes passés (clé d'API, par exemple) ne figurent ni dans l'adresse ni dans le cache.
+pub fn http_get(url: &str, headers: &[(&str, &str)]) -> Result<(u16, String), String> {
+    let (status, body) = http_get_bytes(url, headers, 8 * 1024 * 1024)?;
+    Ok((status, String::from_utf8_lossy(&body).into_owned()))
+}
+
+/// Comme `http_get`, en octets bruts, avec une taille maximale. Pour les adresses choisies par
+/// RustNgo lui-même (Google, Aviasales…) : les redirections sont suivies normalement.
+pub fn http_get_bytes(url: &str, headers: &[(&str, &str)], max: usize) -> Result<(u16, Vec<u8>), String> {
+    match fetch(url, headers, max, true)? {
+        Fetch::Done(status, body) => Ok((status, body)),
+        Fetch::Redirect(_) => Err("redirection inattendue".into()),
+    }
+}
+
+/// Adresse donnée par une page (image de scan) : seulement l'Internet public. Chaque étape d'une
+/// redirection est revérifiée, et le nom du serveur doit mener à une adresse publique : une page ne
+/// peut pas faire lire à RustNgo ce qui se trouve sur le PC ou le réseau local (box, caméras, NAS…).
+pub fn http_get_public(url: &str, headers: &[(&str, &str)], max: usize) -> Result<(u16, Vec<u8>), String> {
+    let mut cur = url.to_string();
+    for _ in 0..6 {
+        if !rustngo::util::public_url(&cur) || !rustngo::util::resolves_public(&cur) {
+            return Err("adresse refusée (PC ou réseau local)".into());
+        }
+        match fetch(&cur, headers, max, false)? {
+            Fetch::Done(status, body) => return Ok((status, body)),
+            Fetch::Redirect(loc) => cur = rustngo::util::join_url(&cur, &loc).ok_or("redirection invalide")?,
+        }
+    }
+    Err("trop de redirections".into())
+}
+
+enum Fetch {
+    Done(u16, Vec<u8>),
+    Redirect(String),
+}
+
+/// Session WinINet partagée par toutes les requêtes : les connexions déjà ouvertes (et leur
+/// chiffrement négocié) resservent, au lieu d'une nouvelle poignée de main à chaque traduction.
+fn session() -> Result<*mut core::ffi::c_void, String> {
+    use windows::Win32::Networking::WinInet::*;
+    static SESSION: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let agent = concat!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 RustNgo/", env!("CARGO_PKG_VERSION"));
+    let s = *SESSION.get_or_init(|| unsafe {
+        let s = InternetOpenW(&h(agent), INTERNET_OPEN_TYPE_PRECONFIG.0, PCWSTR::null(), PCWSTR::null(), 0);
+        if !s.is_null() {
+            let timeout: u32 = 20_000;
+            for opt in [INTERNET_OPTION_CONNECT_TIMEOUT, INTERNET_OPTION_RECEIVE_TIMEOUT, INTERNET_OPTION_SEND_TIMEOUT] {
+                let _ = InternetSetOptionW(Some(s), opt, Some(&timeout as *const u32 as *const _), 4);
+            }
+        }
+        s as usize
+    });
+    if s == 0 {
+        Err("connexion impossible".into())
+    } else {
+        Ok(s as *mut core::ffi::c_void)
+    }
+}
+
+fn fetch(url: &str, headers: &[(&str, &str)], max: usize, follow: bool) -> Result<Fetch, String> {
+    use windows::Win32::Networking::WinInet::*;
+    struct Handle(*mut core::ffi::c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = InternetCloseHandle(self.0);
+                }
+            }
+        }
+    }
+    let session = session()?;
+    unsafe {
+        let mut head: String = headers.iter().filter(|(k, v)| !k.is_empty() && !v.contains(['\r', '\n'])).map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("accept")) {
+            head.push_str("Accept: application/json\r\n");
+        }
+        let head_w: Vec<u16> = head.encode_utf16().collect();
+        let mut flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_UI;
+        if !follow {
+            flags |= INTERNET_FLAG_NO_AUTO_REDIRECT;
+        }
+        let req = Handle(InternetOpenUrlW(session, &h(url), Some(&head_w), flags, None));
+        if req.0.is_null() {
+            return Err("serveur injoignable (connexion Internet ?)".into());
+        }
+        let mut status: u32 = 0;
+        let mut len: u32 = 4;
+        let _ = HttpQueryInfoW(req.0, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, Some(&mut status as *mut u32 as *mut _), &mut len, None);
+        if !follow && matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let mut buf = vec![0u16; 2048];
+            let mut blen: u32 = (buf.len() * 2) as u32;
+            if HttpQueryInfoW(req.0, HTTP_QUERY_LOCATION, Some(buf.as_mut_ptr() as *mut _), &mut blen, None).is_ok() {
+                let n = (blen as usize / 2).min(buf.len());
+                return Ok(Fetch::Redirect(String::from_utf16_lossy(&buf[..n])));
+            }
+            return Err("redirection sans adresse".into());
+        }
+        let mut body = Vec::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let mut read: u32 = 0;
+            if InternetReadFile(req.0, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut read).is_err() {
+                return Err("réponse interrompue".into());
+            }
+            if read == 0 {
+                break;
+            }
+            body.extend_from_slice(&buf[..read as usize]);
+            if body.len() > max {
+                return Err("réponse trop grande".into());
+            }
+        }
+        Ok(Fetch::Done(status as u16, body))
+    }
+}
+
+/// Chiffre un secret pour le compte Windows de l'utilisateur (DPAPI) : illisible depuis un autre
+/// compte ou un autre PC, même si le fichier est copié. Résultat en base64.
+pub fn protect(secret: &str) -> Option<String> {
+    use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    if secret.is_empty() {
+        return None;
+    }
+    unsafe {
+        let input = CRYPT_INTEGER_BLOB { cbData: secret.len() as u32, pbData: secret.as_ptr() as *mut u8 };
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        CryptProtectData(&input, &h("RustNgo"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()?;
+        let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as *mut _)));
+        Some(rustngo::util::b64_encode(&bytes))
+    }
+}
+
+/// Déchiffre un secret enregistré avec `protect`.
+pub fn unprotect(b64: &str) -> Option<String> {
+    use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    let data = rustngo::util::b64_decode(b64)?;
+    unsafe {
+        let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()?;
+        let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as *mut _)));
+        String::from_utf8(bytes).ok()
+    }
+}
+
+/// Lance un programme avec les droits d'administrateur : Windows demande l'accord de l'utilisateur.
+pub fn run_elevated(exe: &str, args: &str) -> bool {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    let r = unsafe { ShellExecuteW(None, &h("runas"), &h(exe), &h(args), PCWSTR::null(), SW_HIDE) };
+    r.0 as isize > 32
+}
+
 /// Supprime un fichier : vers la Corbeille (récupérable) ou définitivement.
 pub fn delete_file(path: &Path, recycle: bool) -> bool {
     if !path.exists() {
@@ -91,10 +249,59 @@ fn parse_version(v: &str) -> (u32, u32, u32) {
 fn file_version(path: &std::path::Path) -> Option<(u32, u32, u32)> {
     let data = std::fs::read(path).ok()?;
     let pat = b"RUSTNGO-VERSION=";
-    let i = data.windows(pat.len()).position(|w| w == pat)?;
-    let rest = &data[i + pat.len()..(i + pat.len() + 20).min(data.len())];
-    let end = rest.iter().position(|&b| b == b';')?;
-    Some(parse_version(std::str::from_utf8(&rest[..end]).ok()?))
+    // Le motif apparaît aussi seul dans le programme (ici même) : on garde l'occurrence suivie d'un numéro « x.y.z; ».
+    let mut from = 0;
+    while let Some(off) = data[from..].windows(pat.len()).position(|w| w == pat) {
+        let start = from + off + pat.len();
+        let rest = &data[start..(start + 20).min(data.len())];
+        if let Some(end) = rest.iter().position(|&b| b == b';') {
+            let v = &rest[..end];
+            if !v.is_empty() && v.iter().all(|b| b.is_ascii_digit() || *b == b'.') && v.contains(&b'.') {
+                return Some(parse_version(std::str::from_utf8(v).ok()?));
+            }
+        }
+        from = start;
+    }
+    None
+}
+
+/// Nouvelle version prête à côté du programme qui tourne (RustNgo.new.exe déposé, ou RustNgo.exe
+/// déjà remplacé pendant que cette fenêtre restait ouverte) : son numéro, s'il est plus récent.
+pub fn ready_update() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let current = parse_version(env!("CARGO_PKG_VERSION"));
+    // un fichier n'est relu que s'il a changé depuis la dernière fois (date et taille)
+    type Seen = std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, u64, Option<(u32, u32, u32)>)>;
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<Seen>> = std::sync::OnceLock::new();
+    let seen = SEEN.get_or_init(|| std::sync::Mutex::new(Seen::new()));
+    for name in ["RustNgo.new.exe", "RustNgo.exe"] {
+        let p = dir.join(name);
+        let Ok(meta) = std::fs::metadata(&p) else { continue };
+        let stamp = (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len());
+        let cached = seen.lock().ok().and_then(|m| m.get(&p).filter(|e| (e.0, e.1) == stamp).map(|e| e.2));
+        let v = match cached {
+            Some(v) => v,
+            None => {
+                let v = file_version(&p);
+                if let Ok(mut m) = seen.lock() {
+                    m.insert(p.clone(), (stamp.0, stamp.1, v));
+                }
+                v
+            }
+        };
+        if let Some(v) = v.filter(|v| *v > current) {
+            return Some(format!("{}.{}.{}", v.0, v.1, v.2));
+        }
+    }
+    None
+}
+
+/// Redémarre sur la nouvelle version : le programme lancé prend la place quand cette fenêtre est fermée.
+pub fn spawn_updated() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let Some(dir) = exe.parent() else { return false };
+    std::process::Command::new(dir.join("RustNgo.exe")).arg("--after-update").spawn().is_ok()
 }
 
 /// Mise à jour au démarrage :
@@ -121,6 +328,7 @@ pub fn apply_pending_update() -> bool {
             let _ = std::fs::rename(&old, &main);
             return false;
         }
+        update_log(dir, &format!("mise à jour installée : {} (lancée depuis RustNgo.new.exe)", env!("CARGO_PKG_VERSION")));
         return std::process::Command::new(&main).args(args).arg("--after-update").spawn().is_ok();
     }
 
@@ -128,22 +336,51 @@ pub fn apply_pending_update() -> bool {
         return false;
     }
     let current = parse_version(env!("CARGO_PKG_VERSION"));
-    match file_version(&new) {
+    let log = |line: &str| update_log(dir, line);
+    // Fichier encore en cours d'examen (antivirus) : on réessaie un peu avant de conclure.
+    let mut found = None;
+    for _ in 0..10 {
+        found = file_version(&new);
+        if found.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    match found {
         Some(v) if v > current => {}
-        _ => {
+        Some(v) => {
             // déjà installé (ou plus ancien) : on range
+            log(&format!("mise à jour {}.{}.{} ignorée : déjà à jour", v.0, v.1, v.2));
             let _ = std::fs::remove_file(&new);
             return false;
         }
+        None => {
+            // illisible pour l'instant : on le garde pour le prochain lancement
+            log("fichier de mise à jour illisible pour l'instant (antivirus ?) : gardé pour le prochain lancement");
+            return false;
+        }
     }
-    if std::fs::rename(&exe, &old).is_err() {
+    if let Err(e) = std::fs::rename(&exe, &old) {
+        log(&format!("mise à jour reportée : RustNgo.exe n'a pas pu être mis de côté ({e})"));
         return false;
     }
-    if std::fs::rename(&new, &exe).is_err() {
+    if let Err(e) = std::fs::rename(&new, &exe) {
         let _ = std::fs::rename(&old, &exe);
+        log(&format!("mise à jour reportée : le nouveau fichier n'a pas pu prendre sa place ({e})"));
         return false;
     }
+    log(&format!("mise à jour installée : {} → nouvelle version", env!("CARGO_PKG_VERSION")));
     std::process::Command::new(&exe).args(args).arg("--after-update").spawn().is_ok()
+}
+
+/// Trace des mises à jour dans le journal (dossier des données, à côté du dossier « app »).
+fn update_log(app_dir: &std::path::Path, line: &str) {
+    use std::io::Write;
+    let path = app_dir.parent().unwrap_or(app_dir).join("debug.log");
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "[{ms}] {line}");
+    }
 }
 
 /// Une seule fenêtre RustNgo : si une autre est déjà ouverte, on la ramène au premier plan.
@@ -153,7 +390,8 @@ pub fn single_instance() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let after_update = std::env::args().any(|a| a == "--after-update");
     unsafe {
-        let mut tries = if after_update { 50 } else { 1 };
+        // après une mise à jour : l'ancienne fenêtre peut mettre quelques secondes à se fermer
+        let mut tries = if after_update { 200 } else { 1 };
         loop {
             let m = CreateMutexW(None, true, &h("Local\\RustNgo-une-seule-fenetre"));
             if m.is_err() || GetLastError() != ERROR_ALREADY_EXISTS {
@@ -184,5 +422,46 @@ pub fn single_instance() -> bool {
         }
         let _ = EnumWindows(Some(find), LPARAM(0));
         false
+    }
+}
+
+
+/// Formats vidéo que la carte graphique décode elle-même : (AV1, VP9).
+/// En cas de doute (pas de carte, pilote absent), on répond « oui » pour ne rien bloquer.
+pub fn hw_video_decode() -> (bool, bool) {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+    use windows::Win32::Graphics::Direct3D11::*;
+    unsafe {
+        let mut dev: Option<ID3D11Device> = None;
+        if D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            windows::Win32::Foundation::HMODULE::default(),
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut dev),
+            None,
+            None,
+        )
+        .is_err()
+        {
+            return (true, true);
+        }
+        let Some(dev) = dev else { return (true, true) };
+        let Ok(vd) = dev.cast::<ID3D11VideoDevice>() else { return (true, true) };
+        let (mut av1, mut vp9) = (false, false);
+        for i in 0..vd.GetVideoDecoderProfileCount() {
+            if let Ok(g) = vd.GetVideoDecoderProfile(i) {
+                if g == D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0 {
+                    av1 = true;
+                }
+                if g == D3D11_DECODER_PROFILE_VP9_VLD_PROFILE0 || g == D3D11_DECODER_PROFILE_VP9_VLD_10BIT_PROFILE2 {
+                    vp9 = true;
+                }
+            }
+        }
+        (av1, vp9)
     }
 }
