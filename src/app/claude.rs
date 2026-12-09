@@ -113,9 +113,18 @@ pub const EXTRACT_JS: &str = r#"(() => {
   document.querySelectorAll('[data-rustngo-id]').forEach((e) => e.removeAttribute('data-rustngo-id'));
   const els = [];
   let n = 0;
-  const sel = 'a[href], button, input, textarea, select, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [contenteditable="true"]';
+  const sel = 'a[href], button, input, textarea, select, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="radio"], [role="checkbox"], [role="switch"], [role="treeitem"], [contenteditable="true"]';
+  // texte d'un élément voisin pour nommer un interrupteur ou un choix au libellé vide ou trop court
+  const context = (e) => {
+    let a = e.parentElement;
+    for (let d = 0; a && d < 5; d++, a = a.parentElement) {
+      const t = (a.innerText || '').trim();
+      if (t.length >= 3) return t.split('\n')[0].trim().slice(0, 60);
+    }
+    return '';
+  };
   for (const e of document.querySelectorAll(sel)) {
-    if (els.length >= 250) break;
+    if (els.length >= 400) break;
     const t = (e.getAttribute('type') || '').toLowerCase();
     if (t === 'hidden' || t === 'password') continue;
     const r = e.getBoundingClientRect();
@@ -130,8 +139,22 @@ pub const EXTRACT_JS: &str = r#"(() => {
       ? (e.getAttribute('aria-label') || e.placeholder || e.title || e.name || (e.labels && e.labels[0] && e.labels[0].innerText) || '')
       : (e.innerText || e.getAttribute('aria-label') || e.title || (tag === 'input' ? e.value : '') || '');
     label = String(label).replace(/\s+/g, ' ').trim().slice(0, 90);
-    let kind = tag === 'a' ? 'lien' : (tag === 'button' || e.getAttribute('role') === 'button' || t === 'submit' || t === 'button') ? 'bouton'
-      : tag === 'select' ? 'liste' : (t === 'checkbox' ? 'case à cocher' : t === 'radio' ? 'choix' : isField ? 'champ' : tag);
+    const role = e.getAttribute('role') || '';
+    const toggle = t === 'checkbox' || t === 'radio' || ['radio', 'checkbox', 'switch', 'menuitemradio', 'menuitemcheckbox', 'option'].includes(role);
+    if (toggle && label.length < 12) {
+      const c = context(e);
+      if (c && c !== label) label = label ? c + ' › ' + label : c;
+    }
+    let kind = tag === 'a' ? 'lien' : (tag === 'button' || role === 'button' || t === 'submit' || t === 'button') ? 'bouton'
+      : tag === 'select' ? 'liste' : (t === 'checkbox' || role === 'checkbox' || role === 'menuitemcheckbox') ? 'case à cocher'
+      : role === 'switch' ? 'interrupteur' : (t === 'radio' || role === 'radio' || role === 'menuitemradio') ? 'choix'
+      : role === 'option' ? 'option' : role === 'menuitem' ? 'menu' : role === 'tab' ? 'onglet' : isField ? 'champ' : tag;
+    if (toggle || role === 'tab') {
+      const on = (t === 'checkbox' || t === 'radio') ? e.checked
+        : (e.getAttribute('aria-checked') || e.getAttribute('aria-selected') || e.getAttribute('aria-pressed'));
+      const pick = role === 'tab' || role === 'option';
+      if (on !== null && on !== undefined) kind += (on === true || on === 'true') ? (pick ? ' (sélectionné)' : ' (coché)') : on === 'mixed' ? ' (partiel)' : pick ? '' : ' (non coché)';
+    }
     const o = { i: id, k: kind, l: label };
     if (tag === 'a') o.h = String(e.href).slice(0, 120);
     els.push(o);
@@ -147,6 +170,40 @@ pub fn click_js(n: u64) -> String {
         r#"(() => {{ const e = document.querySelector('[data-rustngo-id="{n}"]'); if (!e) return 'Élément introuvable : la page a peut-être changé, refais read_page.';
   if ((e.getAttribute('type') || '').toLowerCase() === 'password') return 'Refusé : champ mot de passe.';
   e.scrollIntoView({{ block: 'center' }}); e.click(); return 'Clic effectué. Refais read_page pour voir le résultat.'; }})()"#
+    )
+}
+
+/// Fait défiler l'élément [n] dans la vue et renvoie son centre {"x","y"} (pixels CSS), ou un message d'erreur.
+pub fn locate_js(n: u64) -> String {
+    format!(
+        r#"(() => {{ const e = document.querySelector('[data-rustngo-id="{n}"]'); if (!e) return 'Élément introuvable : la page a peut-être changé, refais read_page.';
+  if ((e.getAttribute('type') || '').toLowerCase() === 'password') return 'Refusé : champ mot de passe.';
+  e.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = e.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return 'hidden';
+  const x = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), y = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
+  return JSON.stringify({{ x, y }}); }})()"#
+    )
+}
+
+/// Clic droit de secours (événement contextmenu) quand les événements DevTools ne sont pas disponibles.
+pub fn context_js(n: u64) -> String {
+    format!(
+        r#"(() => {{ const e = document.querySelector('[data-rustngo-id="{n}"]'); if (!e) return 'Élément introuvable : refais read_page.';
+  const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, button: 2, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }}));
+  return 'Clic droit effectué : un menu s’est peut-être ouvert, refais read_page.'; }})()"#
+    )
+}
+
+/// Met le curseur dans le champ [n] et sélectionne son contenu (remplacé par la saisie).
+/// Renvoie "ce" (zone éditable riche), "field" (champ classique) ou un message d'erreur.
+pub fn focus_js(n: u64) -> String {
+    format!(
+        r#"(() => {{ const e = document.querySelector('[data-rustngo-id="{n}"]'); if (!e) return 'Élément introuvable : refais read_page.';
+  if ((e.getAttribute('type') || '').toLowerCase() === 'password') return 'Refusé : champ mot de passe.';
+  e.scrollIntoView({{ block: 'center' }}); e.focus();
+  if (e.isContentEditable) {{ const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(e); s.addRange(r); return 'ce'; }}
+  if (typeof e.select === 'function') e.select();
+  return 'field'; }})()"#
     )
 }
 

@@ -757,9 +757,9 @@ window.RC = () => {
     <div class="field"><span>Ce que Claude peut faire</span><select id="c-mode" ${s.enabled ? '' : 'disabled'}><option value="read">Lire les pages seulement</option><option value="act">Lire et agir (ouvrir, cliquer, écrire) avec ta confirmation</option></select></div></div>`;
   if (s.enabled) {
     h += `<div class="card"><b>Connexion à l'appli Claude pour Windows</b>`;
-    if (!s.mcpExists) h += `<p class="err">rustngo-mcp.exe est introuvable à côté de RustNgo.exe : remets-le dans le même dossier.</p>`;
-    h += s.configured ? `<p class="ok">✓ RustNgo est déclaré dans l'appli Claude.</p>` : `<p class="note">Un clic pour déclarer RustNgo dans l'appli Claude (une sauvegarde de sa configuration est faite avant).</p>`;
-    h += `<div class="row"><button class="${s.configured ? '' : 'primary'}" data-a="claudeConfigure">${s.configured ? 'Reconfigurer' : 'Configurer automatiquement'}</button><button id="copy">Copier la configuration</button></div>`;
+    if (s.outdated) h += `<p class="note warn">RustNgo est déclaré dans l'appli Claude avec l'ancienne passerelle : mets la connexion à jour pour profiter des nouveaux outils (clic droit, touches).</p>`;
+    else h += s.configured ? `<p class="ok">✓ RustNgo est déclaré dans l'appli Claude.</p>` : `<p class="note">Un clic pour déclarer RustNgo dans l'appli Claude (une sauvegarde de sa configuration est faite avant).</p>`;
+    h += `<div class="row"><button class="${s.configured && !s.outdated ? '' : 'primary'}" data-a="claudeConfigure">${s.outdated ? 'Mettre à jour la connexion' : s.configured ? 'Reconfigurer' : 'Configurer automatiquement'}</button><button id="copy">Copier la configuration</button></div>`;
     if (s.configMsg) h += `<p class="note">${esc(s.configMsg)}</p>`;
     h += `<details><summary class="note">Configuration manuelle</summary><p class="note">Appli Claude > Paramètres > Développeur > Modifier la configuration, puis ajoute :</p><pre id="snip">${esc(s.snippet)}</pre></details>`;
     h += `<p class="note">${s.lastCall ? 'Dernière demande de Claude : ' + ago(s.lastCall) : 'Aucune demande de Claude pour le moment.'}</p></div>`;

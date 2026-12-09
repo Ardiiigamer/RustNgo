@@ -381,7 +381,7 @@ impl App {
                 });
                 self.claude_log(tool, &host, "lu");
             }
-            "open_url" | "click" | "type_text" | "go_back" => {
+            "open_url" | "click" | "right_click" | "type_text" | "press_key" | "go_back" => {
                 if !self.settings.claude_allow_actions {
                     self.claude_log(tool, "", "refusé (lecture seule)");
                     let _ = reply.send(reply_err("Mode lecture seule : l'utilisateur n'a pas autorisé Claude à agir dans le navigateur."));
@@ -416,6 +416,15 @@ impl App {
                     let label = self.claude.labels.get(&t.id).and_then(|m| m.get(&n)).cloned().unwrap_or_else(|| format!("l'élément [{n}]"));
                     let text = match tool {
                         "click" => format!("Claude veut cliquer sur {label} ({host})"),
+                        "right_click" => format!("Claude veut faire un clic droit sur {label} ({host})"),
+                        "press_key" => {
+                            let key = req.args["key"].as_str().unwrap_or("");
+                            if rustngo::mcp::key_code(key).is_none() {
+                                let _ = reply.send(reply_err(format!("Touche non prise en charge : {key}. Touches possibles : {}.", rustngo::mcp::KEYS.join(", "))));
+                                return;
+                            }
+                            format!("Claude veut appuyer sur {}{} ({host})", if req.args["shift"].as_bool().unwrap_or(false) { "Maj + " } else { "" }, key_name(key))
+                        }
                         "type_text" => {
                             let mut txt: String = req.args["text"].as_str().unwrap_or("").chars().take(40).collect();
                             if req.args["text"].as_str().map(|s| s.chars().count() > 40).unwrap_or(false) {
@@ -501,22 +510,114 @@ impl App {
                 }
                 let _ = p.reply.send(reply_ok("Retour à la page précédente."));
             }
-            tool @ ("click" | "type_text") => {
-                let Some(wv) = self.tabs.iter().find(|t| t.id == p.tab_id).and_then(|t| t.wv.as_ref()) else {
+            tool @ ("click" | "right_click" | "type_text" | "press_key") => {
+                let Some(wv) = self.tabs.iter().find(|t| t.id == p.tab_id).and_then(|t| t.wv.as_ref()).map(|w| w.webview()) else {
                     let _ = p.reply.send(reply_err("Onglet fermé ou en veille."));
                     return;
                 };
                 let n = p.args["element"].as_u64().unwrap_or(0);
-                let js = if tool == "click" {
-                    claude::click_js(n)
-                } else {
-                    claude::type_js(n, p.args["text"].as_str().unwrap_or(""), p.args["submit"].as_bool().unwrap_or(false))
-                };
                 let reply = p.reply;
-                wv2::exec(&wv.webview(), &js, move |res| {
-                    let text = res.and_then(|r| serde_json::from_str::<String>(&r).ok()).unwrap_or_else(|| "Action exécutée.".into());
-                    let _ = reply.send(if text.starts_with("Refusé") || text.starts_with("Élément introuvable") { reply_err(text) } else { reply_ok(text) });
-                });
+                let send = move |text: String| {
+                    let bad = text.starts_with("Refusé") || text.starts_with("Élément introuvable") || text.starts_with("Échec");
+                    let _ = reply.send(if bad { reply_err(text) } else { reply_ok(text) });
+                };
+                match tool {
+                    // vrais clics (comme la souris) via les outils de développement de WebView2, sinon clic simulé
+                    "click" | "right_click" => {
+                        let right = tool == "right_click";
+                        let w2 = wv.clone();
+                        wv2::exec(&wv, &claude::locate_js(n), move |res| {
+                            let r = res.and_then(|r| serde_json::from_str::<String>(&r).ok()).unwrap_or_default();
+                            let pos = serde_json::from_str::<Value>(&r).ok().and_then(|v| Some((v["x"].as_f64()?, v["y"].as_f64()?)));
+                            let Some((x, y)) = pos else {
+                                if r == "hidden" || r.is_empty() {
+                                    let js = if right { claude::context_js(n) } else { claude::click_js(n) };
+                                    wv2::exec(&w2, &js, move |res| send(res.and_then(|r| serde_json::from_str::<String>(&r).ok()).unwrap_or_else(|| "Action exécutée.".into())));
+                                } else {
+                                    send(r);
+                                }
+                                return;
+                            };
+                            let (button, buttons) = if right { ("right", 2) } else { ("left", 1) };
+                            let calls = vec![
+                                ("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x, "y": y}).to_string()),
+                                ("Input.dispatchMouseEvent", json!({"type": "mousePressed", "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": 1}).to_string()),
+                                ("Input.dispatchMouseEvent", json!({"type": "mouseReleased", "x": x, "y": y, "button": button, "buttons": 0, "clickCount": 1}).to_string()),
+                            ];
+                            let w3 = w2.clone();
+                            cdp_chain(w2, calls, Box::new(move |ok| {
+                                if ok {
+                                    send(if right { "Clic droit effectué : un menu s’est peut-être ouvert, refais read_page.".into() } else { "Clic effectué. Refais read_page pour voir le résultat.".into() });
+                                } else {
+                                    let js = if right { claude::context_js(n) } else { claude::click_js(n) };
+                                    wv2::exec(&w3, &js, move |res| send(res.and_then(|r| serde_json::from_str::<String>(&r).ok()).unwrap_or_else(|| "Action exécutée.".into())));
+                                }
+                            }));
+                        });
+                    }
+                    // vraie saisie (comme au clavier) : les éditeurs riches (Discord…) la prennent en compte
+                    "type_text" => {
+                        let text = p.args["text"].as_str().unwrap_or("").to_string();
+                        let submit = p.args["submit"].as_bool().unwrap_or(false);
+                        let w2 = wv.clone();
+                        wv2::exec(&wv, &claude::focus_js(n), move |res| {
+                            let r = res.and_then(|r| serde_json::from_str::<String>(&r).ok()).unwrap_or_default();
+                            if r != "ce" && r != "field" {
+                                send(if r.is_empty() { "Élément introuvable : refais read_page.".into() } else { r });
+                                return;
+                            }
+                            let mut calls = vec![];
+                            if text.is_empty() {
+                                if let Some([d, u]) = rustngo::mcp::key_events("Backspace", false) {
+                                    calls.push(("Input.dispatchKeyEvent", d.to_string()));
+                                    calls.push(("Input.dispatchKeyEvent", u.to_string()));
+                                }
+                            } else if r == "ce" {
+                                // retour à la ligne dans un éditeur riche : Maj + Entrée (Entrée seule enverrait le message)
+                                for (i, line) in text.split('\n').enumerate() {
+                                    if i > 0 {
+                                        if let Some([d, u]) = rustngo::mcp::key_events("Enter", true) {
+                                            calls.push(("Input.dispatchKeyEvent", d.to_string()));
+                                            calls.push(("Input.dispatchKeyEvent", u.to_string()));
+                                        }
+                                    }
+                                    if !line.is_empty() {
+                                        calls.push(("Input.insertText", json!({"text": line}).to_string()));
+                                    }
+                                }
+                            } else {
+                                calls.push(("Input.insertText", json!({"text": text}).to_string()));
+                            }
+                            if submit {
+                                if let Some([d, u]) = rustngo::mcp::key_events("Enter", false) {
+                                    calls.push(("Input.dispatchKeyEvent", d.to_string()));
+                                    calls.push(("Input.dispatchKeyEvent", u.to_string()));
+                                }
+                            }
+                            let w3 = w2.clone();
+                            cdp_chain(w2, calls, Box::new(move |ok| {
+                                if ok {
+                                    send(if submit { "Texte saisi et validé (Entrée).".into() } else { "Texte saisi.".into() });
+                                } else {
+                                    let js = claude::type_js(n, &text, submit);
+                                    wv2::exec(&w3, &js, move |res| send(res.and_then(|r| serde_json::from_str::<String>(&r).ok()).unwrap_or_else(|| "Texte saisi.".into())));
+                                }
+                            }));
+                        });
+                    }
+                    _ => {
+                        let key = p.args["key"].as_str().unwrap_or("").to_string();
+                        let shift = p.args["shift"].as_bool().unwrap_or(false);
+                        let Some([d, u]) = rustngo::mcp::key_events(&key, shift) else {
+                            send(format!("Échec : touche inconnue {key}."));
+                            return;
+                        };
+                        let calls = vec![("Input.dispatchKeyEvent", d.to_string()), ("Input.dispatchKeyEvent", u.to_string())];
+                        cdp_chain(wv, calls, Box::new(move |ok| {
+                            send(if ok { format!("Touche {} envoyée. Refais read_page pour voir le résultat.", key_name(&key)) } else { "Échec : la touche n'a pas pu être envoyée.".into() })
+                        }));
+                    }
+                }
             }
             _ => {
                 let _ = p.reply.send(reply_err("Outil inconnu."));
@@ -525,32 +626,74 @@ impl App {
         self.claude_log(&p.tool, &host, "fait");
     }
 
-    fn mcp_exe(&self) -> PathBuf {
-        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("rustngo-mcp.exe"))).unwrap_or_else(|| PathBuf::from("rustngo-mcp.exe"))
+    /// Commande que l'appli Claude lance pour parler à RustNgo : RustNgo.exe lui-même (mis à jour avec lui).
+    fn mcp_entry(&self) -> Value {
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("RustNgo.exe"));
+        json!({"command": exe.to_string_lossy(), "args": ["--mcp"]})
     }
 
-    fn claude_config_path() -> Option<PathBuf> {
-        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Claude").join("claude_desktop_config.json"))
+    /// Fichiers de configuration de l'appli Claude pour Windows : version classique, et version
+    /// Microsoft Store (qui range sa configuration ailleurs).
+    fn claude_config_paths() -> Vec<PathBuf> {
+        let mut out = vec![];
+        if let Some(a) = std::env::var_os("APPDATA") {
+            out.push(PathBuf::from(a).join("Claude").join("claude_desktop_config.json"));
+        }
+        if let Some(l) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            for (dir, sub) in [(l.join("Claude-Data"), vec![]), (l.join("Packages"), vec!["LocalCache", "Roaming", "Claude"])] {
+                let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_lowercase();
+                    if !name.starts_with("claude_") || !e.path().is_dir() {
+                        continue;
+                    }
+                    let mut p = e.path();
+                    for s in &sub {
+                        p = p.join(s);
+                    }
+                    if p.is_dir() {
+                        out.push(p.join("claude_desktop_config.json"));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// RustNgo est-il déclaré dans l'appli Claude (et avec la commande actuelle) ?
+    fn claude_configured(&self) -> (bool, bool) {
+        let want = self.mcp_entry();
+        let mut any = false;
+        let mut current = false;
+        for p in Self::claude_config_paths() {
+            let Some(v) = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+            let e = &v["mcpServers"]["rustngo"];
+            if !e.is_null() {
+                any = true;
+                if e["command"] == want["command"] && e["args"] == want["args"] {
+                    current = true;
+                }
+            }
+        }
+        (any, current)
     }
 
     pub(super) fn claude_data(&self) -> Value {
-        let snippet = json!({"mcpServers": {"rustngo": {"command": self.mcp_exe().to_string_lossy()}}});
-        let configured = Self::claude_config_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .map(|v| !v["mcpServers"]["rustngo"].is_null())
-            .unwrap_or(false);
+        let entry = self.mcp_entry();
+        let snippet = json!({"mcpServers": {"rustngo": entry}});
+        let (configured, current) = self.claude_configured();
         json!({
             "enabled": self.settings.claude_enabled,
             "actions": self.settings.claude_allow_actions,
             "blocked": self.settings.claude_blocked_sites,
             "snippet": serde_json::to_string_pretty(&snippet).unwrap_or_default(),
             "configured": configured,
+            "outdated": configured && !current,
             "configMsg": self.claude.config_msg,
             "lastCall": self.claude.last_call,
             "log": self.claude.log,
             "allowedHosts": self.claude.allowed_hosts.iter().collect::<Vec<_>>(),
-            "mcpExists": self.mcp_exe().exists(),
+            "mcpExists": true,
         })
     }
 
@@ -571,26 +714,94 @@ impl App {
         }
     }
 
-    /// Ajoute RustNgo à la configuration de l'appli Claude pour Windows (avec sauvegarde).
+    /// Ajoute RustNgo à la configuration de l'appli Claude pour Windows (avec sauvegarde), dans chaque
+    /// configuration trouvée (version classique et version Microsoft Store).
     fn configure_claude_desktop(&self) -> Result<(), String> {
-        let path = Self::claude_config_path().ok_or("Dossier AppData introuvable.")?;
-        let mut v: Value = match std::fs::read_to_string(&path) {
-            Ok(t) if !t.trim().is_empty() => serde_json::from_str(&t).map_err(|_| "Le fichier de configuration de Claude existe mais n'est pas lisible : je n'y touche pas. Ajoute le bloc à la main.".to_string())?,
-            _ => json!({}),
-        };
-        if !v.is_object() {
-            return Err("Configuration de Claude inattendue : ajoute le bloc à la main.".into());
+        let paths = Self::claude_config_paths();
+        if paths.is_empty() {
+            return Err("Dossier AppData introuvable.".into());
         }
-        if path.exists() {
-            let _ = std::fs::copy(&path, path.with_extension("json.bak"));
+        let entry = self.mcp_entry();
+        let mut done = 0;
+        let mut errors = vec![];
+        for (i, path) in paths.iter().enumerate() {
+            // la configuration classique est créée si besoin ; les autres seulement si l'appli les utilise déjà
+            let exists = path.exists();
+            if !exists && i > 0 && !path.parent().map(|d| d.exists()).unwrap_or(false) {
+                continue;
+            }
+            let mut v: Value = match std::fs::read_to_string(path) {
+                Ok(t) if !t.trim().is_empty() => match serde_json::from_str(&t) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        errors.push(format!("{} n'est pas lisible (je n'y touche pas : ajoute le bloc à la main)", path.display()));
+                        continue;
+                    }
+                },
+                _ => json!({}),
+            };
+            if !v.is_object() {
+                errors.push(format!("{} : contenu inattendu", path.display()));
+                continue;
+            }
+            if exists {
+                let _ = std::fs::copy(path, path.with_extension("json.bak"));
+            }
+            if !v["mcpServers"].is_object() {
+                v["mcpServers"] = json!({});
+            }
+            v["mcpServers"]["rustngo"] = entry.clone();
+            if let Some(dir) = path.parent() {
+                if std::fs::create_dir_all(dir).is_err() {
+                    continue;
+                }
+            }
+            match std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default()) {
+                Ok(()) => done += 1,
+                Err(e) => errors.push(format!("{} : écriture impossible ({e})", path.display())),
+            }
         }
-        if !v["mcpServers"].is_object() {
-            v["mcpServers"] = json!({});
+        if done == 0 {
+            return Err(if errors.is_empty() { "Aucune configuration de l'appli Claude trouvée.".into() } else { errors.join(" ; ") });
         }
-        v["mcpServers"]["rustngo"] = json!({"command": self.mcp_exe().to_string_lossy()});
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| format!("Écriture impossible : {e}"))
+        Ok(())
     }
+}
+
+/// Nom d'une touche pour la demande de confirmation.
+fn key_name(key: &str) -> &str {
+    match key {
+        "Enter" => "Entrée",
+        "Escape" => "Échap",
+        "Tab" => "Tab",
+        "ArrowUp" => "Flèche haut",
+        "ArrowDown" => "Flèche bas",
+        "ArrowLeft" => "Flèche gauche",
+        "ArrowRight" => "Flèche droite",
+        "Backspace" => "Retour arrière",
+        "Delete" => "Suppr",
+        "Home" => "Début",
+        "End" => "Fin",
+        "PageUp" => "Page précédente",
+        "PageDown" => "Page suivante",
+        "Space" => "Espace",
+        k => k,
+    }
+}
+
+/// Enchaîne des appels DevTools (méthode, paramètres) ; `done(false)` dès qu'un appel échoue.
+fn cdp_chain(wv: wv2::Wv, mut calls: Vec<(&'static str, String)>, done: Box<dyn FnOnce(bool)>) {
+    if calls.is_empty() {
+        done(true);
+        return;
+    }
+    let (method, params) = calls.remove(0);
+    let w = wv.clone();
+    wv2::cdp(&wv, method, &params, move |res| {
+        if res.is_none() {
+            done(false);
+        } else {
+            cdp_chain(w, calls, done);
+        }
+    });
 }

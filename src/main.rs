@@ -4,6 +4,12 @@
 mod app;
 
 fn main() {
+    // lancé par l'appli Claude : pont MCP sur l'entrée/sortie standard, sans fenêtre ni mise à jour
+    if std::env::args().any(|a| a == "--mcp") {
+        let mut backend = |tool: &str, args: &serde_json::Value| rustngo::mcp::call_browser(tool, args);
+        rustngo::mcp::run_stdio(&mut backend);
+        return;
+    }
     #[cfg(windows)]
     app::main();
     #[cfg(not(windows))]

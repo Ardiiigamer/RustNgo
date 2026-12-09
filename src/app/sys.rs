@@ -322,8 +322,21 @@ pub fn apply_pending_update() -> bool {
     let Some(dir) = exe.parent() else { return false };
     let main = dir.join("RustNgo.exe");
     let new = dir.join("RustNgo.new.exe");
-    let old = dir.join("RustNgo.old.exe");
-    let _ = std::fs::remove_file(&old);
+    // anciennes versions mises de côté ; l'une peut être encore utilisée (passerelle « RustNgo.exe --mcp »
+    // lancée par l'appli Claude) : on prend alors un autre nom
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if n.starts_with("rustngo.old") && n.ends_with(".exe") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let mut old = dir.join("RustNgo.old.exe");
+    if old.exists() {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        old = dir.join(format!("RustNgo.old-{ms}.exe"));
+    }
     let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--after-update").collect();
     let me = exe.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
 

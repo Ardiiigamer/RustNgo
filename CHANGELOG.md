@@ -2,6 +2,14 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.3.8 (9 décembre 2026) : Claude pilote mieux RustNgo
+
+- Accès Claude : ses clics et sa saisie arrivent comme une vraie souris et un vrai clavier, donc ils marchent aussi sur les sites exigeants (Discord, éditeurs de texte riches), retours à la ligne compris.
+- Deux nouveaux gestes pour Claude, toujours avec ta confirmation : le clic droit (menus contextuels) et les touches (Entrée, Échap, flèches…).
+- Claude voit les cases à cocher, choix et interrupteurs des pages avec leur état (coché ou non).
+- La connexion avec l'appli Claude passe maintenant par RustNgo lui-même, et se met donc à jour avec lui : panneau Claude > « Mettre à jour la connexion ». Elle marche aussi avec l'appli Claude du Microsoft Store.
+- Mises à jour : une version publiée avec un nom comme « RustNgo_v0.3.8 » est reconnue, et l'installation ne bloque plus quand l'appli Claude utilise RustNgo.
+
 ## 0.3.7 (9 décembre 2026) : Choisir sa version
 
 - Réglages > Système > « Voir les versions disponibles » : la liste des versions publiées sur GitHub, avec leur date et un résumé. Tu peux passer à une plus récente ou revenir à une plus ancienne si une nouveauté ne te plaît pas.
