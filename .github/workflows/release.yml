@@ -2,9 +2,13 @@ name: Publication
 
 # Publier une version depuis la page « Releases » (étiquette v0.2.3 par exemple) :
 # RustNgo est compilé, testé, puis le .zip est joint automatiquement à cette version.
+# ou en envoyant une étiquette « v0.3.7 » (git tag v0.3.7 && git push origin v0.3.7) : la version est
+# alors créée ici, avec les notes du journal des versions.
 on:
   release:
     types: [published]
+  push:
+    tags: ['v*']
 
 permissions:
   contents: write
@@ -50,8 +54,15 @@ jobs:
           # mises à jour automatiques : RustNgo télécharge seulement ce fichier et vérifie son empreinte
           cp RustNgo/RustNgo.exe RustNgo.exe
           sha256sum RustNgo.exe > RustNgo.exe.sha256
+      - name: Notes de version (journal)
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" 'index($0, "## " v " ") == 1 {on=1; next} on && /^## / {exit} on' CHANGELOG.md > dist/notes.md
+          cat dist/notes.md
       - uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.event_name == 'push' && format('RustNgo {0}', github.ref_name) || '' }}
+          body_path: ${{ github.event_name == 'push' && 'dist/notes.md' || '' }}
           files: |
             dist/RustNgo-windows-x64.zip
             dist/RustNgo-windows-x64.zip.sha256
