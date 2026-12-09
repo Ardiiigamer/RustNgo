@@ -53,6 +53,9 @@ footer{margin:10px 0 0 58px;color:var(--muted);font-size:12.5px}
 const CURRENT = '__VERSION__';
 // sujets : scans (traduction des scans), trad (sous-titres, pages, traducteur), pubs (bloqueur, pop-ups), vols, secu, nav (navigateur, confort)
 const V = [
+  { v: '0.2.24', d: '9 décembre 2026', t: 'Processus WebView2 rangés sous RustNgo', s: ['nav'], i: [
+    'Dans le Gestionnaire des tâches de Windows, les processus WebView2 de RustNgo restent groupés sous « RustNgo », avec le nom de chaque page (« WebView2 : YouTube »…). Après un redémarrage, ils apparaissaient parfois seuls dans les processus en arrière-plan sous le nom « Microsoft Edge WebView2 », sans qu\'on sache qu\'ils venaient de RustNgo : la nouvelle fenêtre se raccrochait à ceux de l\'ancienne, encore en train de se fermer.',
+  ] },
   { v: '0.2.23', d: '9 décembre 2026', t: 'Téléchargements suivis jusqu\'au bout et onglets déplaçables', s: ['nav'], i: [
     'Un téléchargement continue d\'avancer et de s\'afficher quand tu changes d\'onglet, et même si tu fermes l\'onglet d\'où il vient. Avant, l\'onglet était mis en veille au bout de quelques minutes et la progression s\'arrêtait.',
     'Panneau Téléchargements : vitesse et temps restant, boutons Pause et Reprendre. Un téléchargement coupé par la connexion reprend là où il s\'était arrêté quand c\'est possible, sinon « Relancer » le recommence.',

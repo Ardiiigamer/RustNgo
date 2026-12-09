@@ -391,6 +391,58 @@ fn update_log(app_dir: &std::path::Path, line: &str) {
     }
 }
 
+/// Au démarrage, attend que les processus WebView2 de la session précédente soient fermés.
+///
+/// Sinon, après « Redémarrer » ou une réouverture rapide, la nouvelle fenêtre se raccroche à
+/// ces processus en fin de vie : ils n'ont plus RustNgo pour parent, et le Gestionnaire des
+/// tâches les range dans les processus en arrière-plan sous le seul nom « Microsoft Edge
+/// WebView2 », sans dire qu'ils appartiennent à RustNgo.
+pub fn wait_previous_webviews(data: &std::path::Path) {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, WaitForMultipleObjects, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    };
+    let file = data.join("webview2.pids");
+    let Ok(text) = std::fs::read_to_string(&file) else { return };
+    let _ = std::fs::remove_file(&file);
+    let mut handles = Vec::new();
+    for pid in text.lines().filter_map(|l| l.trim().parse::<u32>().ok()).filter(|&p| p != 0).take(32) {
+        unsafe {
+            let Ok(hp) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { continue };
+            // le numéro a pu être repris par un autre programme : on ne garde que WebView2
+            let mut buf = [0u16; 1024];
+            let mut n = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+            let name = String::from_utf16_lossy(&buf[..n as usize]).to_ascii_lowercase();
+            if ok && name.ends_with("\\msedgewebview2.exe") {
+                handles.push(hp);
+            } else {
+                let _ = CloseHandle(hp);
+            }
+        }
+    }
+    if handles.is_empty() {
+        return;
+    }
+    let t = std::time::Instant::now();
+    let r = unsafe { WaitForMultipleObjects(&handles, true, 6000) };
+    for hp in &handles {
+        unsafe {
+            let _ = CloseHandle(*hp);
+        }
+    }
+    let line = if r == WAIT_TIMEOUT {
+        format!("démarrage : {} processus WebView2 de la session précédente encore ouverts après 6 s", handles.len())
+    } else {
+        format!("démarrage : {} processus WebView2 de la session précédente fermés en {} ms", handles.len(), t.elapsed().as_millis())
+    };
+    use std::io::Write;
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data.join("debug.log")) {
+        let _ = writeln!(f, "[{ms}] {line}");
+    }
+}
+
 /// Une seule fenêtre RustNgo : si une autre est déjà ouverte, on la ramène au premier plan.
 pub fn single_instance() -> bool {
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM};

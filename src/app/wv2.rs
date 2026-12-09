@@ -29,6 +29,15 @@ pub fn on_navigation_starting(wv: &Wv, mut f: impl FnMut(&Wv, String) + 'static)
     }
 }
 
+/// Numéro du processus principal WebView2 (« Gestionnaire WebView2 » dans le Gestionnaire des tâches).
+pub fn browser_pid(wv: &Wv) -> u32 {
+    let mut pid = 0u32;
+    unsafe {
+        let _ = wv.BrowserProcessId(&mut pid);
+    }
+    pid
+}
+
 /// Onglet caché : WebView2 réduit la mémoire qu'il garde (sans mettre l'onglet en veille).
 pub fn memory_low(wv: &Wv, low: bool) {
     unsafe {

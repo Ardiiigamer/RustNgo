@@ -335,6 +335,8 @@ struct App {
     dl_refresh: Instant,
     /// onglets fermés pendant un téléchargement : gardés cachés jusqu'à la fin
     parked: Vec<(u32, WebView)>,
+    /// processus WebView2 principaux en service (notés pour le prochain démarrage)
+    wv_pids: Vec<u32>,
     /// onglets ouverts pour relancer un téléchargement : ils se ferment dès que le fichier arrive
     dl_retry: std::collections::HashSet<u32>,
     awake: bool,
@@ -437,6 +439,8 @@ pub fn main() {
     };
     let _ = std::fs::create_dir_all(&paths.config);
     let _ = std::fs::create_dir_all(&paths.data);
+    // les processus WebView2 de la fenêtre précédente doivent être partis avant d'en créer
+    sys::wait_previous_webviews(&paths.data);
     // erreur interne : notée dans le journal avec son endroit, pour être corrigée
     {
         let log = paths.clone();
@@ -578,6 +582,7 @@ pub fn main() {
         dl_rate: HashMap::new(),
         dl_refresh: Instant::now(),
         parked: Vec::new(),
+        wv_pids: Vec::new(),
         dl_retry: Default::default(),
         awake: false,
         dl_notice: None,
@@ -709,6 +714,7 @@ impl App {
     }
 
     fn shutdown(&mut self) {
+        self.record_webview_pids();
         let _ = std::fs::remove_file(self.paths.claude_token());
         self.save_session();
         self.end_private_session();
@@ -2194,6 +2200,7 @@ impl App {
             "ready" => {
                 self.ui_dirty = true;
                 self.last_ui = Instant::now() - Duration::from_secs(1);
+                self.record_webview_pids();
             }
             "jsError" => debug_log(&self.paths, &format!("barre : {}", m["m"])),
             "activate" => {
@@ -3370,7 +3377,28 @@ impl App {
         });
     }
 
+    /// Note les processus WebView2 principaux de RustNgo : au prochain démarrage, on attend
+    /// qu'ils soient fermés pour ne pas s'y raccrocher (voir `sys::wait_previous_webviews`).
+    fn record_webview_pids(&mut self) {
+        let mut pids: Vec<u32> = std::iter::once(&self.toolbar)
+            .chain(self.panel.iter())
+            .chain(self.suggest.iter())
+            .chain(self.tabs.iter().filter_map(|t| t.wv.as_ref()))
+            .chain(self.parked.iter().map(|(_, w)| w))
+            .map(|w| wv2::browser_pid(&w.webview()))
+            .filter(|&p| p != 0)
+            .collect();
+        pids.sort_unstable();
+        pids.dedup();
+        if pids != self.wv_pids {
+            let text: String = pids.iter().map(|p| format!("{p}\n")).collect();
+            let _ = std::fs::write(self.paths.data.join("webview2.pids"), text);
+            self.wv_pids = pids;
+        }
+    }
+
     fn maintenance(&mut self) {
+        self.record_webview_pids();
         let suspend = Duration::from_secs(self.settings.suspend_after_min as u64 * 60);
         let discard = Duration::from_secs(self.settings.discard_after_min as u64 * 60);
         let active = self.active;

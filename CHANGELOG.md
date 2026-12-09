@@ -2,6 +2,10 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.2.24 (9 décembre 2026) : Processus WebView2 rangés sous RustNgo
+
+- Dans le Gestionnaire des tâches de Windows, les processus WebView2 de RustNgo restent groupés sous « RustNgo », avec le nom de chaque page (« WebView2 : YouTube »…). Après un redémarrage, ils apparaissaient parfois seuls dans les processus en arrière-plan sous le nom « Microsoft Edge WebView2 », sans qu'on sache qu'ils venaient de RustNgo : la nouvelle fenêtre se raccrochait à ceux de l'ancienne, encore en train de se fermer.
+
 ## 0.2.23 (9 décembre 2026) : Téléchargements suivis jusqu'au bout et onglets déplaçables
 
 - Un téléchargement continue d'avancer et de s'afficher quand tu changes d'onglet, et même si tu fermes l'onglet d'où il vient. Avant, l'onglet était mis en veille au bout de quelques minutes et la progression s'arrêtait.
