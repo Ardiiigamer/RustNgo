@@ -11,7 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use wry::WebViewExtWindows;
+#[cfg(target_os = "linux")]
+use wry::WebViewExtUnix;
 
 #[derive(Default)]
 pub struct SysState {

@@ -104,6 +104,19 @@ class SettingsActivity : Activity() {
                 }.setNegativeButton("Annuler", null).show()
         }
 
+        section("Mises à jour de RustNgo")
+        toggle("Chercher les nouvelles versions chaque jour", "Depuis la page des versions sur GitHub. Rien n'est installé sans ton accord.", settings.autoUpdate) { settings.autoUpdate = it }
+        action("Rechercher une mise à jour", "Version installée : ${Updater.currentVersion(this)}") {
+            toast("Recherche…")
+            Updater.check(this) { info, err ->
+                when {
+                    err != null -> toast("Impossible de vérifier : $err")
+                    info == null -> toast("RustNgo est à jour")
+                    else -> Updater.offer(this, info, settings)
+                }
+            }
+        }
+
         section("À propos")
         val version = try {
             packageManager.getPackageInfo(packageName, 0).versionName

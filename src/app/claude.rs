@@ -7,21 +7,29 @@
 //! - toute action (ouvrir, cliquer, écrire) demande une confirmation dans le navigateur.
 
 use super::Ev;
+#[cfg(windows)]
 use rustngo::mcp::PIPE_NAME;
 use rustngo::util::ct_eq;
 use serde_json::{json, Value};
-use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::windows::io::FromRawHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
 use tao::event_loop::EventLoopProxy;
+#[cfg(windows)]
+use std::fs::File;
+#[cfg(windows)]
+use std::os::windows::io::FromRawHandle;
+#[cfg(windows)]
 use windows::Win32::Foundation::{GetLastError, HLOCAL, LocalFree, ERROR_PIPE_CONNECTED};
+#[cfg(windows)]
 use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+#[cfg(windows)]
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{FlushFileBuffers, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+#[cfg(windows)]
 use windows::Win32::System::Pipes::*;
 
 pub struct ClaudeReq {
@@ -37,7 +45,28 @@ pub fn reply_err(text: impl Into<String>) -> String {
     json!({"ok": false, "text": text.into()}).to_string()
 }
 
+/// Linux : prise locale dans le dossier d'exécution privé de l'utilisateur (droits 600).
+#[cfg(unix)]
+pub fn start_server(token: String, enabled: Arc<AtomicBool>, proxy: EventLoopProxy<Ev>) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = rustngo::mcp::socket_path();
+    let _ = std::fs::remove_file(&path);
+    let Ok(listener) = std::os::unix::net::UnixListener::bind(&path) else { return };
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
+            let answer = serve_one(&conn, &token, &enabled, &proxy);
+            let _ = conn.write_all(answer.as_bytes());
+            let _ = conn.write_all(b"\n");
+            let _ = conn.flush();
+        }
+    });
+}
+
 /// Démarre le serveur (une seule fois). Les requêtes sont traitées une par une.
+#[cfg(windows)]
 pub fn start_server(token: String, enabled: Arc<AtomicBool>, proxy: EventLoopProxy<Ev>) {
     std::thread::spawn(move || loop {
         let handle = unsafe {
@@ -84,7 +113,7 @@ pub fn start_server(token: String, enabled: Arc<AtomicBool>, proxy: EventLoopPro
     });
 }
 
-fn serve_one(file: &File, token: &str, enabled: &AtomicBool, proxy: &EventLoopProxy<Ev>) -> String {
+fn serve_one(file: impl Read, token: &str, enabled: &AtomicBool, proxy: &EventLoopProxy<Ev>) -> String {
     let mut line = String::new();
     let mut reader = BufReader::new(file.take(1 << 20));
     if reader.read_line(&mut line).is_err() {

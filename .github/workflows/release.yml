@@ -25,8 +25,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-gnu
-      - name: Outils de compilation Windows (mingw-w64)
-        run: sudo apt-get update && sudo apt-get install -y mingw-w64 zip
+      - name: Outils de compilation Windows (mingw-w64) et bibliothèques Linux (tests)
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 zip libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -73,6 +73,38 @@ jobs:
             dist/RustNgo.exe
             dist/RustNgo.exe.sha256
 
+
+  # Linux : compilé sur Ubuntu 22.04 pour fonctionner aussi sur les distributions un peu plus anciennes.
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Bibliothèques WebKitGTK
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation
+        run: cargo build --release --bin RustNgo
+      - name: Paquet
+        run: |
+          set -e
+          mkdir -p dist/RustNgo-linux
+          cp target/release/RustNgo dist/RustNgo-linux/RustNgo
+          cp packaging/linux/installer.sh packaging/linux/LISEZMOI.txt LICENSE TIERS.md dist/RustNgo-linux/
+          chmod +x dist/RustNgo-linux/RustNgo dist/RustNgo-linux/installer.sh
+          cd dist
+          tar czf RustNgo-linux-x86_64.tar.gz RustNgo-linux
+          sha256sum RustNgo-linux-x86_64.tar.gz > RustNgo-linux-x86_64.tar.gz.sha256
+          # mises à jour automatiques : RustNgo télécharge seulement ce fichier et vérifie son empreinte
+          cp RustNgo-linux/RustNgo RustNgo-linux-x86_64
+          sha256sum RustNgo-linux-x86_64 > RustNgo-linux-x86_64.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/RustNgo-linux-x86_64.tar.gz
+            dist/RustNgo-linux-x86_64.tar.gz.sha256
+            dist/RustNgo-linux-x86_64
+            dist/RustNgo-linux-x86_64.sha256
 
   # Annonce sur les réseaux configurés (secrets du dépôt), une fois RustNgo.exe joint à la version.
   # Réglages : .github/ANNONCES.md

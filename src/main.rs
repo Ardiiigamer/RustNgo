@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod app;
 
 fn main() {
@@ -10,8 +10,8 @@ fn main() {
         rustngo::mcp::run_stdio(&mut backend);
         return;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     app::main();
-    #[cfg(not(windows))]
-    eprintln!("RustNgo fonctionne uniquement sous Windows.");
+    #[cfg(not(any(windows, target_os = "linux")))]
+    eprintln!("RustNgo fonctionne sous Windows et Linux.");
 }

@@ -227,6 +227,111 @@ pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nHost<'l>(mut env: JNIE
     out(&mut env, &s)
 }
 
+// ------------------------------------------------------------------ mises à jour de l'appli
+
+/// Version plus récente que `current` publiée sur GitHub, avec son APK : {"version", "tag", "url",
+/// "digest", "shaUrl"} ; chaîne vide s'il n'y a rien de plus récent.
+fn update_info(json: &str, current: &str) -> String {
+    let Some(rel) = rustngo::update::parse_release_for(json, "RustNgo-android.apk") else { return String::new() };
+    let cur = rustngo::update::parse_version(current).unwrap_or((0, 0, 0));
+    if rel.version <= cur {
+        return String::new();
+    }
+    let (a, b, c) = rel.version;
+    serde_json::json!({"version": format!("{a}.{b}.{c}"), "tag": rel.tag, "url": rel.exe_url, "digest": rel.digest, "shaUrl": rel.sha_url}).to_string()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nUpdateInfo<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, json: JString<'l>, current: JString<'l>) -> jstring {
+    let (j, c) = (get(&mut env, &json), get(&mut env, &current));
+    let s = update_info(&j, &c);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nShaFromFile<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, text: JString<'l>) -> jstring {
+    let t = get(&mut env, &text);
+    let s = rustngo::update::sha_from_file(&t).unwrap_or_default();
+    out(&mut env, &s)
+}
+
+// ------------------------------------------------------------------ vols (même règles que sous Windows)
+
+/// Adresse de l'API Travelpayouts pour une recherche de la page Vols, ou « ERR:raison ».
+fn vols_api_url(path: &str, params: &str) -> String {
+    let p: serde_json::Value = serde_json::from_str(params).unwrap_or(serde_json::Value::Null);
+    match rustngo::flights::api_url(path, &p) {
+        Ok(u) => u,
+        Err(e) => format!("ERR:{e}"),
+    }
+}
+
+fn vols_requests(alerts: &str) -> String {
+    let a = rustngo::flights::sanitize_alerts(&serde_json::from_str(alerts).unwrap_or(serde_json::Value::Null));
+    serde_json::to_string(&rustngo::flights::alert_requests(&a)).unwrap_or_else(|_| "[]".into())
+}
+
+/// Applique les réponses des vérifications (« [[id, corps ou null], …] ») aux alertes.
+fn vols_apply(alerts: &str, results: &str, now: u64) -> String {
+    let mut a = rustngo::flights::sanitize_alerts(&serde_json::from_str(alerts).unwrap_or(serde_json::Value::Null));
+    let res: Vec<(String, Option<String>)> = serde_json::from_str(results).unwrap_or_default();
+    let msgs = rustngo::flights::apply_results(&mut a, &res, now);
+    let notice = rustngo::flights::notice(&msgs);
+    serde_json::json!({"alerts": a, "messages": msgs, "notice": notice}).to_string()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsApiUrl<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, path: JString<'l>, params: JString<'l>) -> jstring {
+    let (a, b) = (get(&mut env, &path), get(&mut env, &params));
+    let s = vols_api_url(&a, &b);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsValidToken<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, t: JString<'l>) -> jboolean {
+    let t = get(&mut env, &t);
+    if rustngo::flights::valid_token(&t) { JNI_TRUE } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsValidMarker<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, m: JString<'l>) -> jboolean {
+    let m = get(&mut env, &m);
+    if rustngo::flights::valid_marker(&m) { JNI_TRUE } else { JNI_FALSE }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsTokenCheckUrl<'l>(mut env: JNIEnv<'l>, _: JClass<'l>) -> jstring {
+    out(&mut env, &rustngo::flights::token_check_url())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsSanitize<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, alerts: JString<'l>) -> jstring {
+    let a = get(&mut env, &alerts);
+    let v = rustngo::flights::sanitize_alerts(&serde_json::from_str(&a).unwrap_or(serde_json::Value::Null));
+    let s = serde_json::to_string(&v).unwrap_or_else(|_| "[]".into());
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsRequests<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, alerts: JString<'l>) -> jstring {
+    let a = get(&mut env, &alerts);
+    let s = vols_requests(&a);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsApply<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, alerts: JString<'l>, results: JString<'l>, now: jni::sys::jlong) -> jstring {
+    let (a, r) = (get(&mut env, &alerts), get(&mut env, &results));
+    let s = vols_apply(&a, &r, now.max(0) as u64);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsSafeOpen<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, url: JString<'l>) -> jboolean {
+    let u = get(&mut env, &url);
+    if rustngo::flights::safe_open_url(&u) { JNI_TRUE } else { JNI_FALSE }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +354,21 @@ mod tests {
         // rapport encodé deux fois (tel que renvoyé par evaluateJavascript)
         let twice = serde_json::to_string(&r#"{"pwHttp":true}"#).unwrap();
         assert!(assess("http://forum.example/login", &twice).contains("Mot de passe"));
+    }
+
+    #[test]
+    fn mises_a_jour_et_vols() {
+        let rel = r#"{"tag_name":"v0.4.0","draft":false,"prerelease":false,"assets":[
+            {"name":"RustNgo-android.apk","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","browser_download_url":"https://github.com/A/R/releases/download/v0.4.0/RustNgo-android.apk"}]}"#;
+        let i: serde_json::Value = serde_json::from_str(&update_info(rel, "0.3.9")).unwrap();
+        assert_eq!(i["version"], "0.4.0");
+        assert!(i["url"].as_str().unwrap().ends_with(".apk"));
+        assert_eq!(update_info(rel, "0.4.0"), "");
+        assert_eq!(update_info(&rel.replace("RustNgo-android.apk\"", "autre.apk\""), "0.1.0"), "");
+        assert!(vols_api_url("prices_for_dates", r#"{"origin":"PAR","destination":"BCN","currency":"eur"}"#).starts_with("https://api.travelpayouts.com/"));
+        assert!(vols_api_url("../secret", "{}").starts_with("ERR:"));
+        assert_eq!(vols_requests("[]"), "[]");
+        let r: serde_json::Value = serde_json::from_str(&vols_apply("[]", "[]", 1)).unwrap();
+        assert!(r["alerts"].as_array().unwrap().is_empty() && r["notice"].is_null());
     }
 }

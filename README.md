@@ -6,7 +6,7 @@
 
 **Le navigateur léger qui fait le ménage.** RustNgo est un navigateur gratuit et open source pour Windows, écrit en Rust. Il bloque les pubs et les pisteurs, traduit les scans (manhwa, manga, manhua) et les sous-titres en français, passe un onglet en navigation privée d'un raccourci, nettoie le PC et prévient quand un site montre des signes de faille.
 
-Site : <https://ardiiigamer.github.io/RustNgo/> · Téléchargement : [dernière version](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip)
+Site : <https://ardiiigamer.github.io/RustNgo/> · Téléchargement : [Windows](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip) · [Linux](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-x86_64.tar.gz) · [Android](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk)
 
 *English: RustNgo is a lightweight, open-source Windows browser written in Rust on top of Microsoft Edge WebView2, with a built-in ad and tracker blocker, French translation of comic scans and video subtitles (online or with an offline on-device translator), same-tab private browsing, a PC cleaner and passive website security warnings. The interface is in French.*
 
@@ -39,11 +39,19 @@ Configuration requise : Windows 10 ou 11 (64 bits) avec le [runtime WebView2](ht
 
 Chaque version publiée est accompagnée de son empreinte SHA-256 (`.sha256`) pour vérifier le téléchargement.
 
+### Linux
+
+1. Installez WebKitGTK 4.1 si besoin : `sudo apt install libwebkit2gtk-4.1-0` (Ubuntu 22.04+, Debian 12+, Mint 21+), `sudo dnf install webkit2gtk4.1` (Fedora) ou `sudo pacman -S webkit2gtk-4.1` (Arch).
+2. Téléchargez [`RustNgo-linux-x86_64.tar.gz`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-x86_64.tar.gz) et extrayez-le.
+3. Lancez `./installer.sh` dans le dossier : RustNgo est copié dans `~/.local/share/RustNgo/app` et ajouté au menu des applications.
+
+La version Linux reprend le code de la version Windows (onglets, groupes, panneaux, historique, favoris, téléchargements, vols, traduction des pages, accès Claude) avec le moteur WebKitGTK. Le blocage passe par le filtre réseau local de RustNgo et le masquage des emplacements ; la traduction des scans et les outils propres à Windows n'y sont pas encore.
+
 ### Android (version de test)
 
-Téléchargez [`RustNgo-android.apk`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk) sur le téléphone, ouvrez-le et autorisez l'installation depuis cette source quand Android le demande. Android 7 ou plus récent.
+Téléchargez [`RustNgo-android.apk`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk) sur le téléphone, ouvrez-le et autorisez l'installation depuis cette source quand Android le demande. Android 7 ou plus récent. Ensuite, l'appli vérifie elle-même les nouvelles versions sur GitHub (empreinte SHA-256 contrôlée, installation confirmée par Android).
 
-La version Android reprend le même cœur que la version Windows (bloqueur, anti-pop-up, alerte de sécurité) avec une interface pensée pour le téléphone : barre d'adresse en bas, onglets, navigation privée dans le même onglet (Android System WebView récent requis), favoris, historique, téléchargements, vidéo en plein écran, navigateur par défaut. Le nettoyage du PC et l'assistant Claude restent propres à Windows.
+La version Android reprend le même cœur que la version Windows (bloqueur, anti-pop-up, alerte de sécurité) avec une interface pensée pour le téléphone : barre d'adresse en bas avec suggestions, onglets, navigation privée dans le même onglet (Android System WebView récent requis), favoris, historique, téléchargements, vidéo en plein écran, prix des vols, navigateur par défaut. Le nettoyage du PC et l'assistant Claude restent propres à Windows.
 
 ## Raccourcis
 
@@ -81,6 +89,13 @@ cargo test --lib                       # tests (multiplateformes)
 
 Les fichiers produits sont dans `target/x86_64-pc-windows-gnu/release/`.
 
+Pour Linux (bibliothèques de développement WebKitGTK 4.1) :
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev   # Debian / Ubuntu
+cargo build --release                                                  # target/release/RustNgo
+```
+
 Le traducteur hors ligne est un programme à part :
 
 ```sh
@@ -117,7 +132,8 @@ Publier une version : sur la page « Releases », créez une version avec une é
 | `src/players.rs` | Règles par lecteur vidéo intégré |
 | `assets/perf.js` | Vidéos légères (formats décodés par la carte graphique), préchargement des liens |
 | `examples/` | Outils d'étude et de mesure (rejouer des pages de scans, banc d'essai) |
-| `src/app/` | Fenêtre, onglets, WebView2, filtre réseau local (Windows) |
+| `src/app/` | Fenêtre, onglets, filtre réseau local ; `wv2.rs`/`sys.rs` (Windows, WebView2) et `wk.rs`/`sys_linux.rs` (Linux, WebKitGTK) |
+| `packaging/linux/` | Installation sous Linux (`installer.sh`, lisez-moi) |
 | `ui/` | Barre d'outils, suggestions, panneaux, pages Nouvel onglet et Nouveautés (HTML) |
 | `android/` | Appli Android : Kotlin (`app/`) et pont JNI vers le cœur Rust (`rust/`) |
 | `docs/` | Site web (GitHub Pages) |
@@ -127,7 +143,6 @@ Publier une version : sur la page « Releases », créez une version avec une é
 - Bibliothèque des séries suivies, avec signal de nouveau chapitre
 - Mode lecture (défilement automatique, chapitre suivant enchaîné)
 - Synchronisation PC et Android par le réseau local, sans service en ligne
-- Version Linux (WebKitGTK)
 - Mode compact et écran partagé
 
 ## Contribuer

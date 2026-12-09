@@ -1,8 +1,8 @@
 [package]
 name = "rustngo"
-version = "0.3.8"
+version = "0.4.0"
 edition = "2021"
-description = "RustNgo - navigateur léger pour Windows (WebView2) avec bloqueur, nettoyage et accès Claude sécurisé"
+description = "RustNgo - navigateur léger pour Windows (WebView2) et Linux (WebKitGTK) avec bloqueur et accès Claude sécurisé"
 license = "MIT"
 authors = ["Ardiiigamer"]
 repository = "https://github.com/Ardiiigamer/RustNgo"
@@ -29,9 +29,19 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 regex = "1.13"
 sha2 = "0.11"
 
-[target.'cfg(windows)'.dependencies]
+# Fenêtre et vues web : WebView2 sous Windows, WebKitGTK sous Linux
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 wry = { version = "0.58.2", features = ["devtools"] }
 tao = "0.38.0"
+
+# Linux : bibliothèques déjà utilisées par wry (mêmes versions), pour les fonctions propres à WebKitGTK
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
+soup3 = "0.9"
+javascriptcore = { package = "javascriptcore-rs", version = "2" }
+
+[target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
 windows-future = "0.3.2"

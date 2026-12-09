@@ -246,6 +246,9 @@ pub fn env_dir(var: &str, fallback: &str) -> std::path::PathBuf {
 /// Mise à jour en place : si « RustNgo.new.exe » est présent à côté du programme, on l'installe
 /// et on relance. Renvoie vrai si le processus actuel doit s'arrêter.
 /// Marqueur de version lisible dans le fichier .exe (sert à comparer deux versions sur le disque).
+/// Nom du programme téléchargé, en attente d'installation (à côté de RustNgo.exe).
+pub const NEW_EXE: &str = "RustNgo.new.exe";
+
 pub static VERSION_MARK: &str = concat!("RUSTNGO-VERSION=", env!("CARGO_PKG_VERSION"), ";");
 
 fn parse_version(v: &str) -> (u32, u32, u32) {

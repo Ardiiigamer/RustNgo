@@ -21,4 +21,18 @@ object Core {
     @JvmStatic external fun nAssess(url: String, report: String): String
     @JvmStatic external fun nToUrl(input: String, search: String): String
     @JvmStatic external fun nHost(url: String): String
+
+    // mises à jour de l'appli (versions GitHub)
+    @JvmStatic external fun nUpdateInfo(json: String, current: String): String
+    @JvmStatic external fun nShaFromFile(text: String): String
+
+    // page Vols : mêmes vérifications que sous Windows
+    @JvmStatic external fun nVolsApiUrl(path: String, params: String): String
+    @JvmStatic external fun nVolsValidToken(token: String): Boolean
+    @JvmStatic external fun nVolsValidMarker(marker: String): Boolean
+    @JvmStatic external fun nVolsTokenCheckUrl(): String
+    @JvmStatic external fun nVolsSanitize(alerts: String): String
+    @JvmStatic external fun nVolsRequests(alerts: String): String
+    @JvmStatic external fun nVolsApply(alerts: String, results: String, now: Long): String
+    @JvmStatic external fun nVolsSafeOpen(url: String): Boolean
 }

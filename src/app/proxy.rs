@@ -155,7 +155,8 @@ pub fn start(state: Arc<ProxyState>) -> std::io::Result<u16> {
         for conn in listener.incoming() {
             let Ok(client) = conn else { continue };
             let st = state.clone();
-            let _ = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
+            // 512 Ko : la première vérification d'un domaine peut compiler une expression régulière (récursive)
+            let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || {
                 st.connections.fetch_add(1, Ordering::Relaxed);
                 let _ = handle(client, &st);
             });

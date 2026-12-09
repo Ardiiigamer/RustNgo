@@ -13,6 +13,11 @@ val keyProps = Properties().apply {
 }
 fun key(name: String): String? = (keyProps.getProperty(name) ?: System.getenv("RUSTNGO_" + name.uppercase()))?.takeIf { it.isNotBlank() }
 
+// Numéro de version unique pour Windows, Linux et Android : celui de Cargo.toml.
+val appVersion: String = Regex("^version\\s*=\\s*\"([0-9.]+)\"", RegexOption.MULTILINE)
+    .find(rootProject.file("../Cargo.toml").readText())?.groupValues?.get(1) ?: "0.0.0"
+val appVersionCode: Int = appVersion.split('.').map { it.toIntOrNull() ?: 0 }.let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
+
 android {
     namespace = "com.ardiiigamer.rustngo"
     compileSdk = 36
@@ -21,8 +26,9 @@ android {
         applicationId = "com.ardiiigamer.rustngo"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        // même numéro que la version publiée sur GitHub (Cargo.toml) : les mises à jour comparent les deux
+        versionCode = appVersionCode
+        versionName = appVersion
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 

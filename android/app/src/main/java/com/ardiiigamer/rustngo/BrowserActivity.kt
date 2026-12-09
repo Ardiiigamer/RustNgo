@@ -55,6 +55,11 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
+import android.widget.ArrayAdapter
+import android.widget.ListPopupWindow
+import android.text.Editable
+import android.text.TextWatcher
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
@@ -83,6 +88,9 @@ class Tab(val id: Int, var url: String, var private: Boolean) {
     var loading = false
     var desktop = false
     var fromPopup = false
+    /** page Vols : canal de réponse vers la page, et écoute posée sur la vue */
+    var volsReply: JavaScriptReplyProxy? = null
+    var volsListener = false
 }
 
 class BrowserActivity : Activity() {
@@ -99,6 +107,11 @@ class BrowserActivity : Activity() {
 
     private lateinit var settings: Settings
     private lateinit var store: Store
+    private lateinit var vols: VolsStore
+    private var volsNonce = ""
+    private var volsChecking = false
+    private var suggestPopup: ListPopupWindow? = null
+    private var suggestions: List<Entry> = emptyList()
     private val tabs = mutableListOf<Tab>()
     private var active = 0
     private var nextId = 1
@@ -133,6 +146,7 @@ class BrowserActivity : Activity() {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
         store = Store(this)
+        vols = VolsStore(this)
         setContentView(R.layout.activity_browser)
         root = findViewById(R.id.root)
         mainBox = findViewById(R.id.main)
@@ -179,6 +193,18 @@ class BrowserActivity : Activity() {
         current()?.webView?.onResume()
         refreshEarlyScripts()
         refreshUi()
+        maybeCheckUpdate()
+        if (!volsChecking && vols.due(System.currentTimeMillis())) startVolsCheck(null, 0)
+    }
+
+    /** Une fois par jour au plus : nouvelle version de RustNgo publiée sur GitHub ? */
+    private fun maybeCheckUpdate() {
+        val now = System.currentTimeMillis()
+        if (!settings.autoUpdate || now - settings.lastUpdateCheck < 24 * 3600 * 1000L) return
+        settings.lastUpdateCheck = now
+        Updater.check(this) { info, _ ->
+            if (info != null && info.optString("version") != settings.skippedVersion && !isFinishing) Updater.offer(this, info, settings)
+        }
     }
 
     override fun onPause() {
@@ -317,15 +343,23 @@ class BrowserActivity : Activity() {
         if (url == VOLS) {
             t.url = VOLS
             t.top = ""
+            if (!t.volsListener && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                WebViewCompat.addWebMessageListener(wv, "RustNgoVols", setOf("*")) { _, message, _, isMainFrame, reply ->
+                    if (isMainFrame) onVolsMessage(t, message.data ?: "", reply)
+                }
+                t.volsListener = true
+            }
             wv.loadDataWithBaseURL("about:blank", volsHtml(), "text/html", "utf-8", null)
             return
         }
+        stopVolsListener(t)
         t.url = url
         prepareScriptlets(t, url)
         wv.loadUrl(url)
     }
 
     private fun navigate(input: String) {
+        suggestPopup?.dismiss()
         val text = input.trim()
         if (text.isEmpty()) return
         val url = Core.nToUrl(text, settings.searchEngine)
@@ -499,6 +533,7 @@ class BrowserActivity : Activity() {
     }
 
     private fun pageStarted(t: Tab, url: String) {
+        if (url != "about:blank") stopVolsListener(t)
         if (url.startsWith("http")) {
             t.url = url
             t.top = url
@@ -709,7 +744,19 @@ class BrowserActivity : Activity() {
                 true
             } else false
         }
-        address.setOnFocusChangeListener { _, has -> if (!has) refreshUi() }
+        address.setOnFocusChangeListener { _, has ->
+            if (!has) {
+                suggestPopup?.dismiss()
+                refreshUi()
+            }
+        }
+        address.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (address.hasFocus()) showSuggestions(s?.toString() ?: "")
+            }
+        })
         findViewById<View>(R.id.btnTabs).setOnClickListener { showTabs() }
         findViewById<View>(R.id.btnTabs).setOnLongClickListener { openTab(NEWTAB, false, true); true }
         findViewById<View>(R.id.btnMenu).setOnClickListener { showMenu(it) }
@@ -727,6 +774,38 @@ class BrowserActivity : Activity() {
             current()?.secDismissed = true
             refreshUi()
         }
+    }
+
+    /** Favoris et pages déjà visitées qui correspondent à ce qui est tapé. */
+    private fun showSuggestions(text: String) {
+        suggestions = store.suggest(text, 6)
+        if (suggestions.isEmpty()) {
+            suggestPopup?.dismiss()
+            return
+        }
+        val popup = suggestPopup ?: ListPopupWindow(this).also { p ->
+            p.anchorView = bar
+            p.isModal = false
+            p.inputMethodMode = ListPopupWindow.INPUT_METHOD_NEEDED
+            p.setOnItemClickListener { _, _, pos, _ ->
+                val e = suggestions.getOrNull(pos) ?: return@setOnItemClickListener
+                p.dismiss()
+                navigate(e.url)
+            }
+            suggestPopup = p
+        }
+        val labels = suggestions.map { e -> (if (store.isBookmarked(e.url)) "★ " else "") + e.title.ifBlank { e.url } + "\n" + e.url.removePrefix("https://").removePrefix("www.") }
+        popup.setAdapter(object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val v = super.getView(position, convertView, parent) as TextView
+                v.maxLines = 2
+                v.ellipsize = TextUtils.TruncateAt.END
+                v.textSize = 14f
+                return v
+            }
+        })
+        popup.width = bar.width
+        if (!popup.isShowing) popup.show()
     }
 
     private fun setupBack() {
@@ -1165,10 +1244,126 @@ class BrowserActivity : Activity() {
         return try {
             val page = assets.open("vols.html").bufferedReader().use { it.readText() }
             val airports = assets.open("airports.json").bufferedReader().use { it.readText() }.replace("</", "<\\/")
-            page.replace("__AIRPORTS__", airports)
+            val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+            volsNonce = bytes.joinToString("") { "%02x".format(it) }
+            page.replace("__NONCE__", volsNonce).replace("__AIRPORTS__", airports)
         } catch (_: Exception) {
             "<html><body style='font-family:sans-serif;padding:24px'><h2>Vols pas chers</h2><p>Page indisponible.</p></body></html>"
         }
+    }
+
+    // ------------------------------------------------------------------ page Vols (prix Travelpayouts)
+
+    private fun stopVolsListener(t: Tab) {
+        if (!t.volsListener) return
+        t.volsListener = false
+        t.volsReply = null
+        t.webView?.let { wv ->
+            try {
+                WebViewCompat.removeWebMessageListener(wv, "RustNgoVols")
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun volsSend(t: Tab, o: JSONObject) {
+        if (t.url != VOLS) return
+        try {
+            t.volsReply?.postMessage(o.toString())
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Message de la page Vols : accepté seulement depuis cette page, avec le jeton de la session. */
+    private fun onVolsMessage(t: Tab, msg: String, reply: JavaScriptReplyProxy) {
+        if (t.url != VOLS || msg.length > 64 * 1024) return
+        val m = try { JSONObject(msg) } catch (_: Exception) { return }
+        if (volsNonce.isEmpty() || m.optString("n") != volsNonce) return
+        t.volsReply = reply
+        val rid = m.optLong("id")
+        fun ok() = JSONObject().put("id", rid).put("ok", true)
+        fun err(e: String) = JSONObject().put("id", rid).put("ok", false).put("error", e)
+        when (m.optString("op")) {
+            "config" -> volsSend(t, ok().put("config", vols.public()))
+            "setToken" -> {
+                val token = m.optString("token").trim()
+                val marker = m.optString("marker").trim()
+                if (!Core.nVolsValidToken(token)) return volsSend(t, err("Cette clé n'a pas le bon format : une suite de lettres et de chiffres (32 en général), copiée depuis Travelpayouts."))
+                if (!Core.nVolsValidMarker(marker)) return volsSend(t, err("L'identifiant partenaire ne contient que des chiffres."))
+                Thread {
+                    val r = Net.get(Core.nVolsTokenCheckUrl(), mapOf("X-Access-Token" to token))
+                    ui.post {
+                        if (r.status == 401 || r.status == 403) {
+                            volsSend(t, err("Travelpayouts refuse cette clé. Recopiez-la depuis votre profil (onglet « API token »)."))
+                        } else {
+                            vols.setToken(token)
+                            vols.marker = marker
+                            val warn: Any = if (r.status == 0) "Clé enregistrée, mais pas encore vérifiée : la connexion à Travelpayouts a échoué." else JSONObject.NULL
+                            volsSend(t, ok().put("warning", warn).put("config", vols.public()))
+                        }
+                    }
+                }.start()
+            }
+            "forgetToken" -> {
+                vols.setToken("")
+                volsSend(t, ok().put("config", vols.public()))
+            }
+            "api" -> {
+                val token = vols.token
+                if (token.isEmpty()) return volsSend(t, err("notoken"))
+                val url = Core.nVolsApiUrl(m.optString("path"), (m.optJSONObject("params") ?: JSONObject()).toString())
+                if (url.startsWith("ERR:")) return volsSend(t, err(url.substring(4)))
+                Thread {
+                    val r = Net.get(url, mapOf("X-Access-Token" to token))
+                    ui.post {
+                        val o = JSONObject().put("id", rid).put("ok", r.status == 200).put("status", r.status)
+                        if (r.error != null) o.put("error", r.error) else o.put("body", r.body)
+                        volsSend(t, o)
+                    }
+                }.start()
+            }
+            "saveAlerts" -> {
+                vols.alerts = Core.nVolsSanitize((m.optJSONArray("alerts") ?: JSONArray()).toString())
+                volsSend(t, ok().put("config", vols.public()))
+            }
+            "checkAlerts" -> {
+                if (volsChecking || vols.alertCount() == 0 || vols.token.isEmpty()) return volsSend(t, ok().put("config", vols.public()).put("messages", JSONArray()))
+                startVolsCheck(t, rid)
+            }
+            "open" -> {
+                val url = m.optString("url")
+                if (Core.nVolsSafeOpen(url)) openTab(url, t.private, true)
+            }
+        }
+    }
+
+    /** Vérifie les alertes de prix (toutes les 6 heures au retour dans l'appli, ou à la demande). */
+    private fun startVolsCheck(replyTab: Tab?, rid: Long) {
+        val reqs = try { JSONArray(Core.nVolsRequests(vols.alerts)) } catch (_: Exception) { JSONArray() }
+        if (reqs.length() == 0 || vols.token.isEmpty()) return
+        volsChecking = true
+        val token = vols.token
+        Thread {
+            val results = JSONArray()
+            for (i in 0 until reqs.length()) {
+                val pair = reqs.optJSONArray(i) ?: continue
+                val r = Net.get(pair.optString(1), mapOf("X-Access-Token" to token))
+                results.put(JSONArray().put(pair.optString(0)).put(if (r.status == 200) r.body else JSONObject.NULL))
+            }
+            ui.post {
+                volsChecking = false
+                val now = System.currentTimeMillis()
+                val res = try { JSONObject(Core.nVolsApply(vols.alerts, results.toString(), now)) } catch (_: Exception) { return@post }
+                vols.alerts = (res.optJSONArray("alerts") ?: JSONArray()).toString()
+                vols.checked = now
+                val msgs = res.optJSONArray("messages") ?: JSONArray()
+                val onPage = current()?.url == VOLS
+                if (!res.isNull("notice") && !onPage) Toast.makeText(this, res.optString("notice"), Toast.LENGTH_LONG).show()
+                val ev = JSONObject().put("event", "alerts").put("config", vols.public()).put("messages", msgs)
+                for (o in tabs) if (o.url == VOLS) volsSend(o, ev)
+                if (replyTab != null) volsSend(replyTab, JSONObject().put("id", rid).put("ok", true).put("config", vols.public()).put("messages", msgs))
+            }
+        }.start()
     }
 
     // ------------------------------------------------------------------ utilitaires

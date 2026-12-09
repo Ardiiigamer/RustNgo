@@ -28,6 +28,8 @@ body.vtabs #top{display:none}
 #rsz i{display:block;height:4px;cursor:n-resize;flex:1}
 #rsz i[data-rsz=nw]{flex:0 0 8px;cursor:nw-resize}
 #rsz i[data-rsz=ne]{flex:0 0 8px;cursor:ne-resize}
+/* Linux : barre de titre du bureau, pas de boutons de fenêtre dans la barre d'onglets */
+body.native .caps,body.native #rsz{display:none}
 body.maxi #rsz,body.side #rsz{display:none}
 .tab{flex:0 1 220px;min-width:42px;height:30px;display:flex;align-items:center;gap:7px;padding:0 6px 0 10px;border-radius:9px 9px 0 0;background:transparent;color:var(--muted);cursor:default;position:relative;transition:background .12s}
 .tab:hover{background:var(--tabh)}
@@ -214,6 +216,7 @@ function render() {
   $('scans').title = S.scans ? 'Arrêter la traduction des scans' : 'Traduire les scans (manhwa, manga, manhua)';
   document.body.classList.toggle('vtabs', !!S.vertical && !SIDE);
   document.body.classList.toggle('maxi', !!S.maximized);
+  document.body.classList.toggle('native', !!S.nativeFrame);
   for (const b of document.querySelectorAll('[data-cap="max"]')) b.title = S.maximized ? 'Niveau inférieur' : 'Agrandir';
   const groups = new Map((S.groups || []).map((g) => [g.id, g]));
   const tabHtml = (t) => {

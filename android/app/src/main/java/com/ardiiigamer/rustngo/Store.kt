@@ -39,6 +39,15 @@ class Settings(ctx: Context) {
     var listsStatus: String
         get() = p.getString("lists_status", "") ?: ""
         set(v) = p.edit().putString("lists_status", v).apply()
+    var autoUpdate: Boolean
+        get() = p.getBoolean("auto_update", true)
+        set(v) = p.edit().putBoolean("auto_update", v).apply()
+    var lastUpdateCheck: Long
+        get() = p.getLong("last_update_check", 0)
+        set(v) = p.edit().putLong("last_update_check", v).apply()
+    var skippedVersion: String
+        get() = p.getString("skipped_version", "") ?: ""
+        set(v) = p.edit().putString("skipped_version", v).apply()
 
     fun siteAllowed(host: String): Boolean = allowlist.any { host == it || host.endsWith(".$it") }
 
@@ -115,6 +124,24 @@ class Store(ctx: Context) {
     fun removeHistory(e: Entry) {
         history.remove(e)
         save(histFile, history)
+    }
+
+    /** Propositions pour la barre d'adresse : favoris d'abord, puis historique récent (sans doublon). */
+    fun suggest(text: String, n: Int): List<Entry> {
+        val q = text.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        val out = ArrayList<Entry>()
+        fun take(list: List<Entry>) {
+            for (e in list) {
+                if (out.size >= n) return
+                val bare = e.url.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+                if ((bare.lowercase().startsWith(q) || e.url.lowercase().contains(q) || e.title.lowercase().contains(q)) && seen.add(e.url)) out.add(e)
+            }
+        }
+        take(bookmarks)
+        take(history.asReversed())
+        return out
     }
 
     fun isBookmarked(url: String) = bookmarks.any { it.url == url }

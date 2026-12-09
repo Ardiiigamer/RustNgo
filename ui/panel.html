@@ -135,6 +135,9 @@ pre{background:var(--field);padding:10px;border-radius:8px;white-space:pre-wrap;
 <header><h1 id="title"></h1><button class="x" id="close" title="Fermer (Échap)">✕</button></header>
 <main id="main"></main>
 <script>
+/** RustNgo pour Linux (WebKitGTK) : pas d'outils propres à Windows. */
+const LINUX = /Linux|X11/.test(navigator.userAgent) && !/Windows/.test(navigator.userAgent);
+
 'use strict';
 window.addEventListener('error', (e) => { try { window.ipc.postMessage(JSON.stringify({ t: 'jsError', m: String(e.message) + ' @' + e.lineno })); } catch (x) {} });
 const $ = (id) => document.getElementById(id);
@@ -418,7 +421,7 @@ const SCHEMA = [
   ['Apparence', [
     ['accent', 'accent', 'Couleur de l’interface'],
     ['newtab_bg', 'newtab', 'Fond de la page Nouvel onglet'],
-    ['dark_mode', 'select', 'Mode sombre des sites', [['off', 'Non'], ['auto', 'Comme Windows'], ['on', 'Toujours']]],
+    ['dark_mode', 'select', 'Mode sombre des sites', [['off', 'Non'], ['auto', LINUX ? 'Comme le système' : 'Comme Windows'], ['on', 'Toujours']]],
     ['', 'note', 'Les sites qui ont leur propre thème sombre le prennent ; les autres sont assombris (images et vidéos gardent leurs couleurs). Un site en particulier : panneau du bouclier, ou Alt+Maj+D.'],
   ]],
   ['Système', [
@@ -467,9 +470,9 @@ const SCHEMA = [
 const defaultBrowserCard = () => {
   const d = D.defaultBrowser || {};
   if (d.isDefault) return '<div class="card"><b>RustNgo est ton navigateur par défaut.</b><p class="note">Les liens ouverts depuis tes autres applications s\'ouvrent ici, dans un nouvel onglet.</p></div>';
-  return `<div class="card"><b>Navigateur par défaut</b><p class="note">Ouvre dans RustNgo les liens cliqués dans tes mails, documents et autres applications. Windows te demandera de confirmer : choisis RustNgo dans la page qui s'ouvre${d.registered ? '' : ' (pour « Navigateur web », ou pour « http » et « https »)'}.</p><div class="row"><button class="primary" id="makeDefault">Faire de RustNgo mon navigateur par défaut</button></div></div>`;
+  return `<div class="card"><b>Navigateur par défaut</b><p class="note">${LINUX ? 'Ouvre dans RustNgo les liens cliqués dans tes mails, documents et autres applications. RustNgo est aussi ajouté au menu des applications.' : `Ouvre dans RustNgo les liens cliqués dans tes mails, documents et autres applications. Windows te demandera de confirmer : choisis RustNgo dans la page qui s'ouvre${d.registered ? '' : ' (pour « Navigateur web », ou pour « http » et « https »)'}.`}</p><div class="row"><button class="primary" id="makeDefault">Faire de RustNgo mon navigateur par défaut</button></div></div>`;
 };
-const bindDefault = () => { const b = $('makeDefault'); if (b) b.onclick = () => { b.disabled = true; b.textContent = 'Ouverture des paramètres Windows…'; send({ t: 'makeDefault' }); }; };
+const bindDefault = () => { const b = $('makeDefault'); if (b) b.onclick = () => { b.disabled = true; b.textContent = LINUX ? 'Réglage en cours…' : 'Ouverture des paramètres Windows…'; send({ t: 'makeDefault' }); }; };
 
 R.settings = (first) => {
   const s = D.settings;
@@ -697,7 +700,7 @@ window.RS = (first) => {
   const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
   let h = `<div class="card"><div>Mémoire vive : <b>${size(ramUsed)}</b> utilisés sur ${size(s.ram.total)} (${s.ram.load} %)</div>
     <div class="meter ${s.ram.load > 80 ? 'hot' : ''}"><i style="width:${s.ram.load}%"></i></div>
-    <div style="margin-top:8px">Disque C: : <b>${size(s.disk.free)}</b> libres sur ${size(s.disk.total)}</div>
+    <div style="margin-top:8px">${LINUX ? 'Disque' : 'Disque C:'} : <b>${size(s.disk.free)}</b> libres sur ${size(s.disk.total)}</div>
     <div class="meter ${pct(diskUsed, s.disk.total) > 90 ? 'hot' : ''}"><i style="width:${pct(diskUsed, s.disk.total)}%"></i></div></div>
     <div class="tabs"><button data-st="clean" class="${SYSTAB === 'clean' ? 'on' : ''}">Nettoyage</button><button data-st="startup" class="${SYSTAB === 'startup' ? 'on' : ''}">Démarrage</button><button data-st="optim" class="${SYSTAB === 'optim' ? 'on' : ''}">Optimisation</button></div>`;
   if (s.message) h += `<p class="note">${esc(s.message)}</p>`;
@@ -715,27 +718,27 @@ window.RS = (first) => {
           <span><b>${esc(c.label)}</b>${c.admin ? '<span class="admin">admin</span>' : ''}<br><span class="note">${esc(c.desc)}</span></span><span class="sz">${size(c.bytes)}</span></label>`;
       }
       h += `</div><div class="row"><button class="primary" id="clean" ${s.busy || total === 0 ? 'disabled' : ''}>${s.busy === 'clean' ? 'Nettoyage…' : 'Nettoyer ' + size(total)}</button><button id="scan" ${s.busy ? 'disabled' : ''}>Réanalyser</button></div>
-        <p class="note">Les éléments « admin » ouvrent une fenêtre d'autorisation de Windows. Les fichiers en cours d'utilisation sont ignorés.</p>`;
+        <p class="note">${LINUX ? 'Les fichiers en cours d\'utilisation sont ignorés.' : 'Les éléments « admin » ouvrent une fenêtre d\'autorisation de Windows. Les fichiers en cours d\'utilisation sont ignorés.'}</p>`;
     }
-    h += `<div class="card"><b>Outils Windows</b><div class="row"><button data-a="sysOpen" data-v="storage">Assistant de stockage</button><button data-a="sysOpen" data-v="cleanmgr">Nettoyage de disque</button><button data-a="sysOpen" data-v="apps">Désinstaller des applis</button></div></div>`;
+    if (!LINUX) h += `<div class="card"><b>Outils Windows</b><div class="row"><button data-a="sysOpen" data-v="storage">Assistant de stockage</button><button data-a="sysOpen" data-v="cleanmgr">Nettoyage de disque</button><button data-a="sysOpen" data-v="apps">Désinstaller des applis</button></div></div>`;
   } else if (SYSTAB === 'startup') {
-    h += `<p class="note">Moins de programmes au démarrage = un PC qui démarre plus vite. Désactiver ne supprime rien : tu peux réactiver à tout moment (comme dans le Gestionnaire des tâches).</p><div class="card">`;
+    h += `<p class="note">Moins de programmes au démarrage = un PC qui démarre plus vite. Désactiver ne supprime rien : tu peux réactiver à tout moment${LINUX ? '' : ' (comme dans le Gestionnaire des tâches)'}.</p><div class="card">`;
     if (!s.startup.length) h += '<div class="empty">Aucun programme au démarrage.</div>';
     for (const it of s.startup) {
       h += `<div class="switch"><div class="lbl"><b>${esc(it.name)}</b>${it.admin ? '<span class="admin">admin</span>' : ''}<small>${esc(it.source_label)} · ${esc(it.command.slice(0, 90))}</small></div>
         <label class="tg"><input type="checkbox" data-src="${esc(it.source)}" data-name="${esc(it.name)}" ${it.enabled ? 'checked' : ''} ${s.busy ? 'disabled' : ''}><i></i></label></div>`;
     }
-    h += `</div><div class="row"><button data-a="sysOpen" data-v="taskmgr">Gestionnaire des tâches</button></div>`;
+    h += LINUX ? '</div>' : `</div><div class="row"><button data-a="sysOpen" data-v="taskmgr">Gestionnaire des tâches</button></div>`;
   } else {
-    h += `<div class="card"><div class="field"><span>Mode d'alimentation</span><select id="power">${s.power.plans.map(([g, n]) => `<option value="${esc(g)}" ${g === s.power.active ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+    if (!LINUX) h += `<div class="card"><div class="field"><span>Mode d'alimentation</span><select id="power">${s.power.plans.map(([g, n]) => `<option value="${esc(g)}" ${g === s.power.active ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
       <p class="note">« Performances élevées » rend le PC plus réactif mais vide la batterie plus vite : à garder pour quand il est branché.</p>
       <div class="switch"><div class="lbl">Réduire les animations et la transparence<small>Windows paraît plus vif sur les petites configurations.</small></div><label class="tg"><input type="checkbox" id="lean" ${s.lean ? 'checked' : ''}><i></i></label></div>
       <div class="switch"><div class="lbl">Mode Jeu de Windows<small>Donne la priorité au jeu en cours.</small></div><label class="tg"><input type="checkbox" id="game" ${s.gameMode ? 'checked' : ''}><i></i></label></div></div>
       <div class="card"><b>Point de restauration</b><p class="note">Une sauvegarde de Windows pour revenir en arrière si un réglage pose problème. Fenêtre administrateur.</p>
-      <div class="row"><button id="restore" ${s.busy ? 'disabled' : ''}>${s.busy === 'restore' ? 'Création…' : 'Créer un point de restauration'}</button></div></div>
-      <div class="card"><b>Ce qui utilise la mémoire</b>`;
+      <div class="row"><button id="restore" ${s.busy ? 'disabled' : ''}>${s.busy === 'restore' ? 'Création…' : 'Créer un point de restauration'}</button></div></div>`;
+    h += `<div class="card"><b>Ce qui utilise la mémoire</b>`;
     for (const [n, b, c] of s.procs) h += `<div class="cat"><span>${esc(n)}${c > 1 ? ` <span class="note">×${c}</span>` : ''}</span><span class="sz">${size(b)}</span></div>`;
-    h += `<div class="row"><button data-a="sysRefresh">Actualiser</button><button data-a="sysOpen" data-v="taskmgr">Gestionnaire des tâches</button></div></div>`;
+    h += `<div class="row"><button data-a="sysRefresh">Actualiser</button>${LINUX ? '' : '<button data-a="sysOpen" data-v="taskmgr">Gestionnaire des tâches</button>'}</div></div>`;
   }
   $('main').innerHTML = h;
   for (const b of document.querySelectorAll('[data-st]')) b.onclick = () => { SYSTAB = b.dataset.st; window.RS(false); };
@@ -756,12 +759,13 @@ window.RC = () => {
   let h = `<div class="card">${sw('c-on', 'Autoriser Claude à accéder à RustNgo', 'Désactivé par défaut. Claude ne voit jamais les onglets privés ni les champs mot de passe.', s.enabled)}
     <div class="field"><span>Ce que Claude peut faire</span><select id="c-mode" ${s.enabled ? '' : 'disabled'}><option value="read">Lire les pages seulement</option><option value="act">Lire et agir (ouvrir, cliquer, écrire) avec ta confirmation</option></select></div></div>`;
   if (s.enabled) {
-    h += `<div class="card"><b>Connexion à l'appli Claude pour Windows</b>`;
-    if (s.outdated) h += `<p class="note warn">RustNgo est déclaré dans l'appli Claude avec l'ancienne passerelle : mets la connexion à jour pour profiter des nouveaux outils (clic droit, touches).</p>`;
+    h += `<div class="card"><b>${LINUX ? 'Connexion à Claude (serveur MCP local)' : 'Connexion à l\'appli Claude pour Windows'}</b>`;
+    if (LINUX) h += `<p class="note">Déclare RustNgo comme serveur MCP dans ton client Claude (Claude Code, par exemple) avec la configuration ci-dessous.</p><div class="row"><button id="copy">Copier la configuration</button></div><pre id="snip">${esc(s.snippet)}</pre>`;
+    else if (s.outdated) h += `<p class="note warn">RustNgo est déclaré dans l'appli Claude avec l'ancienne passerelle : mets la connexion à jour pour profiter des nouveaux outils (clic droit, touches).</p>`;
     else h += s.configured ? `<p class="ok">✓ RustNgo est déclaré dans l'appli Claude.</p>` : `<p class="note">Un clic pour déclarer RustNgo dans l'appli Claude (une sauvegarde de sa configuration est faite avant).</p>`;
-    h += `<div class="row"><button class="${s.configured && !s.outdated ? '' : 'primary'}" data-a="claudeConfigure">${s.outdated ? 'Mettre à jour la connexion' : s.configured ? 'Reconfigurer' : 'Configurer automatiquement'}</button><button id="copy">Copier la configuration</button></div>`;
+    if (!LINUX) h += `<div class="row"><button class="${s.configured && !s.outdated ? '' : 'primary'}" data-a="claudeConfigure">${s.outdated ? 'Mettre à jour la connexion' : s.configured ? 'Reconfigurer' : 'Configurer automatiquement'}</button><button id="copy">Copier la configuration</button></div>`;
     if (s.configMsg) h += `<p class="note">${esc(s.configMsg)}</p>`;
-    h += `<details><summary class="note">Configuration manuelle</summary><p class="note">Appli Claude > Paramètres > Développeur > Modifier la configuration, puis ajoute :</p><pre id="snip">${esc(s.snippet)}</pre></details>`;
+    if (!LINUX) h += `<details><summary class="note">Configuration manuelle</summary><p class="note">Appli Claude > Paramètres > Développeur > Modifier la configuration, puis ajoute :</p><pre id="snip">${esc(s.snippet)}</pre></details>`;
     h += `<p class="note">${s.lastCall ? 'Dernière demande de Claude : ' + ago(s.lastCall) : 'Aucune demande de Claude pour le moment.'}</p></div>`;
   }
   h += `<div class="card"><b>Sites interdits à Claude</b><p class="note">Un par ligne. Les * sont acceptés (ex. *banque*).</p><textarea id="c-blocked" spellcheck="false">${esc(s.blocked.join('\n'))}</textarea></div>`;

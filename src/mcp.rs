@@ -4,6 +4,26 @@ use serde_json::{json, Value};
 
 pub const PIPE_NAME: &str = r"\\.\pipe\rustngo-claude";
 
+/// Linux : prise locale (dossier d'exécution privé de l'utilisateur) à la place du canal nommé de Windows.
+#[cfg(unix)]
+pub fn socket_path() -> std::path::PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).filter(|d| d.is_dir()).unwrap_or_else(config_dir);
+    dir.join("rustngo-claude.sock")
+}
+
+/// Dossier des réglages de RustNgo (%APPDATA%\RustNgo sous Windows, ~/.config/RustNgo sous Linux).
+pub fn config_dir() -> std::path::PathBuf {
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into());
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| ".".into());
+    base.join("RustNgo")
+}
+
 pub const INSTRUCTIONS: &str = "Outils pour piloter le navigateur RustNgo de l'utilisateur. \
 Commence par list_tabs puis read_page : la page est renvoyée en texte avec ses éléments interactifs numérotés [n]. \
 Utilise ces numéros avec click, right_click et type_text, et press_key pour une touche (Entrée, Échap…) ; \
@@ -57,7 +77,7 @@ pub fn key_events(key: &str, shift: bool) -> Option<[Value; 2]> {
 
 /// Fichier du jeton d'accès écrit par RustNgo (profil de l'utilisateur).
 pub fn token_path() -> Option<std::path::PathBuf> {
-    std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("RustNgo").join("claude-token.txt"))
+    Some(config_dir().join("claude-token.txt"))
 }
 
 const NOT_RUNNING: &str = "RustNgo n'est pas ouvert, ou l'accès Claude n'y est pas activé (bouton Claude de la barre d'outils).";
@@ -66,7 +86,25 @@ const NOT_RUNNING: &str = "RustNgo n'est pas ouvert, ou l'accès Claude n'y est 
 pub fn call_browser(tool: &str, args: &Value) -> Result<String, String> {
     use std::io::{BufRead, BufReader, Write};
     let token = token_path().and_then(|p| std::fs::read_to_string(p).ok()).ok_or(NOT_RUNNING)?;
+    #[cfg(unix)]
+    let pipe = {
+        let mut sock = None;
+        for _ in 0..50 {
+            match std::os::unix::net::UnixStream::connect(socket_path()) {
+                Ok(s) => {
+                    sock = Some(s);
+                    break;
+                }
+                // une autre requête est en cours : on patiente
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(100)),
+                Err(_) => return Err(NOT_RUNNING.into()),
+            }
+        }
+        sock
+    };
+    #[cfg(not(unix))]
     let mut pipe = None;
+    #[cfg(not(unix))]
     for _ in 0..50 {
         match std::fs::OpenOptions::new().read(true).write(true).open(PIPE_NAME) {
             Ok(f) => {

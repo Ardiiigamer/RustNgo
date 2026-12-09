@@ -10,12 +10,63 @@ use std::sync::{Arc, Mutex};
 
 use rustngo::scans::{self, Lang, Line, Memory};
 use serde_json::{json, Value};
+#[cfg(windows)]
 use windows::core::{Interface, HSTRING};
-use windows_future::IAsyncOperation;
+#[cfg(windows)]
 use windows::Globalization::Language;
+#[cfg(windows)]
 use windows::Graphics::Imaging::*;
+#[cfg(windows)]
 use windows::Media::Ocr::OcrEngine;
+#[cfg(windows)]
 use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+#[cfg(windows)]
+use windows_future::IAsyncOperation;
+
+/// Linux : pas de lecture de texte dans les images (OCR de Windows) ; la traduction des scans
+/// s'annonce indisponible, la traduction des textes et sous-titres fonctionne.
+#[cfg(not(windows))]
+#[derive(Clone)]
+pub struct OcrEngine;
+
+#[cfg(not(windows))]
+pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
+    let (w, h, px) = sys::decode_bgra(bytes).ok_or("format d'image non pris en charge")?;
+    if w < 16 || h < 16 || w * h > 60_000_000 {
+        return Err(format!("taille d'image inattendue ({w}×{h})"));
+    }
+    Ok(Decoded { w, h, px })
+}
+
+#[cfg(not(windows))]
+pub fn engine_for(_lang: Lang) -> Option<OcrEngine> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn available() -> Vec<Lang> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+pub fn install(_langs: &[Lang]) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn max_dim() -> usize {
+    2600
+}
+
+#[cfg(not(windows))]
+pub fn recognize(_engine: &OcrEngine, _img: &Decoded, _bands: &[Band]) -> Result<Vec<Line>, String> {
+    Err("lecture du texte des images indisponible sous Linux".into())
+}
+
+#[cfg(not(windows))]
+fn recognize_region(_engine: &OcrEngine, _img: &Decoded, _r: [usize; 4], _f: f32) -> Vec<Line> {
+    Vec::new()
+}
 
 use super::sys;
 
@@ -26,6 +77,7 @@ pub struct Decoded {
     pub px: Vec<u8>,
 }
 
+#[cfg(windows)]
 pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
     let e = |m: &'static str| move |x: windows::core::Error| format!("{m} ({})", x.message());
     let stream = InMemoryRandomAccessStream::new().map_err(e("flux"))?;
@@ -54,6 +106,7 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
 }
 
 /// Lecteur de texte de Windows pour une langue (None si la langue n'est pas installée).
+#[cfg(windows)]
 pub fn engine(tag: &str) -> Option<OcrEngine> {
     let lang = Language::CreateLanguage(&HSTRING::from(tag)).ok()?;
     if !OcrEngine::IsLanguageSupported(&lang).ok()? {
@@ -62,16 +115,19 @@ pub fn engine(tag: &str) -> Option<OcrEngine> {
     OcrEngine::TryCreateFromLanguage(&lang).ok()
 }
 
+#[cfg(windows)]
 pub fn engine_for(lang: Lang) -> Option<OcrEngine> {
     lang.ocr_tags().iter().find_map(|t| engine(t))
 }
 
 /// Langues que Windows sait lire sur ce PC.
+#[cfg(windows)]
 pub fn available() -> Vec<Lang> {
     Lang::ALL.iter().copied().filter(|l| engine_for(*l).is_some()).collect()
 }
 
 /// Installe la lecture des langues manquantes (Windows demande l'accord de l'utilisateur).
+#[cfg(windows)]
 pub fn install(langs: &[Lang]) -> bool {
     if langs.is_empty() {
         return false;
@@ -82,6 +138,7 @@ pub fn install(langs: &[Lang]) -> bool {
 }
 
 /// Agrandissement léger (bilinéaire) d'une bande de l'image : le texte des scans est parfois petit.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn scale(src: &[u8], w: usize, h: usize, f: f32) -> (Vec<u8>, usize, usize) {
     let (nw, nh) = ((((w as f32) * f) as usize).max(1), (((h as f32) * f) as usize).max(1));
     let mut out = vec![0u8; nw * nh * 4];
@@ -107,6 +164,7 @@ fn scale(src: &[u8], w: usize, h: usize, f: f32) -> (Vec<u8>, usize, usize) {
 
 /// Bande de l'image à lire : lignes [y0, y1), et les marges où une ligne est déjà lue par la voisine.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Band {
     pub y0: usize,
     pub y1: usize,
@@ -191,11 +249,13 @@ fn read_factor(w: usize, max: usize) -> f32 {
     f.min(max as f32 / w as f32).max(0.3)
 }
 
+#[cfg(windows)]
 pub fn max_dim() -> usize {
     OcrEngine::MaxImageDimension().unwrap_or(2600).max(800) as usize
 }
 
 /// Lit le texte des bandes données.
+#[cfg(windows)]
 pub fn recognize(engine: &OcrEngine, img: &Decoded, bands: &[Band]) -> Result<Vec<Line>, String> {
     let e = |m: &'static str| move |x: windows::core::Error| format!("{m} ({})", x.message());
     let f = read_factor(img.w, max_dim());
@@ -220,6 +280,7 @@ pub fn recognize(engine: &OcrEngine, img: &Decoded, bands: &[Band]) -> Result<Ve
 }
 
 /// Lignes lues dans un tampon BGRA : texte et rectangle (x0, y0, x1, y1) en pixels du tampon.
+#[cfg(windows)]
 fn ocr_pixels(engine: &OcrEngine, px: &[u8], w: usize, h: usize) -> windows::core::Result<Vec<(String, f32, f32, f32, f32)>> {
     let writer = DataWriter::new()?;
     writer.WriteBytes(px)?;
@@ -250,6 +311,7 @@ fn ocr_pixels(engine: &OcrEngine, px: &[u8], w: usize, h: usize) -> windows::cor
 }
 
 /// Relit une zone (une bulle) agrandie de `f` : les petites lettres sont mieux lues.
+#[cfg(windows)]
 fn recognize_region(engine: &OcrEngine, img: &Decoded, r: [usize; 4], f: f32) -> Vec<Line> {
     let (x0, y0, x1, y1) = (r[0], r[1], r[2].min(img.w), r[3].min(img.h));
     if x1 <= x0 + 8 || y1 <= y0 + 8 {
@@ -540,6 +602,7 @@ pub fn start(memory: Arc<Mutex<Memory>>, cache: PathBuf, images: Arc<Mutex<Image
     {
         let (shared, reply) = (shared.clone(), reply.clone());
         let _ = std::thread::Builder::new().name("textes".into()).spawn(move || {
+            #[cfg(windows)]
             unsafe {
                 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
                 let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -579,6 +642,7 @@ pub fn start(memory: Arc<Mutex<Memory>>, cache: PathBuf, images: Arc<Mutex<Image
     for k in 0..workers.max(1) {
         let (rx, shared, reply, log) = (rx.clone(), shared.clone(), reply.clone(), log.clone());
         let _ = std::thread::Builder::new().name(format!("scans-{k}")).spawn(move || {
+            #[cfg(windows)]
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
                 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};

@@ -1,0 +1,32 @@
+RustNgo pour Linux
+==================
+
+Navigateur léger avec bloqueur de pubs intégré (moteur WebKitGTK).
+
+Installation
+------------
+1. Il faut WebKitGTK 4.1 (déjà présent sur la plupart des bureaux GNOME récents) :
+     Ubuntu 22.04+ / Debian 12+ / Mint 21+ : sudo apt install libwebkit2gtk-4.1-0
+     Fedora                                : sudo dnf install webkit2gtk4.1
+     Arch / Manjaro                        : sudo pacman -S webkit2gtk-4.1
+2. Dans ce dossier, lance :  ./installer.sh
+   RustNgo est copié dans ~/.local/share/RustNgo/app et ajouté au menu des applications.
+
+Mises à jour
+------------
+RustNgo vérifie les nouvelles versions sur GitHub, contrôle leur empreinte SHA-256 et les
+installe au redémarrage, comme sous Windows.
+
+Différences avec la version Windows
+-----------------------------------
+- Le blocage des pubs passe par le filtre réseau local de RustNgo (domaines publicitaires coupés)
+  et par le masquage des emplacements dans les pages.
+- La traduction des scans (lecture du texte dans les images) n'est pas encore disponible ;
+  la traduction des pages et des sous-titres fonctionne.
+- Les outils propres à Windows (modes d'alimentation, mode Jeu, points de restauration) sont absents.
+- Un téléchargement ne peut pas être mis en pause.
+
+Données : ~/.config/RustNgo (réglages) et ~/.local/share/RustNgo (historique, cache),
+réservés à ton compte.
+
+Licence MIT — code source : https://github.com/Ardiiigamer/RustNgo

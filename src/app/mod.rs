@@ -3,11 +3,28 @@
 mod claude;
 mod features;
 mod proxy;
+#[cfg(windows)]
+mod default_browser;
+#[cfg(target_os = "linux")]
+#[path = "default_browser_linux.rs"]
 mod default_browser;
 mod local;
 mod ocr;
+#[cfg(windows)]
 mod sys;
+#[cfg(target_os = "linux")]
+#[path = "sys_linux.rs"]
+mod sys;
+#[cfg(windows)]
 mod systools;
+#[cfg(target_os = "linux")]
+#[path = "systools_linux.rs"]
+mod systools;
+// WebView2 sous Windows, WebKitGTK sous Linux : mêmes fonctions des deux côtés
+#[cfg(windows)]
+mod wv2;
+#[cfg(target_os = "linux")]
+#[path = "wk.rs"]
 mod wv2;
 
 use adblock::Engine;
@@ -24,9 +41,16 @@ use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Icon, Window, WindowBuilder};
+#[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
+#[cfg(target_os = "linux")]
+use wv2::Env as ICoreWebView2Environment;
 use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
+#[cfg(windows)]
+use wry::{WebViewBuilderExtWindows, WebViewExtWindows};
+#[cfg(target_os = "linux")]
+use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 
 const TOOLBAR_HTML: &str = include_str!("../../ui/toolbar.html");
 const PANEL_HTML: &str = include_str!("../../ui/panel.html");
@@ -37,6 +61,168 @@ const NOUVEAUTES_HTML: &str = include_str!("../../ui/nouveautes.html");
 const AIRPORTS_JSON: &str = include_str!("../../assets/airports.json");
 use rustngo::security::SECURITY_JS;
 const ICON_RGBA: &[u8] = include_bytes!("../../assets/icon64.rgba");
+#[cfg(target_os = "linux")]
+const ICON_PNG_256: &[u8] = include_bytes!("../../docs/icon-256.png");
+
+// ------------------------------------------------------------------ Vues : Windows et Linux
+
+/// Construit une vue rangée dans la fenêtre principale.
+trait BuildChild {
+    fn build_child(self, w: &Window) -> wry::Result<WebView>;
+}
+
+#[cfg(windows)]
+impl BuildChild for WebViewBuilder<'_> {
+    fn build_child(self, w: &Window) -> wry::Result<WebView> {
+        self.build_as_child(w)
+    }
+}
+
+#[cfg(windows)]
+fn new_builder<'a>() -> WebViewBuilder<'a> {
+    WebViewBuilder::new()
+}
+
+#[cfg(windows)]
+trait UiProtocol {
+    fn with_ui_protocol(self) -> Self;
+}
+
+#[cfg(windows)]
+impl UiProtocol for WebViewBuilder<'_> {
+    fn with_ui_protocol(self) -> Self {
+        self.with_custom_protocol("rustngo".into(), serve_ui)
+    }
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    // Zone GTK où sont posées toutes les vues (barre, panneau, onglets…).
+    static AREA: RefCell<Option<gtk::Fixed>> = const { RefCell::new(None) };
+    // Contexte web commun aux vues (cookies, cache, données des sites), créé une fois.
+    static CTX: Cell<*mut WebContext> = const { Cell::new(std::ptr::null_mut()) };
+    static CTX_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+#[cfg(target_os = "linux")]
+fn shared_ctx() -> &'static mut WebContext {
+    let p = CTX.with(|c| {
+        if c.get().is_null() {
+            let dir = CTX_DIR.with(|d| d.borrow().clone());
+            c.set(Box::into_raw(Box::new(WebContext::new(dir))));
+        }
+        c.get()
+    });
+    // un seul fil (celui de l'interface) et des constructions de vues l'une après l'autre
+    unsafe { &mut *p }
+}
+
+#[cfg(target_os = "linux")]
+fn new_builder<'a>() -> WebViewBuilder<'a> {
+    WebViewBuilder::new_with_web_context(shared_ctx())
+}
+
+#[cfg(target_os = "linux")]
+impl BuildChild for WebViewBuilder<'_> {
+    fn build_child(self, _w: &Window) -> wry::Result<WebView> {
+        let area = AREA.with(|a| a.borrow().clone()).ok_or(wry::Error::MessageSender)?;
+        let wv = self.build_gtk(&area)?;
+        wv2::prepare(&wv.webview());
+        Ok(wv)
+    }
+}
+
+/// Fonctions propres à WebView2 : sans effet sous Linux.
+#[cfg(target_os = "linux")]
+trait LinuxBuilder {
+    fn with_environment(self, _env: ICoreWebView2Environment) -> Self;
+    fn with_additional_browser_args(self, _a: String) -> Self;
+    fn with_browser_accelerator_keys(self, _on: bool) -> Self;
+    fn with_ui_protocol(self) -> Self;
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxBuilder for WebViewBuilder<'_> {
+    fn with_environment(self, _env: ICoreWebView2Environment) -> Self {
+        self
+    }
+    fn with_additional_browser_args(self, _a: String) -> Self {
+        self
+    }
+    fn with_browser_accelerator_keys(self, _on: bool) -> Self {
+        self
+    }
+    /// Le protocole rustngo:// est déclaré une fois sur le contexte commun.
+    fn with_ui_protocol(self) -> Self {
+        if shared_ctx().is_custom_protocol_registered("rustngo") {
+            self
+        } else {
+            self.with_custom_protocol("rustngo".into(), serve_ui)
+        }
+    }
+}
+
+/// Linux : pas de poignée de fenêtre Windows ; les menus et boîtes de dialogue trouvent la
+/// fenêtre principale eux-mêmes.
+#[cfg(target_os = "linux")]
+trait LinuxWindow {
+    fn hwnd(&self) -> isize;
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxWindow for Window {
+    fn hwnd(&self) -> isize {
+        0
+    }
+}
+
+/// Zone GTK qui peut rétrécir avec sa fenêtre (fenêtre de la vidéo flottante).
+#[cfg(target_os = "linux")]
+fn gtk_area(win: &Window) -> Option<gtk::Fixed> {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+    let area = gtk::Fixed::new();
+    let scroll = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+    scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+    scroll.add(&area);
+    win.default_vbox()?.pack_start(&scroll, true, true, 0);
+    scroll.show_all();
+    Some(area)
+}
+
+/// Linux : une vue passe au premier plan de la zone en y étant reposée (GtkFixed dessine ses
+/// enfants dans l'ordre où ils ont été ajoutés).
+#[cfg(target_os = "linux")]
+fn raise_view(wv: &WebView, x: f64, y: f64) {
+    use gtk::prelude::*;
+    let w = wv.webview();
+    if let Some(parent) = w.parent().and_then(|p| p.downcast::<gtk::Fixed>().ok()) {
+        // déjà au premier plan : rien à faire (reposer la vue la ferait redessiner)
+        if parent.children().last().map(|c| c == w.upcast_ref::<gtk::Widget>()).unwrap_or(false) {
+            return;
+        }
+        let keep = w.clone();
+        parent.remove(&keep);
+        parent.put(&keep, x.round() as i32, y.round() as i32);
+        keep.show();
+    }
+}
+
+#[cfg(target_os = "linux")]
+trait LinuxView {
+    fn controller(&self) -> wv2::Ctl;
+    fn environment(&self) -> ICoreWebView2Environment;
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxView for WebView {
+    fn controller(&self) -> wv2::Ctl {
+        self.webview()
+    }
+    fn environment(&self) -> ICoreWebView2Environment {
+        wv2::Env
+    }
+}
 
 const TAB_H: f64 = 36.0;
 const BAR_H: f64 = 42.0;
@@ -309,9 +495,9 @@ fn download_release(rel: &rustngo::update::Release, older: bool) -> Result<(), S
         return Err("le fichier téléchargé ne correspond pas à l'empreinte publiée : ignoré".into());
     }
     let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).ok_or("dossier de RustNgo introuvable")?;
-    let part = dir.join("RustNgo.new.exe.part");
+    let part = dir.join(format!("{}.part", sys::NEW_EXE));
     std::fs::write(&part, &exe).map_err(|e| format!("écriture impossible ({e})"))?;
-    std::fs::rename(&part, dir.join("RustNgo.new.exe")).map_err(|e| format!("écriture impossible ({e})"))?;
+    std::fs::rename(&part, dir.join(sys::NEW_EXE)).map_err(|e| format!("écriture impossible ({e})"))?;
     let marker = dir.join("RustNgo.retour");
     if older {
         std::fs::write(&marker, &rel.tag).map_err(|e| format!("écriture impossible ({e})"))?;
@@ -406,16 +592,27 @@ fn clean_texts(v: &Value) -> Vec<String> {
 }
 
 /// Script de traduction des sous-titres (tous les cadres de la page).
+/// Messagerie des pages avec RustNgo : `window.chrome.webview` (WebView2) ou son équivalent Linux.
+#[cfg(windows)]
+fn bridge(s: String) -> String {
+    s
+}
+
+#[cfg(target_os = "linux")]
+fn bridge(s: String) -> String {
+    wv2::bridge(&s)
+}
+
 fn tr_script(nonce: &str, subs: bool) -> String {
-    TR_JS.replace("__TRNONCE__", nonce).replace("__TRCFG__", &json!({"subs": subs}).to_string())
+    bridge(TR_JS.replace("__TRNONCE__", nonce).replace("__TRCFG__", &json!({"subs": subs}).to_string()))
 }
 
 fn scans_script(nonce: &str) -> String {
-    SCANS_JS.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into()))
+    bridge(SCANS_JS.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into())))
 }
 
 fn vols_html(nonce: &str) -> String {
-    VOLS_HTML.replace("__NONCE__", nonce).replace("__AIRPORTS__", &AIRPORTS_JSON.replace("</", "<\\/"))
+    bridge(VOLS_HTML.replace("__NONCE__", nonce).replace("__AIRPORTS__", &AIRPORTS_JSON.replace("</", "<\\/")))
 }
 
 fn display_url(url: &str) -> String {
@@ -523,6 +720,7 @@ struct App {
     diag_pages: u32,
     reload_on_engine: bool,
     own_env: bool,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     browser_args: String,
     bookmarks: Bookmarks,
     import_msg: String,
@@ -582,6 +780,15 @@ pub fn main() {
     if sys::apply_pending_update() {
         return;
     }
+    // Linux : installation (installer.sh) — RustNgo s'ajoute au menu des applications
+    #[cfg(target_os = "linux")]
+    if args.iter().any(|a| a == "--register") {
+        if let Ok(exe) = std::env::current_exe() {
+            let ok = default_browser::register(&exe);
+            println!("{}", if ok { "RustNgo est ajouté au menu des applications." } else { "Impossible d'ajouter RustNgo au menu des applications." });
+        }
+        return;
+    }
     let targets = default_browser::cli_targets();
     if !sys::single_instance() {
         // RustNgo est déjà ouvert : il ouvrira le lien dans un nouvel onglet
@@ -594,6 +801,18 @@ pub fn main() {
     };
     let _ = std::fs::create_dir_all(&paths.config);
     let _ = std::fs::create_dir_all(&paths.data);
+    // Linux : profil réservé au compte de l'utilisateur, contexte web rangé avec les données
+    #[cfg(target_os = "linux")]
+    {
+        sys::make_private(&paths.config);
+        sys::make_private(&paths.data);
+        // un fichier que WebKit range lui-même (sans demander où) va dans le dossier courant
+        let dl = sys::downloads_dir();
+        let _ = std::fs::create_dir_all(&dl);
+        let _ = std::env::set_current_dir(&dl);
+        let dir = paths.webview();
+        CTX_DIR.with(|d| *d.borrow_mut() = Some(dir));
+    }
     // les processus WebView2 de la fenêtre précédente doivent être partis avant d'en créer
     sys::wait_previous_webviews(&paths.data);
     // erreur interne : notée dans le journal avec son endroit, pour être corrigée
@@ -612,11 +831,15 @@ pub fn main() {
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     // sans barre de titre Windows : les onglets montent tout en haut, comme dans Chrome ;
-    // l'ombre garde le cadre invisible qui permet de redimensionner la fenêtre par ses bords
+    // l'ombre garde le cadre invisible qui permet de redimensionner la fenêtre par ses bords.
+    // Sous Linux : barre de titre du bureau (déplacement et redimensionnement habituels).
+    #[cfg(windows)]
     use tao::platform::windows::WindowBuilderExtWindows;
-    let window = match WindowBuilder::new()
-        .with_decorations(false)
-        .with_undecorated_shadow(true)
+    #[cfg(windows)]
+    let wb = WindowBuilder::new().with_decorations(false).with_undecorated_shadow(true);
+    #[cfg(target_os = "linux")]
+    let wb = WindowBuilder::new().with_decorations(true);
+    let window = match wb
         .with_title("RustNgo")
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(520.0, 360.0))
@@ -629,6 +852,23 @@ pub fn main() {
             return;
         }
     };
+
+    // Linux : les vues sont posées dans une zone GTK qui peut rétrécir avec la fenêtre
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        use tao::platform::unix::WindowExtUnix;
+        let area = gtk::Fixed::new();
+        let scroll = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+        scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+        scroll.add(&area);
+        if let Some(vbox) = window.default_vbox() {
+            vbox.pack_start(&scroll, true, true, 0);
+        }
+        scroll.show_all();
+        sys::set_main(window.gtk_window().clone(), area.clone());
+        AREA.with(|a| *a.borrow_mut() = Some(area));
+    }
 
     // décodage vidéo par la carte graphique : dernier résultat connu tout de suite, vérifié de nouveau en arrière-plan
     let hw_video = {
@@ -658,6 +898,12 @@ pub fn main() {
     }
     let filt_full = paths.data.join("filtre-reseau-complet.txt").exists();
     let filt_port = proxy::start(filt.clone()).ok();
+    #[cfg(target_os = "linux")]
+    if let Some(port) = filt_port {
+        filt.set_pac(String::new());
+        wv2::set_proxy_port(port);
+    }
+    #[cfg(windows)]
     if let Some(port) = filt_port {
         if filt_full {
             args.push_str(&format!(" --proxy-server=http://127.0.0.1:{port}"));
@@ -677,9 +923,16 @@ pub fn main() {
     let width = window.inner_size().to_logical::<f64>(window.scale_factor()).width;
     let p = proxy.clone();
     let browser_args = args.clone();
-    let toolbar = WebViewBuilder::new_with_web_context(&mut ctx)
+    #[cfg(windows)]
+    let tb = WebViewBuilder::new_with_web_context(&mut ctx);
+    #[cfg(target_os = "linux")]
+    let tb = {
+        let _ = &mut ctx;
+        new_builder()
+    };
+    let toolbar = tb
         .with_additional_browser_args(args)
-        .with_custom_protocol("rustngo".into(), serve_ui)
+        .with_ui_protocol()
         .with_url("rustngo://localhost/toolbar.html")
         .with_bounds(rect(0.0, 0.0, width, TAB_H + BAR_H))
         .with_ipc_handler(move |req| {
@@ -688,7 +941,7 @@ pub fn main() {
             }
         })
         .with_browser_accelerator_keys(false)
-        .build_as_child(&window);
+        .build_child(&window);
     let toolbar = match toolbar {
         Ok(t) => t,
         Err(e) => {
@@ -1560,6 +1813,7 @@ impl App {
         let user_rules = self.settings.user_rules.join("\n");
         let p = self.proxy.clone();
         std::thread::spawn(move || {
+            #[cfg(windows)]
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
             }
@@ -1655,9 +1909,9 @@ impl App {
     fn sync_sidebar(&mut self) {
         if self.settings.vertical_tabs && self.sidebar.is_none() {
             let p = self.proxy.clone();
-            self.sidebar = WebViewBuilder::new()
+            self.sidebar = new_builder()
                 .with_environment(self.env.clone())
-                .with_custom_protocol("rustngo".into(), serve_ui)
+                .with_ui_protocol()
                 .with_url("rustngo://localhost/toolbar.html?side=1")
                 .with_bounds(rect(0.0, self.top_height(), SIDE_W, 100.0))
                 .with_ipc_handler(move |req| {
@@ -1666,7 +1920,7 @@ impl App {
                     }
                 })
                 .with_browser_accelerator_keys(false)
-                .build_as_child(&self.window)
+                .build_child(&self.window)
                 .ok();
         } else if !self.settings.vertical_tabs {
             self.sidebar = None;
@@ -1835,7 +2089,7 @@ impl App {
     }
 
     fn page_script(&self) -> String {
-        PAGE_JS.replace("__PAGENONCE__", &self.page_nonce).replace("__PAGECFG__", &self.page_cfg().to_string())
+        bridge(PAGE_JS.replace("__PAGENONCE__", &self.page_nonce).replace("__PAGECFG__", &self.page_cfg().to_string()))
     }
 
     /// Réglages changés : les pages déjà ouvertes les prennent tout de suite.
@@ -2080,7 +2334,7 @@ impl App {
     /// Script du mode lecture des articles (Readability compris), avec ses réglages.
     fn article_script(&self, mode: &str) -> String {
         let cfg = json!({"n": self.page_nonce, "prefs": self.settings.reader_prefs, "mode": mode});
-        ARTICLE_JS.replace("// __READABILITY__", READABILITY_JS).replace("__ARTCFG__", &cfg.to_string())
+        bridge(ARTICLE_JS.replace("// __READABILITY__", READABILITY_JS).replace("__ARTCFG__", &cfg.to_string()))
     }
 
     /// Mode lecture d'un article (texte seul, mis en page pour la lecture) ; `speak` : le lire à voix haute.
@@ -2159,7 +2413,7 @@ impl App {
             }
             let p = self.proxy.clone();
             let s2 = series.clone();
-            let wv = WebViewBuilder::new()
+            let wv = new_builder()
                 .with_environment(self.env.clone())
                 .with_visible(false)
                 .with_bounds(rect(0.0, 0.0, 1000.0, 800.0))
@@ -2169,7 +2423,7 @@ impl App {
                         let _ = p.send_event(Ev::LibLoaded(s2.clone()));
                     }
                 })
-                .build_as_child(&self.window);
+                .build_child(&self.window);
             let Ok(wv) = wv else { continue };
             let core = wv.webview();
             wv2::set_muted(&core, true);
@@ -2411,6 +2665,7 @@ impl App {
     }
 
     fn backup_import(&mut self) {
+        #[cfg(windows)]
         use tao::platform::windows::WindowExtWindows;
         let Some(path) = sys::pick_file(self.window.hwnd(), "Restaurer une sauvegarde RustNgo", &[("Sauvegarde RustNgo", "*.json")]) else { return };
         let text = match std::fs::metadata(&path).map(|m| m.len()) {
@@ -2503,6 +2758,7 @@ impl App {
 
     /// Image choisie pour le fond de la page Nouvel onglet : réduite et gardée dans les données de RustNgo.
     fn pick_newtab_image(&mut self) {
+        #[cfg(windows)]
         use tao::platform::windows::WindowExtWindows;
         let Some(path) = sys::pick_file(self.window.hwnd(), "Image de fond de la page Nouvel onglet", &[("Images", "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif")]) else { return };
         let Ok(bytes) = std::fs::read(&path) else { return };
@@ -2532,6 +2788,7 @@ impl App {
 
     /// La page (déjà préparée : sa vidéo remplit l'écran) passe dans une petite fenêtre au premier plan.
     fn open_pip_window(&mut self, id: u32, target: &tao::event_loop::EventLoopWindowTarget<Ev>) {
+        #[cfg(windows)]
         use tao::platform::windows::WindowExtWindows;
         let Some(i) = self.idx_of(id) else { return };
         if self.tabs[i].wv.is_none() {
@@ -2559,7 +2816,12 @@ impl App {
             return;
         };
         if let Some(wv) = &self.tabs[i].wv {
+            #[cfg(windows)]
             let _ = wv.reparent(win.hwnd());
+            #[cfg(target_os = "linux")]
+            if let Some(area) = gtk_area(&win) {
+                let _ = wv.reparent(&area);
+            }
             let _ = wv.set_bounds(rect(0.0, 0.0, w, h));
             let _ = wv.set_visible(true);
         }
@@ -2585,12 +2847,18 @@ impl App {
 
     /// Fin de la vidéo flottante : la page retourne dans son onglet (la vidéo continue).
     fn end_pip(&mut self) {
+        #[cfg(windows)]
         use tao::platform::windows::WindowExtWindows;
         let Some(p) = self.pip.take() else { return };
         if let Some(i) = self.idx_of(p.tab) {
             let cr = self.content_rect();
             if let Some(wv) = &self.tabs[i].wv {
+                #[cfg(windows)]
                 let _ = wv.reparent(self.window.hwnd());
+                #[cfg(target_os = "linux")]
+                if let Some(area) = AREA.with(|a| a.borrow().clone()) {
+                    let _ = wv.reparent(&area);
+                }
                 wv2::exec_quiet(&wv.webview(), "window.__rngPage&&window.__rngPage.pip(false)");
                 let _ = wv.set_bounds(cr);
                 let _ = wv.set_visible(i == self.active);
@@ -2730,11 +2998,20 @@ impl App {
         let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
         let sh = self.shared.clone();
         let ts_nw = tab.ts.clone();
+        #[cfg(windows)]
         let mut own_ctx = WebContext::new(Some(self.paths.webview()));
+        #[cfg(target_os = "linux")]
+        let own_ctx = ();
+        #[cfg(target_os = "linux")]
+        let builder = {
+            let _ = own_ctx;
+            new_builder()
+        };
+        #[cfg(windows)]
         let builder = if self.own_env {
             WebViewBuilder::new_with_web_context(&mut own_ctx).with_additional_browser_args(self.browser_args.clone())
         } else {
-            WebViewBuilder::new().with_environment(self.env.clone())
+            new_builder().with_environment(self.env.clone())
         };
         let wv = builder
             .with_incognito(private)
@@ -2770,7 +3047,7 @@ impl App {
                     NewWindowResponse::Deny
                 }
             })
-            .build_as_child(&self.window);
+            .build_child(&self.window);
         let wv = match wv {
             Ok(w) => w,
             Err(e) => {
@@ -3534,6 +3811,7 @@ impl App {
 
     /// Menu natif à la position (x, y) donnée en pixels CSS de la barre (ou de la barre latérale).
     fn popup(&mut self, items: &[sys::MenuItem], x: f64, y: f64, from_side: bool) -> u32 {
+        #[cfg(windows)]
         use tao::platform::windows::WindowExtWindows;
         let scale = self.window.scale_factor();
         let (ox, oy) = if from_side { (0.0, self.top_height()) } else { (0.0, 0.0) };
@@ -3847,9 +4125,9 @@ impl App {
         }
         if self.suggest.is_none() {
             let p = self.proxy.clone();
-            self.suggest = WebViewBuilder::new()
+            self.suggest = new_builder()
                 .with_environment(self.env.clone())
-                .with_custom_protocol("rustngo".into(), serve_ui)
+                .with_ui_protocol()
                 .with_url("rustngo://localhost/suggest.html")
                 .with_visible(false)
                 .with_focused(false)
@@ -3860,7 +4138,7 @@ impl App {
                     }
                 })
                 .with_browser_accelerator_keys(false)
-                .build_as_child(&self.window)
+                .build_child(&self.window)
                 .ok();
         }
         self.render_suggest();
@@ -3878,10 +4156,16 @@ impl App {
         let height = (self.sugg.len() as f64 * 36.0 + 10.0).min(ch - y - 4.0);
         let _ = wv.set_bounds(rect(x.max(0.0), y + 1.0, width, height.max(40.0)));
         let _ = wv.evaluate_script(&format!("R({},{},0)", json!(self.sugg_q), json!(self.sugg)));
+        #[cfg(windows)]
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW};
             let _ = SetWindowPos(wv.hwnd(), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             let _ = wv.controller().SetIsVisible(true);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            raise_view(wv, x.max(0.0), y + 1.0);
+            let _ = wv.set_visible(true);
         }
     }
 
@@ -4028,7 +4312,7 @@ impl App {
             "groups": self.groups, "vertical": self.settings.vertical_tabs,
             "chapter": a.chapter.as_ref().filter(|_| !a.private).map(|c| json!({"followed": self.library.is_followed(&c.series), "name": c.name, "num": c.num})),
             "unread": self.library.unread_total(), "reader": a.reader, "article": a.article,
-            "eco": self.eco_active(), "maximized": self.window.is_maximized(),
+            "eco": self.eco_active(), "maximized": self.window.is_maximized(), "nativeFrame": cfg!(target_os = "linux"),
             "zoom": if (a.zoom - 1.0).abs() < 0.005 { 0 } else { (a.zoom * 100.0).round() as i64 },
             "find": if self.find_open { json!({"q": self.find_q, "i": self.find_res.0, "n": self.find_res.1}) } else { Value::Null },
         });
@@ -4410,9 +4694,9 @@ impl App {
             let (w, h) = self.client_size();
             let top = self.top_height();
             let pw = PANEL_W.min(w * 0.6);
-            self.panel = WebViewBuilder::new()
+            self.panel = new_builder()
                 .with_environment(self.env.clone())
-                .with_custom_protocol("rustngo".into(), serve_ui)
+                .with_ui_protocol()
                 .with_url("rustngo://localhost/panel.html")
                 .with_bounds(rect(w - pw, top, pw, h - top))
                 .with_ipc_handler(move |req| {
@@ -4421,7 +4705,7 @@ impl App {
                     }
                 })
                 .with_browser_accelerator_keys(false)
-                .build_as_child(&self.window)
+                .build_child(&self.window)
                 .ok();
             self.layout();
         } else {
@@ -5446,7 +5730,7 @@ impl App {
     }
 
     /// Écoute des images reçues par la page, pour la traduction des scans.
-    fn image_hook(&self, core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2, ts: &Rc<TabShared>) -> Option<i64> {
+    fn image_hook(&self, core: &wv2::Wv, ts: &Rc<TabShared>) -> Option<i64> {
         let cache = self.scans_images.clone();
         let ts = ts.clone();
         wv2::on_image_response(core, move || ts.scans_on.get(), move |url, bytes| {
@@ -5660,6 +5944,24 @@ impl App {
 }
 
 /// Fait tourner la boucle de messages Windows jusqu'à une réponse (ou l'expiration du délai).
+#[cfg(target_os = "linux")]
+fn pump_until<T>(rx: &std::sync::mpsc::Receiver<T>, timeout: Duration) -> Option<T> {
+    let start = Instant::now();
+    loop {
+        if let Ok(v) = rx.try_recv() {
+            return Some(v);
+        }
+        if start.elapsed() > timeout {
+            return None;
+        }
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(windows)]
 fn pump_until<T>(rx: &std::sync::mpsc::Receiver<T>, timeout: Duration) -> Option<T> {
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE};
     let start = Instant::now();

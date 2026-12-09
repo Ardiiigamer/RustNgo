@@ -2,6 +2,15 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.4.0 (9 décembre 2026) : RustNgo sur Linux, Android à jour
+
+- Première version Linux : le même RustNgo que sous Windows (onglets, groupes, panneaux, historique, favoris, téléchargements, vols, traduction des pages, mode lecture, accès Claude), avec le moteur WebKitGTK. Installation pour ton compte avec « installer.sh », mises à jour vérifiées comme sous Windows.
+- Sous Linux, les pubs sont coupées par le filtre réseau local de RustNgo et leurs emplacements masqués dans les pages. La traduction des scans et les outils propres à Windows arriveront plus tard.
+- Android : l'appli cherche ses mises à jour sur GitHub (une fois par jour, ou depuis les réglages), vérifie l'empreinte du fichier, puis Android te demande de confirmer l'installation.
+- Android : la page Vols affiche les prix avec ta clé Travelpayouts (gardée chiffrée par Android) et vérifie tes alertes de prix, comme sous Windows.
+- Android : la barre d'adresse propose tes favoris et les pages déjà visitées pendant que tu tapes.
+- Un seul numéro de version pour Windows, Linux et Android.
+
 ## 0.3.8 (9 décembre 2026) : Claude pilote mieux RustNgo
 
 - Accès Claude : ses clics et sa saisie arrivent comme une vraie souris et un vrai clavier, donc ils marchent aussi sur les sites exigeants (Discord, éditeurs de texte riches), retours à la ligne compris.
