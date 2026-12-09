@@ -60,7 +60,7 @@ jobs:
           sha256sum RustNgo.exe > RustNgo.exe.sha256
       - name: Notes de version (journal)
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="$(echo "$GITHUB_REF_NAME" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
           awk -v v="$v" 'index($0, "## " v " ") == 1 {on=1; next} on && /^## / {exit} on' CHANGELOG.md > dist/notes.md
           cat dist/notes.md
       - uses: softprops/action-gh-release@v2

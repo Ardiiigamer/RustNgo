@@ -44,7 +44,8 @@ def env(name, default=""):
 # ------------------------------------------------------------------ journal des versions
 
 def parse_version(s):
-    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", s.strip())
+    # « v0.3.7 », mais aussi « RustNgo_v0.3.7 »
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", s.strip())
     return tuple(int(x) for x in m.groups()) if m else None
 
 
@@ -96,7 +97,7 @@ def plain(text):
 class Release:
     def __init__(self, tag, url, secs, repo):
         self.tag = tag
-        self.version = tag.lstrip("vV")
+        self.version = ".".join(map(str, parse_version(tag)))
         self.url = url
         self.secs = secs
         self.repo = repo

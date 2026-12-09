@@ -17,7 +17,8 @@ pub struct Release {
 
 /// « v0.3.3 », « 0.3.3 » → (0, 3, 3)
 pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
-    let s = s.trim().trim_start_matches(['v', 'V']);
+    // « v0.3.7 », mais aussi « RustNgo_v0.3.7 » ou « RustNgo-0.3.7 » : le numéro commence au premier chiffre
+    let s = &s.trim()[s.trim().find(|c: char| c.is_ascii_digit())?..];
     let mut it = s.split(['.', '-', '+']).map(|x| x.parse::<u32>().ok());
     Some((it.next()??, it.next()??, it.next().flatten().unwrap_or(0)))
 }
@@ -173,5 +174,13 @@ mod tests {
         assert_eq!(l[1].date, "2026-12-09");
         assert_eq!(list_url("https://github.com/A/R").as_deref(), Some("https://api.github.com/repos/A/R/releases?per_page=40"));
         assert!(parse_releases("pas du json").is_empty());
+    }
+
+    #[test]
+    fn etiquettes_avec_nom() {
+        assert_eq!(parse_version("RustNgo_v0.3.7"), Some((0, 3, 7)));
+        assert_eq!(parse_version("RustNgo-1.2.0"), Some((1, 2, 0)));
+        assert_eq!(parse_version("v0.3.10"), Some((0, 3, 10)));
+        assert_eq!(parse_version("sans-numero"), None);
     }
 }
