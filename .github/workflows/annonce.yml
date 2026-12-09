@@ -1,0 +1,45 @@
+name: Annonce
+
+# À la main (onglet « Actions » > Annonce > « Run workflow ») : voir les textes d'une version sans rien
+# publier (essai), ou réannoncer une version. L'annonce normale se fait toute seule à la publication.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version (v0.3.7) ; vide = la dernière publiée"
+        required: false
+        default: ""
+      essai:
+        description: "Essai : écrire les textes sans rien publier"
+        type: boolean
+        default: true
+      force:
+        description: "Annoncer même si la version l'a déjà été"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publication-${{ inputs.tag || 'derniere' }}
+
+jobs:
+  annonce:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Annonce
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          ESSAI: ${{ inputs.essai && '1' || '' }}
+          FORCE: ${{ inputs.force && '1' || '' }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BLUESKY_HANDLE: ${{ secrets.BLUESKY_HANDLE }}
+          BLUESKY_APP_PASSWORD: ${{ secrets.BLUESKY_APP_PASSWORD }}
+          MASTODON_INSTANCE: ${{ secrets.MASTODON_INSTANCE }}
+          MASTODON_TOKEN: ${{ secrets.MASTODON_TOKEN }}
+        run: python3 .github/scripts/annonce.py

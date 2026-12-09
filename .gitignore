@@ -5,3 +5,5 @@
 keystore.properties
 .DS_Store
 Thumbs.db
+/annonces.md
+__pycache__/
