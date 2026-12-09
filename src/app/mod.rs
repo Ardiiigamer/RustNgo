@@ -10,6 +10,7 @@ mod default_browser;
 mod default_browser;
 mod local;
 mod ocr;
+mod phone;
 #[cfg(windows)]
 mod sys;
 #[cfg(target_os = "linux")]
@@ -302,6 +303,11 @@ pub enum Ev {
     Versions(Result<Vec<rustngo::update::Listed>, String>),
     /// version choisie téléchargée (étiquette, plus ancienne ?, résultat)
     VersionReady(String, bool, Result<String, String>),
+    /// synchronisation avec le téléphone (association, échange)
+    Phone(phone::PhoneEv),
+    /// Linux : règles de blocage WebKit prêtes (identifiant, JSON, nombre de règles)
+    #[cfg(target_os = "linux")]
+    CbRules(String, String, usize),
 }
 
 // ------------------------------------------------------------------ État partagé avec les rappels COM
@@ -495,6 +501,11 @@ fn download_release(rel: &rustngo::update::Release, older: bool) -> Result<(), S
         return Err("le fichier téléchargé ne correspond pas à l'empreinte publiée : ignoré".into());
     }
     let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).ok_or("dossier de RustNgo introuvable")?;
+    // Linux : RustNgo installé par un paquet .deb (dossier du système) — c'est le gestionnaire de paquets qui le met à jour
+    #[cfg(target_os = "linux")]
+    if std::fs::metadata(&dir).map(|m| m.permissions().readonly()).unwrap_or(true) || std::fs::File::create(dir.join(".rustngo-ecriture")).map(|_| std::fs::remove_file(dir.join(".rustngo-ecriture"))).is_err() {
+        return Err("RustNgo a été installé avec le paquet .deb : télécharge le nouveau paquet sur GitHub (ou mets à jour avec ton gestionnaire de paquets).".into());
+    }
     let part = dir.join(format!("{}.part", sys::NEW_EXE));
     std::fs::write(&part, &exe).map_err(|e| format!("écriture impossible ({e})"))?;
     std::fs::rename(&part, dir.join(sys::NEW_EXE)).map_err(|e| format!("écriture impossible ({e})"))?;
@@ -717,6 +728,8 @@ struct App {
     filters_busy: bool,
     sys: features::SysState,
     claude: features::ClaudeState,
+    /// synchronisation avec le téléphone
+    phone: phone::Phone,
     diag_pages: u32,
     reload_on_engine: bool,
     own_env: bool,
@@ -1049,6 +1062,7 @@ pub fn main() {
         filters_busy: false,
         sys: Default::default(),
         claude: Default::default(),
+        phone: Default::default(),
         diag_pages: 0,
         reload_on_engine: false,
         own_env: false,
@@ -1119,6 +1133,7 @@ impl App {
         }
         self.start_filters(false);
         self.claude_sync();
+        self.phone_init();
         self.auto_clean_downloads();
         let session: Session = load_json(&self.paths.session());
         let urls = default_browser::cli_targets();
@@ -1762,6 +1777,25 @@ impl App {
                     self.lists_status = status;
                 }
                 self.panel_dirty = self.panel_kind == "shield";
+                // Linux : mêmes listes, converties en règles que WebKit applique lui-même à chaque requête
+                #[cfg(target_os = "linux")]
+                {
+                    let (dir, cookies, rules, p) = (self.paths.filters(), self.settings.hide_cookie_banners, self.settings.user_rules.join("\n"), self.proxy.clone());
+                    let _ = std::thread::Builder::new().name("regles-webkit".into()).spawn(move || {
+                        let (json, n) = filters::webkit_rules(&dir, cookies, &rules);
+                        let id = format!("rustngo-{}", &rustngo::update::sha256_hex(json.as_bytes())[..16]);
+                        let _ = p.send_event(Ev::CbRules(id, json, n));
+                    });
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Ev::CbRules(id, json, n) => {
+                let paths = self.paths.clone();
+                let t0 = Instant::now();
+                wv2::install_rules(&self.paths.data.join("filtres-webkit"), &id, json, move |r| match r {
+                    Ok(()) => debug_log(&paths, &format!("règles de blocage WebKit en place : {n} règles ({} ms)", t0.elapsed().as_millis())),
+                    Err(e) => debug_log(&paths, &format!("règles de blocage WebKit refusées : {e}")),
+                });
             }
             Ev::ListsStatus(s) => {
                 self.lists_status = s;
@@ -1773,6 +1807,7 @@ impl App {
                 self.panel_dirty = self.panel_kind == "history";
             }
             Ev::Claude(req, reply) => self.on_claude(req, reply),
+            Ev::Phone(ev) => self.on_phone(ev),
             Ev::ClaudeLabels(tab, labels) => {
                 self.claude.labels.insert(tab, labels.into_iter().collect());
             }
@@ -3103,6 +3138,10 @@ impl App {
                 if let Some(old) = ts.script_id.borrow_mut().take() {
                     wv2::remove_doc_script(sender, &old);
                 }
+                #[cfg(target_os = "linux")]
+                if uri.starts_with("http") {
+                    wv2::set_site_blocking(sender, sh.active_for(&uri));
+                }
                 if !sh.active_for(&uri) {
                     return;
                 }
@@ -3987,7 +4026,7 @@ impl App {
                     let _ = wv.focus();
                 }
             }
-            "history" | "downloads" | "settings" | "shield" | "system" | "claude" | "bookmarks" => self.toggle_panel(a),
+            "history" | "downloads" | "settings" | "shield" | "system" | "claude" | "bookmarks" | "sync" => self.toggle_panel(a),
             "nextTab" => {
                 let n = (self.active + 1) % self.tabs.len();
                 self.show_tab(n);
@@ -4313,6 +4352,7 @@ impl App {
             "chapter": a.chapter.as_ref().filter(|_| !a.private).map(|c| json!({"followed": self.library.is_followed(&c.series), "name": c.name, "num": c.num})),
             "unread": self.library.unread_total(), "reader": a.reader, "article": a.article,
             "eco": self.eco_active(), "maximized": self.window.is_maximized(), "nativeFrame": cfg!(target_os = "linux"),
+            "syncOn": self.settings.sync_enabled, "syncAsk": self.phone_asking(),
             "zoom": if (a.zoom - 1.0).abs() < 0.005 { 0 } else { (a.zoom * 100.0).round() as i64 },
             "find": if self.find_open { json!({"q": self.find_q, "i": self.find_res.0, "n": self.find_res.1}) } else { Value::Null },
         });
@@ -4833,6 +4873,7 @@ impl App {
             }
             "system" => self.system_data(),
             "claude" => self.claude_data(),
+            "sync" => self.phone_panel(),
             _ => json!({}),
         }
     }
@@ -4994,6 +5035,13 @@ impl App {
                 let key = m["key"].as_str().unwrap_or("").to_string();
                 self.set_setting(&key, m["value"].clone());
             }
+            "showPanel" => {
+                let name = m["name"].as_str().unwrap_or("").to_string();
+                if ["sync", "settings"].contains(&name.as_str()) && name != self.panel_kind {
+                    self.toggle_panel(&name);
+                }
+            }
+            "phonePair" | "phonePairStop" | "phoneAnswer" | "phoneRemove" => self.phone_panel_msg(t, &m),
             "siteAllow" => {
                 let host = self.tabs.get(self.active).map(|t| host_of(&t.url)).unwrap_or_default();
                 if !host.is_empty() {
@@ -5113,6 +5161,8 @@ impl App {
         let s = &self.settings;
         self.tr_mode.store(local::mode_of(&s.translator), std::sync::atomic::Ordering::Relaxed);
         self.shared.adblock.set(s.adblock_enabled);
+        #[cfg(target_os = "linux")]
+        wv2::set_rules_enabled(s.adblock_enabled);
         self.shared.youtube.set(s.adblock_youtube);
         *self.shared.allow.borrow_mut() = s.adblock_allowlist.clone();
         let reload = old.adblock_enabled != s.adblock_enabled || old.adblock_allowlist != s.adblock_allowlist || old.adblock_youtube != s.adblock_youtube;
@@ -5148,6 +5198,7 @@ impl App {
             self.push_keys();
         }
         let claude_changed = old.claude_enabled != s.claude_enabled;
+        let phone_changed = old.sync_enabled != s.sync_enabled;
         let _ = save_json(&self.paths.settings(), &self.settings);
         if rebuild_filters {
             self.start_filters(false);
@@ -5171,6 +5222,11 @@ impl App {
                 let before = now_ms().saturating_sub(self.settings.history_days as u64 * 86_400_000);
                 self.with_index(move |ix| ix.prune_before(before));
             }
+        }
+        if phone_changed {
+            self.phone_apply();
+            self.panel_dirty = true;
+            self.ui_dirty = true;
         }
         if claude_changed {
             self.claude_sync();
@@ -5675,7 +5731,16 @@ impl App {
             "check" => {
                 let langs: Vec<&str> = ocr::available().iter().map(|l| l.code()).collect();
                 let etude = self.scans_mem.lock().map(|m| !m.etude_off).unwrap_or(false);
-                self.scans_post(id, &reply(json!({"available": langs, "etude": etude, "subs": self.settings.subs_fr})));
+                // Linux : commande d'installation de Tesseract et des langues manquantes
+                #[cfg(target_os = "linux")]
+                let hint = {
+                    let have = ocr::available();
+                    let missing: Vec<rustngo::scans::Lang> = rustngo::scans::Lang::ALL.iter().copied().filter(|l| !have.contains(l) && *l != rustngo::scans::Lang::En).collect();
+                    ocr::install_hint(&missing)
+                };
+                #[cfg(windows)]
+                let hint = "";
+                self.scans_post(id, &reply(json!({"available": langs, "etude": etude, "subs": self.settings.subs_fr, "hint": hint})));
             }
             "install" => {
                 // une demande à Windows toutes les deux minutes au plus (une page ne peut pas en enchaîner)

@@ -2,6 +2,15 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.5.0 (10 décembre 2026) : Le téléphone et le PC synchronisés
+
+- Synchronisation entre le PC et le téléphone : favoris, historique, lectures de scans (chapitre et endroit où tu t’es arrêté) et onglets ouverts. Tout passe directement par ton Wi-Fi, chiffré : rien ne passe par Internet ni par un serveur.
+- Pour l’activer : sur le PC, Réglages > « Synchroniser avec le téléphone », puis « Associer un téléphone » ; sur le téléphone, menu ⋮ > « Synchroniser avec le PC ». Un code à 6 chiffres s’affiche des deux côtés : s’il est identique, accepte. Désactivée, RustNgo n’écoute pas sur le réseau.
+- Un favori ajouté ou retiré d’un côté l’est aussi de l’autre. Les onglets ouverts sur le téléphone s’affichent dans le panneau Téléphone du PC, et ceux du PC dans le menu du téléphone. Les onglets privés ne sont jamais envoyés.
+- Android : « Traduire la page en français » dans le menu, sous-titres des vidéos traduits (réglage), mode sombre des sites qui n’en ont pas, et « Mes lectures » pour reprendre une série de scans au bon chapitre, au bon endroit.
+- Linux : la traduction des scans arrive, avec la lecture de texte Tesseract (RustNgo indique la commande à lancer s’il manque une langue).
+- Linux : le bloqueur travaille aussi dans le moteur des pages (mêmes listes de filtres que sous Windows), en plus du filtre réseau, et un paquet .deb est publié pour Ubuntu et Debian.
+
 ## 0.4.0 (9 décembre 2026) : RustNgo sur Linux, Android à jour
 
 - Première version Linux : le même RustNgo que sous Windows (onglets, groupes, panneaux, historique, favoris, téléchargements, vols, traduction des pages, mode lecture, accès Claude), avec le moteur WebKitGTK. Installation pour ton compte avec « installer.sh », mises à jour vérifiées comme sous Windows.

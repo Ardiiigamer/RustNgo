@@ -13,6 +13,7 @@ pub mod scans;
 pub mod security;
 pub mod sponsor;
 pub mod store;
+pub mod sync;
 pub mod translate;
 pub mod update;
 pub mod util;

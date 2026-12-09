@@ -52,6 +52,12 @@ type FindFn = Rc<dyn Fn(i32, i32)>;
 /// État propre à chaque vue : gestionnaires de messages, scripts posés, recherche dans la page.
 #[derive(Default)]
 struct St {
+    /// la vue elle-même (pour lui poser les règles de blocage une fois compilées)
+    view: RefCell<Option<glib::WeakRef<Wv>>>,
+    /// règles de blocage WebKit actives sur cette vue (le site peut en être exclu)
+    blocking: Cell<bool>,
+    /// le site affiché est exclu du blocage
+    excluded: Cell<bool>,
     msg: RefCell<Vec<MsgFn>>,
     dom: RefCell<Vec<DomFn>>,
     scripts: RefCell<HashMap<String, UserScript>>,
@@ -63,6 +69,10 @@ struct St {
 
 thread_local! {
     static PROXY_PORT: Cell<u16> = const { Cell::new(0) };
+    /// règles de blocage WebKit compilées (une seule liste pour toutes les vues)
+    static RULES: Cell<*mut webkit2gtk::ffi::WebKitUserContentFilter> = const { Cell::new(std::ptr::null_mut()) };
+    static RULES_ID: RefCell<String> = const { RefCell::new(String::new()) };
+    static RULES_ON: Cell<bool> = const { Cell::new(true) };
     static PROXIED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static STATES: RefCell<HashMap<usize, Rc<St>>> = RefCell::new(HashMap::new());
     static DL_ROUTES: RefCell<HashMap<usize, Rc<DlRoute>>> = RefCell::new(HashMap::new());
@@ -81,6 +91,7 @@ fn state(wv: &Wv) -> Rc<St> {
         return s;
     }
     let st = Rc::new(St::default());
+    *st.view.borrow_mut() = Some(wv.downgrade());
     STATES.with(|m| m.borrow_mut().insert(k, st.clone()));
     wv.connect_destroy(move |_| {
         STATES.with(|m| m.borrow_mut().remove(&k));
@@ -122,9 +133,152 @@ pub fn set_proxy_port(port: u16) {
     PROXY_PORT.with(|p| p.set(port));
 }
 
+// ------------------------------------------------------------------ règles de blocage WebKit
+
+/// Pose ou retire les règles sur une vue selon l'état voulu (bloqueur actif, site non exclu).
+fn apply_rules(wv: &Wv, st: &St) {
+    use glib::translate::ToGlibPtr;
+    let f = RULES.with(|r| r.get());
+    let want = !f.is_null() && RULES_ON.with(|o| o.get()) && !st.excluded.get();
+    if want == st.blocking.get() {
+        return;
+    }
+    let Some(ucm) = wv.user_content_manager() else { return };
+    let m: *mut webkit2gtk::ffi::WebKitUserContentManager = ucm.to_glib_none().0;
+    unsafe {
+        if want {
+            webkit2gtk::ffi::webkit_user_content_manager_add_filter(m, f);
+        } else {
+            webkit2gtk::ffi::webkit_user_content_manager_remove_all_filters(m);
+        }
+    }
+    st.blocking.set(want);
+}
+
+fn apply_rules_all() {
+    let all: Vec<Rc<St>> = STATES.with(|m| m.borrow().values().cloned().collect());
+    for st in all {
+        let wv = st.view.borrow().as_ref().and_then(|w| w.upgrade());
+        if let Some(wv) = wv {
+            // nouvelle liste : on retire l'ancienne avant de poser celle-ci
+            if st.blocking.get() {
+                st.blocking.set(false);
+                if let Some(ucm) = wv.user_content_manager() {
+                    use glib::translate::ToGlibPtr;
+                    let m: *mut webkit2gtk::ffi::WebKitUserContentManager = ucm.to_glib_none().0;
+                    unsafe { webkit2gtk::ffi::webkit_user_content_manager_remove_all_filters(m) };
+                }
+            }
+            apply_rules(&wv, &st);
+        }
+    }
+}
+
+/// Bloqueur activé ou coupé dans les réglages.
+pub fn set_rules_enabled(on: bool) {
+    RULES_ON.with(|o| o.set(on));
+    apply_rules_all();
+}
+
+/// Le site affiché par cette vue est-il exclu du blocage ? (vérifié à chaque navigation)
+pub fn set_site_blocking(wv: &Wv, on: bool) {
+    let st = state(wv);
+    st.excluded.set(!on);
+    apply_rules(wv, &st);
+}
+
+struct Compile {
+    id: String,
+    json: String,
+    done: Box<dyn FnOnce(Result<(), String>)>,
+}
+
+fn take_error(err: *mut glib::ffi::GError) -> String {
+    if err.is_null() {
+        return "erreur inconnue".into();
+    }
+    unsafe {
+        let msg = std::ffi::CStr::from_ptr((*err).message).to_string_lossy().to_string();
+        glib::ffi::g_error_free(err);
+        msg
+    }
+}
+
+fn use_rules(f: *mut webkit2gtk::ffi::WebKitUserContentFilter, id: &str) {
+    let old = RULES.with(|r| r.replace(f));
+    RULES_ID.with(|r| *r.borrow_mut() = id.to_string());
+    apply_rules_all();
+    if !old.is_null() {
+        unsafe { webkit2gtk::ffi::webkit_user_content_filter_unref(old) };
+    }
+}
+
+unsafe extern "C" fn rules_saved(src: *mut glib::gobject_ffi::GObject, res: *mut gtk::gio::ffi::GAsyncResult, data: glib::ffi::gpointer) {
+    let c = unsafe { Box::from_raw(data as *mut Compile) };
+    let mut err = std::ptr::null_mut();
+    let f = unsafe { webkit2gtk::ffi::webkit_user_content_filter_store_save_finish(src as *mut _, res, &mut err) };
+    unsafe { glib::gobject_ffi::g_object_unref(src) };
+    if f.is_null() {
+        (c.done)(Err(take_error(err)));
+    } else {
+        use_rules(f, &c.id);
+        (c.done)(Ok(()));
+    }
+}
+
+unsafe extern "C" fn rules_loaded(src: *mut glib::gobject_ffi::GObject, res: *mut gtk::gio::ffi::GAsyncResult, data: glib::ffi::gpointer) {
+    let c = unsafe { Box::from_raw(data as *mut Compile) };
+    let mut err = std::ptr::null_mut();
+    let f = unsafe { webkit2gtk::ffi::webkit_user_content_filter_store_load_finish(src as *mut _, res, &mut err) };
+    if !f.is_null() {
+        unsafe { glib::gobject_ffi::g_object_unref(src) };
+        use_rules(f, &c.id);
+        (c.done)(Ok(()));
+        return;
+    }
+    if !err.is_null() {
+        unsafe { glib::ffi::g_error_free(err) };
+    }
+    // pas encore compilées : WebKit les compile une fois, puis les garde sur le disque
+    let Ok(id) = std::ffi::CString::new(c.id.clone()) else { return };
+    unsafe {
+        let bytes = glib::ffi::g_bytes_new(c.json.as_ptr() as *const _, c.json.len());
+        webkit2gtk::ffi::webkit_user_content_filter_store_save(src as *mut _, id.as_ptr(), bytes, std::ptr::null_mut(), Some(rules_saved), Box::into_raw(c) as glib::ffi::gpointer);
+        glib::ffi::g_bytes_unref(bytes);
+    }
+}
+
+/// Installe les règles de blocage (JSON WebKit) sur toutes les vues. Les règles compilées sont
+/// gardées dans `dir` sous l'identifiant donné : au lancement suivant, elles sont reprises telles quelles.
+pub fn install_rules(dir: &std::path::Path, id: &str, json: String, done: impl FnOnce(Result<(), String>) + 'static) {
+    if RULES_ID.with(|r| *r.borrow() == id) {
+        done(Ok(()));
+        return;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    // anciennes listes compilées : remplacées par celle-ci
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if !e.file_name().to_string_lossy().contains(id) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let (Ok(path), Ok(cid)) = (std::ffi::CString::new(dir.to_string_lossy().as_bytes()), std::ffi::CString::new(id)) else {
+        done(Err("chemin invalide".into()));
+        return;
+    };
+    let c = Box::new(Compile { id: id.to_string(), json, done: Box::new(done) });
+    unsafe {
+        let store = webkit2gtk::ffi::webkit_user_content_filter_store_new(path.as_ptr());
+        webkit2gtk::ffi::webkit_user_content_filter_store_load(store, cid.as_ptr(), std::ptr::null_mut(), Some(rules_loaded), Box::into_raw(c) as glib::ffi::gpointer);
+    }
+}
+
 /// À appeler à la création de chaque vue : la messagerie doit exister avant la première page.
 pub fn prepare(wv: &Wv) {
-    let _ = state(wv);
+    let st = state(wv);
+    apply_rules(wv, &st);
     if let Some(ctx) = wv.context() {
         if ctx.favicon_database_directory().is_none() {
             ctx.set_favicon_database_directory(None);

@@ -1,0 +1,13 @@
+Package: rustngo
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Ardiiigamer <364838356+Ardiiigamer@users.noreply.github.com>
+Depends: libwebkit2gtk-4.1-0, libsoup-3.0-0
+Recommends: tesseract-ocr, xdg-utils
+Suggests: tesseract-ocr-kor, tesseract-ocr-jpn, tesseract-ocr-chi-sim
+Section: web
+Priority: optional
+Homepage: https://ardiiigamer.github.io/RustNgo/
+Description: navigateur léger avec bloqueur de pubs intégré
+ RustNgo bloque les pubs et les pisteurs, traduit les pages et les scans,
+ affiche le prix des vols et range tes lectures. Moteur WebKitGTK.

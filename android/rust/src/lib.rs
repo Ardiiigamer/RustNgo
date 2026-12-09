@@ -332,9 +332,263 @@ pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nVolsSafeOpen<'l>(mut e
     if rustngo::flights::safe_open_url(&u) { JNI_TRUE } else { JNI_FALSE }
 }
 
+// ------------------------------------------------------------------ traduction (pages et sous-titres)
+
+/// Lots de textes à envoyer à Google : les adresses à appeler, dans l'ordre.
+fn tr_groups(texts: &[String]) -> (Vec<usize>, Vec<Vec<usize>>) {
+    let todo: Vec<usize> = (0..texts.len()).filter(|i| !rustngo::translate::skip(&texts[*i])).collect();
+    let parts: Vec<&str> = todo.iter().map(|i| texts[*i].trim()).collect();
+    (todo, rustngo::translate::batches(&parts, 4500))
+}
+
+fn tr_prepare(texts_json: &str) -> String {
+    let texts: Vec<String> = serde_json::from_str(texts_json).unwrap_or_default();
+    let (todo, groups) = tr_groups(&texts);
+    let urls: Vec<String> = groups
+        .iter()
+        .map(|g| {
+            let flat: Vec<String> = g.iter().map(|k| texts[todo[*k]].trim().replace('\n', " ")).collect();
+            let refs: Vec<&str> = flat.iter().map(|x| x.as_str()).collect();
+            rustngo::translate::url_auto_multi(&refs)
+        })
+        .collect();
+    serde_json::to_string(&urls).unwrap_or_else(|_| "[]".into())
+}
+
+/// Réponses de Google (une par adresse, null si échec) → traductions (null : garder l'original) et langue principale.
+fn tr_finish(texts_json: &str, bodies_json: &str, spoken: bool) -> String {
+    let texts: Vec<String> = serde_json::from_str(texts_json).unwrap_or_default();
+    let bodies: Vec<Option<String>> = serde_json::from_str(bodies_json).unwrap_or_default();
+    let (todo, groups) = tr_groups(&texts);
+    let mut out: Vec<Option<String>> = vec![None; texts.len()];
+    let mut langs: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (g, body) in groups.iter().zip(bodies.iter()) {
+        let Some(body) = body else { continue };
+        let Some(res) = rustngo::translate::parse_auto_multi(body, g.len()) else { continue };
+        for (k, (fr, lang)) in g.iter().zip(res) {
+            let i = todo[*k];
+            *langs.entry(lang.clone()).or_default() += 1;
+            if !lang.starts_with("fr") && !fr.trim().is_empty() {
+                out[i] = Some(rustngo::translate::finish(&lang, texts[i].trim(), &fr, spoken));
+            }
+        }
+    }
+    let lang = langs.into_iter().max_by_key(|(_, n)| *n).map(|(l, _)| l).unwrap_or_default();
+    serde_json::json!({"out": out, "lang": lang}).to_string()
+}
+
+fn sub_texts(file: &str) -> String {
+    match rustngo::translate::SubFile::parse(file) {
+        Some(f) => serde_json::to_string(&f.texts()).unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+fn sub_rebuild(file: &str, out_json: &str) -> String {
+    let out: Vec<Option<String>> = serde_json::from_str(out_json).unwrap_or_default();
+    rustngo::translate::SubFile::parse(file).map(|f| f.rebuild(&out)).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nTrPrepare<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, texts: JString<'l>) -> jstring {
+    let t = get(&mut env, &texts);
+    let s = tr_prepare(&t);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nTrFinish<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, texts: JString<'l>, bodies: JString<'l>, spoken: jboolean) -> jstring {
+    let (t, b) = (get(&mut env, &texts), get(&mut env, &bodies));
+    let s = tr_finish(&t, &b, spoken == JNI_TRUE);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSubTexts<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, file: JString<'l>) -> jstring {
+    let f = get(&mut env, &file);
+    let s = sub_texts(&f);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSubRebuild<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, file: JString<'l>, outs: JString<'l>) -> jstring {
+    let (f, o) = (get(&mut env, &file), get(&mut env, &outs));
+    let s = sub_rebuild(&f, &o);
+    out(&mut env, &s)
+}
+
+// ------------------------------------------------------------------ scripts des pages (mêmes que sous Windows)
+
+const PAGE_JS: &str = include_str!("../../../assets/page.js");
+const TR_JS: &str = include_str!("../../../assets/translate.js");
+const PAGE_TR_JS: &str = include_str!("pagetr.js");
+
+/// Aides de la page (mode sombre des sites, chapitres de scans, position de lecture), reliées à
+/// l'appli par l'objet `RustNgoPage`.
+fn page_script(nonce: &str, cfg: &str) -> String {
+    PAGE_JS.replace("window.chrome && window.chrome.webview", "window.RustNgoPage").replace("__PAGENONCE__", nonce).replace("__PAGECFG__", cfg)
+}
+
+/// Sous-titres des vidéos traduits, reliés à l'appli par l'objet `RustNgoTr`.
+fn subs_script(nonce: &str) -> String {
+    TR_JS.replace("window.chrome && window.chrome.webview", "window.RustNgoTr").replace("__TRNONCE__", nonce).replace("__TRCFG__", r#"{"subs":true}"#)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nPageScript<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, nonce: JString<'l>, cfg: JString<'l>) -> jstring {
+    let (n, c) = (get(&mut env, &nonce), get(&mut env, &cfg));
+    let s = page_script(&n, &c);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSubsScript<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, nonce: JString<'l>) -> jstring {
+    let n = get(&mut env, &nonce);
+    let s = subs_script(&n);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nPageTrScript<'l>(mut env: JNIEnv<'l>, _: JClass<'l>) -> jstring {
+    out(&mut env, PAGE_TR_JS)
+}
+
+// ------------------------------------------------------------------ synchronisation avec le PC (réseau local)
+
+/// Associations en cours (le temps que l'utilisateur compare les codes).
+static PAIRS: std::sync::Mutex<Vec<(i64, rustngo::sync::PairPending)>> = std::sync::Mutex::new(Vec::new());
+
+fn sync_discover() -> String {
+    serde_json::Value::from(rustngo::sync::discover(std::time::Duration::from_millis(1500))).to_string()
+}
+
+fn sync_pair_start(addr: &str, my_id: &str, my_name: &str) -> String {
+    match rustngo::sync::pair_start(addr.trim(), my_id, my_name) {
+        Ok(p) => {
+            let h = (u64::from_le_bytes(rustngo::sync::random_bytes::<8>()) >> 2) as i64;
+            let v = serde_json::json!({"ok": true, "h": h, "code": p.code, "pcId": p.pc_id, "pcName": p.pc_name});
+            let mut l = PAIRS.lock().unwrap();
+            l.push((h, p));
+            while l.len() > 3 {
+                l.remove(0);
+            }
+            v.to_string()
+        }
+        Err(e) => serde_json::json!({"ok": false, "error": e}).to_string(),
+    }
+}
+
+fn sync_pair_finish(h: i64, accept: bool) -> String {
+    let p = {
+        let mut l = PAIRS.lock().unwrap();
+        l.iter().position(|(x, _)| *x == h).map(|i| l.remove(i).1)
+    };
+    let Some(p) = p else { return serde_json::json!({"ok": false, "error": "Association expirée : recommence."}).to_string() };
+    match p.finish(accept) {
+        Ok(k) => serde_json::json!({"ok": true, "key": rustngo::sync::hex(&k)}).to_string(),
+        Err(e) => serde_json::json!({"ok": false, "error": e}).to_string(),
+    }
+}
+
+fn sync_run(addr: &str, my_id: &str, key_hex: &str, payload: &str) -> String {
+    let err = |e: &str| serde_json::json!({"op": "error", "error": e}).to_string();
+    let Some(key) = rustngo::sync::unhex(key_hex).and_then(|b| <[u8; 32]>::try_from(b).ok()) else { return err("Clé d'association illisible : associe à nouveau le téléphone.") };
+    let Ok(payload) = serde_json::from_str::<serde_json::Value>(payload) else { return err("données illisibles") };
+    match rustngo::sync::exchange(addr.trim(), my_id, &key, &payload) {
+        Ok(v) => v.to_string(),
+        Err(e) => err(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSyncNewId<'l>(mut env: JNIEnv<'l>, _: JClass<'l>) -> jstring {
+    out(&mut env, &rustngo::sync::new_device_id())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSyncDiscover<'l>(mut env: JNIEnv<'l>, _: JClass<'l>) -> jstring {
+    let s = sync_discover();
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSyncPairStart<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, addr: JString<'l>, id: JString<'l>, name: JString<'l>) -> jstring {
+    let (a, i, n) = (get(&mut env, &addr), get(&mut env, &id), get(&mut env, &name));
+    let s = sync_pair_start(&a, &i, &n);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSyncPairFinish<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, h: jni::sys::jlong, accept: jboolean) -> jstring {
+    let s = sync_pair_finish(h, accept == JNI_TRUE);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSyncRun<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, addr: JString<'l>, id: JString<'l>, key: JString<'l>, payload: JString<'l>) -> jstring {
+    let (a, i, k, p) = (get(&mut env, &addr), get(&mut env, &id), get(&mut env, &key), get(&mut env, &payload));
+    let s = sync_run(&a, &i, &k, &p);
+    out(&mut env, &s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Pc(std::sync::Mutex<Option<[u8; 32]>>);
+
+    impl rustngo::sync::Host for Pc {
+        fn me(&self) -> (String, String) {
+            ("00112233445566778899aabbccddeeff".into(), "Bureau".into())
+        }
+        fn pairing_open(&self) -> bool {
+            true
+        }
+        fn ask_pair(&self, _: u64, _: &str, _: &str, _: &str, answer: std::sync::mpsc::Sender<bool>) {
+            let _ = answer.send(true);
+        }
+        fn pair_cancelled(&self, _: u64, _: &str) {}
+        fn paired(&self, _: u64, _: &str, _: &str, key: [u8; 32]) {
+            *self.0.lock().unwrap() = Some(key);
+        }
+        fn key_for(&self, _: &str) -> Option<[u8; 32]> {
+            *self.0.lock().unwrap()
+        }
+        fn exchange(&self, _: &str, req: serde_json::Value) -> Option<serde_json::Value> {
+            Some(serde_json::json!({"op": "done", "n": req["bookmarks"].as_array().map(|a| a.len())}))
+        }
+    }
+
+    #[test]
+    fn synchro_avec_le_pc() {
+        let pc = std::sync::Arc::new(Pc(std::sync::Mutex::new(None)));
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        {
+            let pc = pc.clone();
+            std::thread::spawn(move || {
+                for s in l.incoming().take(2) {
+                    let pc = pc.clone();
+                    std::thread::spawn(move || {
+                        let _ = rustngo::sync::serve(s.unwrap(), &*pc);
+                    });
+                }
+            });
+        }
+        let id = rustngo::sync::new_device_id();
+        let v: serde_json::Value = serde_json::from_str(&sync_pair_start(&addr, &id, "Pixel")).unwrap();
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v["pcName"], "Bureau");
+        let f: serde_json::Value = serde_json::from_str(&sync_pair_finish(v["h"].as_i64().unwrap(), true)).unwrap();
+        let key = f["key"].as_str().unwrap().to_string();
+        let r: serde_json::Value = serde_json::from_str(&sync_run(&addr, &id, &key, r#"{"op":"sync","bookmarks":[{"url":"https://a/"}]}"#)).unwrap();
+        assert_eq!(r["n"], 1, "{r}");
+        // association inconnue, clé illisible, PC injoignable
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&sync_pair_finish(42, true)).unwrap()["ok"], false);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&sync_run(&addr, &id, "zz", "{}")).unwrap()["op"], "error");
+        let bad: serde_json::Value = serde_json::from_str(&sync_pair_start("127.0.0.1:1", &id, "x")).unwrap();
+        assert!(bad["error"].as_str().unwrap().contains("Impossible de joindre"));
+    }
 
     #[test]
     fn bridge_logic() {
@@ -370,5 +624,26 @@ mod tests {
         assert_eq!(vols_requests("[]"), "[]");
         let r: serde_json::Value = serde_json::from_str(&vols_apply("[]", "[]", 1)).unwrap();
         assert!(r["alerts"].as_array().unwrap().is_empty() && r["notice"].is_null());
+    }
+
+    #[test]
+    fn traduction_et_scripts() {
+        let texts = r#"["Hello world", "42", "https://example.com", "Good morning"]"#;
+        let urls: Vec<String> = serde_json::from_str(&tr_prepare(texts)).unwrap();
+        assert_eq!(urls.len(), 1);
+        assert!(urls[0].contains("q=Hello%20world") && urls[0].contains("q=Good%20morning") && !urls[0].contains("q=42"));
+        let body = r#"[["Bonjour le monde","en"],["Bonjour","en"]]"#;
+        let r: serde_json::Value = serde_json::from_str(&tr_finish(texts, &serde_json::to_string(&vec![Some(body)]).unwrap(), false)).unwrap();
+        assert_eq!(r["out"][0], "Bonjour le monde");
+        assert!(r["out"][1].is_null() && r["out"][2].is_null());
+        assert_eq!(r["lang"], "en");
+        let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n";
+        let t: Vec<String> = serde_json::from_str(&sub_texts(vtt)).unwrap();
+        assert_eq!(t, vec!["Hello"]);
+        assert!(sub_rebuild(vtt, r#"["Bonjour"]"#).contains("Bonjour"));
+        assert_eq!(sub_texts("pas des sous-titres"), "");
+        let p = page_script("abc", "{}");
+        assert!(p.contains("window.RustNgoPage") && !p.contains("chrome.webview") && p.contains("'abc'"));
+        assert!(subs_script("xyz").contains("window.RustNgoTr"));
     }
 }

@@ -35,4 +35,20 @@ object Core {
     @JvmStatic external fun nVolsRequests(alerts: String): String
     @JvmStatic external fun nVolsApply(alerts: String, results: String, now: Long): String
     @JvmStatic external fun nVolsSafeOpen(url: String): Boolean
+
+    // traduction (pages et sous-titres) et scripts des pages, communs avec Windows
+    @JvmStatic external fun nTrPrepare(texts: String): String
+    @JvmStatic external fun nTrFinish(texts: String, bodies: String, spoken: Boolean): String
+    @JvmStatic external fun nSubTexts(file: String): String
+    @JvmStatic external fun nSubRebuild(file: String, out: String): String
+    @JvmStatic external fun nPageScript(nonce: String, cfg: String): String
+    @JvmStatic external fun nSubsScript(nonce: String): String
+    @JvmStatic external fun nPageTrScript(): String
+
+    // synchronisation avec le PC (réseau local, chiffrée)
+    @JvmStatic external fun nSyncNewId(): String
+    @JvmStatic external fun nSyncDiscover(): String
+    @JvmStatic external fun nSyncPairStart(addr: String, id: String, name: String): String
+    @JvmStatic external fun nSyncPairFinish(h: Long, accept: Boolean): String
+    @JvmStatic external fun nSyncRun(addr: String, id: String, key: String, payload: String): String
 }

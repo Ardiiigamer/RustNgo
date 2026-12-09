@@ -98,6 +98,19 @@ jobs:
           # mises à jour automatiques : RustNgo télécharge seulement ce fichier et vérifie son empreinte
           cp RustNgo-linux/RustNgo RustNgo-linux-x86_64
           sha256sum RustNgo-linux-x86_64 > RustNgo-linux-x86_64.sha256
+      - name: Paquet .deb (Debian, Ubuntu, Mint)
+        run: |
+          set -e
+          v="$(grep -m1 '^version' Cargo.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          root="dist/deb/rustngo_${v}_amd64"
+          mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/256x256/apps" "$root/usr/share/doc/rustngo"
+          install -m 755 target/release/RustNgo "$root/usr/bin/rustngo"
+          install -m 644 docs/icon-256.png "$root/usr/share/icons/hicolor/256x256/apps/rustngo.png"
+          install -m 644 packaging/linux/LISEZMOI.txt LICENSE TIERS.md "$root/usr/share/doc/rustngo/"
+          sed "s/@VERSION@/$v/" packaging/linux/control > "$root/DEBIAN/control"
+          install -m 644 packaging/linux/rustngo.desktop "$root/usr/share/applications/rustngo.desktop"
+          dpkg-deb --build --root-owner-group "$root" dist/RustNgo-linux-amd64.deb
+          cd dist && sha256sum RustNgo-linux-amd64.deb > RustNgo-linux-amd64.deb.sha256
       - uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -105,6 +118,8 @@ jobs:
             dist/RustNgo-linux-x86_64.tar.gz.sha256
             dist/RustNgo-linux-x86_64
             dist/RustNgo-linux-x86_64.sha256
+            dist/RustNgo-linux-amd64.deb
+            dist/RustNgo-linux-amd64.deb.sha256
 
   # Annonce sur les réseaux configurés (secrets du dépôt), une fois RustNgo.exe joint à la version.
   # Réglages : .github/ANNONCES.md

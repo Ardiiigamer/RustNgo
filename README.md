@@ -27,6 +27,7 @@ Site : <https://ardiiigamer.github.io/RustNgo/> · Téléchargement : [Windows](
 - **Page Nouvel onglet** avec « Reprendre la lecture » (dernier chapitre de chaque série et où la lecture s'est arrêtée), favoris et sites les plus visités ; **plein écran** (`F11`).
 - **Page des nouveautés** et **mises à jour sans fermer à la main** : quand une nouvelle version est prête, RustNgo propose de redémarrer et rouvre les onglets.
 - **Navigateur par défaut** : un bouton dans les Réglages inscrit RustNgo auprès de Windows ; les liens cliqués dans les autres applications s'ouvrent dans un nouvel onglet.
+- **Synchronisation PC ↔ téléphone (désactivée par défaut)** : favoris, historique, lectures de scans et onglets ouverts, échangés directement par le Wi-Fi de la maison. Association avec un code à 6 chiffres comparé sur les deux écrans (échange de clés X25519), puis chaque échange est chiffré (ChaCha20-Poly1305). Aucun serveur, rien ne passe par Internet.
 - **Assistant Claude (optionnel, désactivé par défaut)** : accès local uniquement (canal nommé Windows + jeton aléatoire), confirmation à chaque action, onglets privés et sites sensibles exclus.
 
 ## Installer
@@ -41,17 +42,21 @@ Chaque version publiée est accompagnée de son empreinte SHA-256 (`.sha256`) po
 
 ### Linux
 
+Debian, Ubuntu, Mint : téléchargez [`RustNgo-linux-amd64.deb`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-amd64.deb) et ouvrez-le (ou `sudo apt install ./RustNgo-linux-amd64.deb`). Les dépendances s'installent avec.
+
+Autres distributions :
+
 1. Installez WebKitGTK 4.1 si besoin : `sudo apt install libwebkit2gtk-4.1-0` (Ubuntu 22.04+, Debian 12+, Mint 21+), `sudo dnf install webkit2gtk4.1` (Fedora) ou `sudo pacman -S webkit2gtk-4.1` (Arch).
 2. Téléchargez [`RustNgo-linux-x86_64.tar.gz`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-x86_64.tar.gz) et extrayez-le.
 3. Lancez `./installer.sh` dans le dossier : RustNgo est copié dans `~/.local/share/RustNgo/app` et ajouté au menu des applications.
 
-La version Linux reprend le code de la version Windows (onglets, groupes, panneaux, historique, favoris, téléchargements, vols, traduction des pages, accès Claude) avec le moteur WebKitGTK. Le blocage passe par le filtre réseau local de RustNgo et le masquage des emplacements ; la traduction des scans et les outils propres à Windows n'y sont pas encore.
+La version Linux reprend le code de la version Windows (onglets, groupes, panneaux, historique, favoris, téléchargements, vols, traduction des pages, accès Claude) avec le moteur WebKitGTK. Le blocage passe par les règles de blocage de WebKit (mêmes listes que sous Windows), le filtre réseau local et le masquage des emplacements. La traduction des scans lit le texte des images avec Tesseract (`sudo apt install tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn`). Les outils propres à Windows n'y sont pas.
 
 ### Android (version de test)
 
 Téléchargez [`RustNgo-android.apk`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk) sur le téléphone, ouvrez-le et autorisez l'installation depuis cette source quand Android le demande. Android 7 ou plus récent. Ensuite, l'appli vérifie elle-même les nouvelles versions sur GitHub (empreinte SHA-256 contrôlée, installation confirmée par Android).
 
-La version Android reprend le même cœur que la version Windows (bloqueur, anti-pop-up, alerte de sécurité) avec une interface pensée pour le téléphone : barre d'adresse en bas avec suggestions, onglets, navigation privée dans le même onglet (Android System WebView récent requis), favoris, historique, téléchargements, vidéo en plein écran, prix des vols, navigateur par défaut. Le nettoyage du PC et l'assistant Claude restent propres à Windows.
+La version Android reprend le même cœur que la version Windows (bloqueur, anti-pop-up, alerte de sécurité) avec une interface pensée pour le téléphone : barre d'adresse en bas avec suggestions, onglets, navigation privée dans le même onglet (Android System WebView récent requis), favoris, historique, téléchargements, vidéo en plein écran, prix des vols, navigateur par défaut, traduction des pages et des sous-titres, mode sombre des sites, reprise de lecture des scans, synchronisation avec le PC. Le nettoyage du PC et l'assistant Claude restent propres à Windows.
 
 ## Raccourcis
 
@@ -74,6 +79,7 @@ La version Android reprend le même cœur que la version Windows (bloqueur, anti
 - **Traduction** : avec le service Google (réglage par défaut), le texte à traduire (bulles, sous-titres, texte de la page) est envoyé à Google, sans cookies ni compte. Avec « Traducteur du PC uniquement », tout reste sur l'ordinateur.
 - **Navigation privée** : aucune traduction, page ou position de lecture n'est gardée sur le disque, et les sites visités n'apparaissent pas dans le journal.
 - Traductions en cache, pages gardées (option « Garder les pages pour améliorer », 300 Mo au plus) et traducteur : `%LOCALAPPDATA%\RustNgo`.
+- **Synchronisation avec le téléphone** : désactivée, RustNgo n'écoute pas sur le réseau. Activée, il écoute sur le port 47821 (TCP, échanges) et 47822 (UDP, pour que le téléphone le trouve), ne répond qu'aux adresses du réseau local, et n'accepte une association que dans les 5 minutes suivant un clic sur « Associer un téléphone », après comparaison du code. Sous Windows, autorisez RustNgo pour les « Réseaux privés » seulement.
 - Pour désinstaller : supprimez le dossier du programme et les deux dossiers ci-dessus.
 
 ## Compiler
@@ -123,6 +129,7 @@ Publier une version : sur la page « Releases », créez une version avec une é
 | `src/filters.rs`, `assets/` | Moteur de blocage, règles intégrées, scripts anti-pop-up et anti-pub |
 | `src/security.rs`, `assets/security.js` | Analyse passive de la sécurité des sites |
 | `src/store.rs`, `src/import.rs` | Réglages, historique, favoris, import Chrome / Edge |
+| `src/sync.rs`, `src/app/phone.rs` | Synchronisation PC ↔ téléphone : association, chiffrement, fusion des favoris |
 | `src/cleaner.rs` | Nettoyage du PC |
 | `src/mcp.rs`, `src/bin/rustngo-mcp.rs` | Serveur MCP local pour l'assistant Claude |
 | `src/scans.rs`, `src/app/ocr.rs`, `assets/scans.js` | Traduction des scans : nettoyage de l'OCR, mise en page dans les bulles, noms, mémoire par série |
@@ -142,7 +149,6 @@ Publier une version : sur la page « Releases », créez une version avec une é
 
 - Bibliothèque des séries suivies, avec signal de nouveau chapitre
 - Mode lecture (défilement automatique, chapitre suivant enchaîné)
-- Synchronisation PC et Android par le réseau local, sans service en ligne
 - Mode compact et écran partagé
 
 ## Contribuer

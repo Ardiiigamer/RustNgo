@@ -91,6 +91,15 @@ class Tab(val id: Int, var url: String, var private: Boolean) {
     /** page Vols : canal de réponse vers la page, et écoute posée sur la vue */
     var volsReply: JavaScriptReplyProxy? = null
     var volsListener = false
+    /** page traduite en français (texte de la page) */
+    var translated = false
+    var trGen = 0
+    /** script des aides de la page (mode sombre, chapitres) et réglages avec lesquels il a été posé */
+    var pageScript: ScriptHandler? = null
+    var pageCfg = ""
+    /** reprise de lecture : position à retrouver une fois la page chargée */
+    var resumeUrl = ""
+    var resumeFrac = -1.0
 }
 
 class BrowserActivity : Activity() {
@@ -111,6 +120,12 @@ class BrowserActivity : Activity() {
     private var volsNonce = ""
     private var volsChecking = false
     private var suggestPopup: ListPopupWindow? = null
+    private lateinit var reading: Reading
+    private lateinit var sync: SyncStore
+    @Volatile private var syncBusy = false
+    /** jetons de session des scripts de page (aides, sous-titres) */
+    private val pageNonce = randomHex()
+    private val trNonce = randomHex()
     private var suggestions: List<Entry> = emptyList()
     private val tabs = mutableListOf<Tab>()
     private var active = 0
@@ -147,6 +162,8 @@ class BrowserActivity : Activity() {
         settings = Settings(this)
         store = Store(this)
         vols = VolsStore(this)
+        reading = Reading(this)
+        sync = SyncStore(this)
         setContentView(R.layout.activity_browser)
         root = findViewById(R.id.root)
         mainBox = findViewById(R.id.main)
@@ -192,8 +209,11 @@ class BrowserActivity : Activity() {
         super.onResume()
         current()?.webView?.onResume()
         refreshEarlyScripts()
+        refreshPageScripts()
         refreshUi()
         maybeCheckUpdate()
+        // synchronisation discrète avec le PC (au plus tous les quarts d'heure)
+        if (sync.paired && System.currentTimeMillis() - sync.lastTry > 15 * 60_000L) runSync(true)
         if (!volsChecking && vols.due(System.currentTimeMillis())) startVolsCheck(null, 0)
     }
 
@@ -399,6 +419,24 @@ class BrowserActivity : Activity() {
         if (startScriptSupported) {
             t.early = WebViewCompat.addDocumentStartJavaScript(wv, Core.nEarlyScript(settings.adblock, settings.allowJson()), setOf("*"))
         }
+        if (startScriptSupported && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            try {
+                // aides de la page (mode sombre, chapitres de scans) : même script que sous Windows
+                WebViewCompat.addWebMessageListener(wv, "RustNgoPage", setOf("*")) { _, message, _, isMainFrame, _ ->
+                    if (isMainFrame) onPageMessage(t, message.data ?: "")
+                }
+                t.pageCfg = pageCfg()
+                t.pageScript = WebViewCompat.addDocumentStartJavaScript(wv, Core.nPageScript(pageNonce, t.pageCfg), setOf("*"))
+                // sous-titres des vidéos traduits (réglage)
+                if (settings.subsFr) {
+                    WebViewCompat.addWebMessageListener(wv, "RustNgoTr", setOf("*")) { _, message, _, isMainFrame, reply ->
+                        if (isMainFrame) onTrMessage(t, message.data ?: "", reply)
+                    }
+                    WebViewCompat.addDocumentStartJavaScript(wv, Core.nSubsScript(trNonce), setOf("*"))
+                }
+            } catch (_: Exception) {
+            }
+        }
         wv.webViewClient = Client(t)
         wv.webChromeClient = Chrome(t)
         wv.setDownloadListener { url, agent, disposition, mime, _ -> download(t, url, agent, disposition, mime) }
@@ -534,6 +572,10 @@ class BrowserActivity : Activity() {
 
     private fun pageStarted(t: Tab, url: String) {
         if (url != "about:blank") stopVolsListener(t)
+        if (t.translated) {
+            t.translated = false
+            t.trGen++
+        }
         if (url.startsWith("http")) {
             t.url = url
             t.top = url
@@ -559,6 +601,13 @@ class BrowserActivity : Activity() {
 
     private fun pageFinished(t: Tab, view: WebView, url: String) {
         t.loading = false
+        if (t.resumeFrac >= 0 && url.substringBefore('#') == t.resumeUrl.substringBefore('#')) {
+            val f = t.resumeFrac
+            t.resumeFrac = -1.0
+            // les images arrivent peu à peu : on recale la position plusieurs fois
+            val js = "(function(){var e=document.scrollingElement||document.documentElement;e.scrollTo(0,$f*(e.scrollHeight-innerHeight));})()"
+            for (d in longArrayOf(300, 1500, 3500, 7000)) ui.postDelayed({ if (t.webView === view && view.url == url) view.evaluateJavascript(js, null) }, d)
+        }
         if (url.startsWith("http")) {
             t.url = view.url ?: url
             if (!t.private) store.addHistory(t.url, view.title ?: "", settings.historyDays)
@@ -902,6 +951,9 @@ class BrowserActivity : Activity() {
             1 to "Nouvel onglet",
             2 to "Nouvel onglet privé",
             13 to "✈ Vols pas chers",
+            14 to if (t.translated) "Afficher la page d'origine" else "Traduire la page en français",
+            15 to "Mes lectures (scans)",
+            16 to "Synchroniser avec le PC",
             3 to if (t.private) "Quitter la navigation privée" else "Passer cet onglet en privé",
             4 to "Actualiser",
             5 to "Page suivante",
@@ -923,6 +975,9 @@ class BrowserActivity : Activity() {
                     val i = tabs.indexOfFirst { it.url == VOLS }
                     if (i >= 0) select(i) else openTab(VOLS, t.private, true)
                 }
+                14 -> translatePage(t)
+                15 -> showReading()
+                16 -> showSync()
                 3 -> togglePrivate()
                 4 -> t.webView?.reload()
                 5 -> t.webView?.goForward()
@@ -1250,6 +1305,423 @@ class BrowserActivity : Activity() {
         } catch (_: Exception) {
             "<html><body style='font-family:sans-serif;padding:24px'><h2>Vols pas chers</h2><p>Page indisponible.</p></body></html>"
         }
+    }
+
+    // ------------------------------------------------------------------ aides des pages, traduction, lectures
+
+    private fun randomHex(): String = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    /** Réglages donnés au script des pages (le mode « comme le téléphone » suit le thème du téléphone). */
+    private fun pageCfg(): String {
+        val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val mode = when (settings.darkMode) {
+            "on" -> "on"
+            "auto" -> if (night) "on" else "off"
+            else -> "off"
+        }
+        return JSONObject().put("gestures", false).put("sb", false)
+            .put("dark", JSONObject().put("mode", mode).put("on", JSONArray()).put("off", JSONArray())).toString()
+    }
+
+    /** Réglage changé (mode sombre, thème du téléphone) : le script des pages suivantes est mis à jour. */
+    private fun refreshPageScripts() {
+        if (!startScriptSupported) return
+        val cfg = pageCfg()
+        for (t in tabs) {
+            val wv = t.webView ?: continue
+            if (t.pageScript == null || t.pageCfg == cfg) continue
+            try {
+                t.pageScript?.remove()
+                t.pageCfg = cfg
+                t.pageScript = WebViewCompat.addDocumentStartJavaScript(wv, Core.nPageScript(pageNonce, cfg), setOf("*"))
+                wv.evaluateJavascript("window.__rngPage&&window.__rngPage.cfg&&window.__rngPage.cfg($cfg)", null)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Messages du script des pages : chapitre de scan ouvert, position de lecture. */
+    private fun onPageMessage(t: Tab, data: String) {
+        if (data.length > 64 * 1024) return
+        val m = try { JSONObject(data) } catch (_: Exception) { return }
+        if (m.optString("n") != pageNonce || t.private) return
+        when (m.optString("op")) {
+            "chapter" -> reading.chapter(m.optString("series"), m.optString("name"), m.optDouble("num", 0.0), m.optString("url"), t.title.ifBlank { m.optString("name") })
+            "progress" -> reading.progress(m.optString("series"), m.optString("url"), m.optDouble("frac", 0.0))
+        }
+    }
+
+    /** Sous-titres : demandes de traduction du script des vidéos (même format que sous Windows). */
+    private fun onTrMessage(t: Tab, data: String, reply: JavaScriptReplyProxy) {
+        if (data.length > 4 * 1024 * 1024 || !settings.subsFr) return
+        val m = try { JSONObject(data) } catch (_: Exception) { return }
+        if (m.optString("n") != trNonce) return
+        val rid = m.optLong("id")
+        fun send(body: String) {
+            ui.post {
+                try {
+                    reply.postMessage(body)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        val head = "{\"rng\":\"tr\",\"id\":$rid,"
+        when (m.optString("op")) {
+            "texts" -> {
+                val arr = m.optJSONArray("texts") ?: return
+                val texts = (0 until minOf(arr.length(), 400)).map { arr.optString(it).take(3000) }
+                val spoken = m.optBoolean("spoken", true)
+                Thread {
+                    val (out, lang) = Translator.translate(texts, spoken)
+                    send(head + "\"ok\":true,\"out\":" + JSONArray(out.map { it ?: JSONObject.NULL }) + ",\"lang\":" + JSONObject.quote(lang) + "}")
+                }.start()
+            }
+            "file" -> {
+                val text = m.optString("text")
+                if (text.length > 3_000_000) return send(head + "\"ok\":false,\"error\":\"fichier trop grand\"}")
+                Thread {
+                    val fr = Translator.translateFile(text)
+                    send(if (fr == null) head + "\"ok\":false,\"error\":\"déjà en français ou traduction indisponible\"}" else head + "\"ok\":true,\"text\":" + JSONObject.quote(fr) + "}")
+                }.start()
+            }
+        }
+    }
+
+    /** Traduit le texte de la page en français, lot par lot (et ce qui s'ajoute en défilant). Un second appui remet l'original. */
+    private fun translatePage(t: Tab) {
+        val wv = t.webView ?: return
+        if (!t.url.startsWith("http")) {
+            toast("Rien à traduire sur cette page")
+            return
+        }
+        if (t.translated) {
+            t.translated = false
+            t.trGen++
+            wv.evaluateJavascript("window.__rngPageTr&&window.__rngPageTr.toggle(false)", null)
+            toast("Page d'origine")
+            return
+        }
+        t.translated = true
+        val gen = ++t.trGen
+        toast("Traduction de la page…")
+        wv.evaluateJavascript(Core.nPageTrScript() + ";window.__rngPageTr.toggle(true);", null)
+        pageTrStep(t, gen, 0)
+    }
+
+    private fun pageTrStep(t: Tab, gen: Int, idle: Int) {
+        val wv = t.webView ?: return
+        if (!t.translated || gen != t.trGen) return
+        wv.evaluateJavascript("window.__rngPageTr?JSON.stringify(window.__rngPageTr.collect()):'null'") { res ->
+            val inner = try { org.json.JSONTokener(res ?: "").nextValue() as? String } catch (_: Exception) { null }
+            val o = inner?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+            if (o == null) {
+                // rien de nouveau : on revient voir de temps en temps (contenu ajouté en défilant)
+                if (idle < 60) ui.postDelayed({ pageTrStep(t, gen, idle + 1) }, 3000)
+                return@evaluateJavascript
+            }
+            val id = o.optInt("id")
+            val arr = o.optJSONArray("texts") ?: JSONArray()
+            val texts = (0 until arr.length()).map { arr.optString(it) }
+            Thread {
+                val (out, lang) = Translator.translate(texts, false)
+                ui.post {
+                    if (!t.translated || gen != t.trGen) return@post
+                    if (out.none { it != null } && lang.isEmpty()) toast("Traduction indisponible pour l'instant (connexion ?)")
+                    t.webView?.evaluateJavascript("window.__rngPageTr&&window.__rngPageTr.apply($id," + JSONArray(out.map { it ?: JSONObject.NULL }) + ")", null)
+                    pageTrStep(t, gen, 0)
+                }
+            }.start()
+        }
+    }
+
+    /** Séries de scans en cours : reprendre au chapitre et à l'endroit où tu t'étais arrêté. */
+    private fun showReading() {
+        val list = reading.items.toList()
+        if (list.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Mes lectures")
+                .setMessage("Les séries de scans que tu lis apparaîtront ici, avec le chapitre et l'endroit où tu t'es arrêté.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val labels = list.map { r ->
+            val chap = if (r.num > 0) " — chapitre " + (if (r.num % 1.0 == 0.0) r.num.toLong().toString() else r.num.toString()) else ""
+            val pct = if (r.frac > 0.02) " (" + (r.frac * 100).toInt() + " %)" else ""
+            r.name.ifBlank { r.title.ifBlank { Core.nHost(r.url) } } + chap + pct
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Mes lectures")
+            .setItems(labels) { _, i ->
+                val r = list[i]
+                openTab(r.url, false, true)
+                current()?.let { t ->
+                    t.resumeUrl = r.url
+                    t.resumeFrac = r.frac
+                }
+            }
+            .setNeutralButton("Retirer une série") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Retirer de mes lectures")
+                    .setItems(labels) { _, i -> reading.remove(list[i].series) }
+                    .setNegativeButton("Annuler", null).show()
+            }
+            .setNegativeButton("Fermer", null).show()
+    }
+
+    // ------------------------------------------------------------------ synchronisation avec le PC
+
+    private fun agoText(ts: Long): String {
+        val s = (System.currentTimeMillis() - ts) / 1000
+        return when {
+            s < 60 -> "à l'instant"
+            s < 3600 -> "il y a ${s / 60} min"
+            s < 86400 -> "il y a ${s / 3600} h"
+            else -> "il y a ${s / 86400} j"
+        }
+    }
+
+    private fun alert(title: String, msg: String) {
+        if (isFinishing) return
+        AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("OK", null).show()
+    }
+
+    private fun waitBox(msg: String): AlertDialog =
+        AlertDialog.Builder(this).setMessage(msg).setCancelable(false).show()
+
+    private fun showSync() {
+        if (!sync.paired) {
+            AlertDialog.Builder(this).setTitle("Synchroniser avec le PC")
+                .setMessage(
+                    "Retrouve sur ton PC tes favoris, ton historique, tes lectures de scans et tes onglets ouverts, et inversement. " +
+                        "Tout passe directement par ton Wi-Fi, chiffré : rien ne passe par Internet.\n\n" +
+                        "Sur le PC : RustNgo › Réglages › « Synchroniser avec le téléphone » : active la synchronisation, puis clique sur « Associer un téléphone »."
+                )
+                .setPositiveButton("Associer ce téléphone") { _, _ -> findPc() }
+                .setNegativeButton("Annuler", null).show()
+            return
+        }
+        val last = if (sync.lastSync > 0) "synchronisé " + agoText(sync.lastSync) else "pas encore synchronisé"
+        val items = arrayOf("Synchroniser maintenant", "Onglets ouverts sur le PC", "Dissocier ce PC")
+        AlertDialog.Builder(this).setTitle("« ${sync.pcName} » — $last")
+            .setItems(items) { _, i ->
+                when (i) {
+                    0 -> if (syncBusy) toast("Synchronisation déjà en cours…") else runSync(false)
+                    1 -> showPcTabs()
+                    2 -> AlertDialog.Builder(this).setTitle("Dissocier « ${sync.pcName} » ?")
+                        .setMessage("Ce téléphone ne se synchronisera plus avec ce PC. Tes favoris et ton historique restent sur le téléphone. Pense à le retirer aussi dans RustNgo sur le PC (panneau Téléphone).")
+                        .setPositiveButton("Dissocier") { _, _ ->
+                            sync.forget()
+                            toast("PC dissocié")
+                        }
+                        .setNegativeButton("Annuler", null).show()
+                }
+            }
+            .setNegativeButton("Fermer", null).show()
+    }
+
+    /** Cherche RustNgo sur le Wi-Fi (le PC répond s'il a la synchronisation activée). */
+    private fun findPc() {
+        val wait = waitBox("Recherche de RustNgo sur le Wi-Fi…")
+        Thread {
+            val found = try { JSONArray(Core.nSyncDiscover()) } catch (_: Exception) { JSONArray() }
+            ui.post {
+                wait.dismiss()
+                if (isFinishing) return@post
+                val list = (0 until found.length()).mapNotNull { found.optJSONObject(it) }
+                if (list.isEmpty()) {
+                    askPcAddress("RustNgo n'a pas été trouvé sur le Wi-Fi. Vérifie que le téléphone et le PC sont sur le même réseau et que la synchronisation est activée sur le PC, ou tape l'adresse que le PC affiche :")
+                    return@post
+                }
+                val labels = list.map { it.optString("name") + "   " + it.optString("addr").substringBeforeLast(':') } + "Taper l'adresse…"
+                AlertDialog.Builder(this).setTitle("Choisis ton PC")
+                    .setItems(labels.toTypedArray()) { _, i ->
+                        if (i < list.size) pairWith(list[i].optString("addr")) else askPcAddress("Adresse affichée par RustNgo sur le PC (panneau Téléphone) :")
+                    }
+                    .setNegativeButton("Annuler", null).show()
+            }
+        }.start()
+    }
+
+    private fun askPcAddress(msg: String) {
+        val input = EditText(this).apply {
+            hint = "192.168.1.20"
+            setText(sync.addr.substringBeforeLast(':'))
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(dp(20), dp(4), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this).setTitle("Adresse du PC").setMessage(msg).setView(box)
+            .setPositiveButton("Associer") { _, _ ->
+                val a = input.text.toString().trim()
+                if (a.isNotEmpty()) pairWith(a)
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    private fun pairWith(addr: String) {
+        val wait = waitBox("Connexion au PC…")
+        Thread {
+            val r = try { JSONObject(Core.nSyncPairStart(addr, sync.deviceId, sync.deviceName)) } catch (_: Exception) { JSONObject() }
+            ui.post {
+                wait.dismiss()
+                if (isFinishing) return@post
+                if (!r.optBoolean("ok")) {
+                    alert("Association impossible", r.optString("error", "Erreur inconnue"))
+                    return@post
+                }
+                val h = r.optLong("h")
+                val code = TextView(this).apply {
+                    text = r.optString("code")
+                    textSize = 34f
+                    gravity = Gravity.CENTER
+                    typeface = Typeface.MONOSPACE
+                    letterSpacing = 0.12f
+                    setPadding(0, dp(16), 0, dp(4))
+                }
+                AlertDialog.Builder(this).setTitle("Compare avec le code du PC")
+                    .setMessage("« ${r.optString("pcName")} » affiche un code. Il doit être exactement le même que celui-ci. S'il est différent, quelqu'un d'autre essaie de s'associer : choisis « Différent ».")
+                    .setView(code).setCancelable(false)
+                    .setPositiveButton("Identique") { _, _ -> finishPair(h, true, addr, r) }
+                    .setNegativeButton("Différent") { _, _ -> finishPair(h, false, addr, r) }
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun finishPair(h: Long, ok: Boolean, addr: String, r: JSONObject) {
+        val wait = if (ok) waitBox("Clique aussi sur « Accepter » sur le PC…") else null
+        Thread {
+            val f = try { JSONObject(Core.nSyncPairFinish(h, ok)) } catch (_: Exception) { JSONObject() }
+            ui.post {
+                wait?.dismiss()
+                if (isFinishing) return@post
+                if (!ok) {
+                    toast("Association annulée")
+                    return@post
+                }
+                val key = f.optString("key")
+                if (!f.optBoolean("ok") || key.length != 64) {
+                    alert("Association impossible", f.optString("error", "Erreur inconnue"))
+                    return@post
+                }
+                sync.key = key
+                if (!sync.hasKey) {
+                    alert("Association impossible", "La clé n'a pas pu être enregistrée dans le coffre-fort du téléphone.")
+                    return@post
+                }
+                sync.pcName = r.optString("pcName")
+                sync.addr = addr
+                sync.lastSync = 0
+                sync.pcId = r.optString("pcId")
+                toast("Associé à « ${sync.pcName} »")
+                runSync(false)
+            }
+        }.start()
+    }
+
+    /** Ce que le téléphone envoie au PC (jamais les onglets privés). */
+    private fun syncPayload(): String {
+        val bm = JSONArray()
+        for (e in store.bookmarks) bm.put(JSONObject().put("url", e.url).put("title", e.title).put("ts", e.ts))
+        val histOn = settings.historyDays != 0
+        val hist = JSONArray()
+        if (histOn) {
+            val from = if (sync.lastSync > 0) sync.lastSync - 60_000 else 0L
+            for (e in store.history) if (e.ts >= from) hist.put(JSONObject().put("url", e.url).put("title", e.title).put("ts", e.ts))
+        }
+        val rd = JSONArray()
+        for (r in reading.items) rd.put(JSONObject().put("series", r.series).put("name", r.name).put("num", r.num).put("url", r.url).put("title", r.title).put("frac", r.frac).put("ts", r.ts))
+        val tb = JSONArray()
+        for (t in tabs) if (!t.private && t.url.startsWith("http")) tb.put(JSONObject().put("url", t.url).put("title", t.title))
+        return JSONObject().put("op", "sync").put("name", sync.deviceName).put("bookmarks", bm).put("historyOn", histOn).put("history", hist)
+            .put("reading", rd).put("tabs", tb).toString()
+    }
+
+    private fun runSync(silent: Boolean) {
+        if (syncBusy || !sync.paired) return
+        val key = sync.key
+        if (key == null) {
+            if (!silent) alert("Synchronisation impossible", "La clé d'association est illisible : dissocie puis associe à nouveau ce téléphone.")
+            return
+        }
+        syncBusy = true
+        val started = System.currentTimeMillis()
+        sync.lastTry = started
+        val payload = syncPayload()
+        val addr = sync.addr
+        val id = sync.deviceId
+        val pcId = sync.pcId
+        if (!silent) toast("Synchronisation avec « ${sync.pcName} »…")
+        Thread {
+            fun run(a: String) = try { JSONObject(Core.nSyncRun(a, id, key, payload)) } catch (_: Exception) { JSONObject() }
+            var res = run(addr)
+            var moved: String? = null
+            if (res.optString("op") != "done" && res.optString("error").startsWith("Impossible de joindre")) {
+                // le PC a peut-être changé d'adresse sur le Wi-Fi : on le cherche
+                val found = try { JSONArray(Core.nSyncDiscover()) } catch (_: Exception) { JSONArray() }
+                for (i in 0 until found.length()) {
+                    val o = found.optJSONObject(i) ?: continue
+                    if (o.optString("id") == pcId && o.optString("addr") != addr) moved = o.optString("addr")
+                }
+                moved?.let { res = run(it) }
+            }
+            ui.post {
+                syncBusy = false
+                if (res.optString("op") != "done") {
+                    if (!silent) alert("Synchronisation impossible", res.optString("error", "Erreur inconnue"))
+                    return@post
+                }
+                moved?.let { sync.addr = it }
+                val msg = applySync(res, started)
+                if (!silent) toast(msg)
+            }
+        }.start()
+    }
+
+    /** Réponse du PC : favoris communs, historique et lectures du PC, onglets ouverts sur le PC. */
+    private fun applySync(res: JSONObject, started: Long): String {
+        val before = store.bookmarks.map { it.url }.toHashSet()
+        val seen = HashSet<String>()
+        val list = ArrayList<Entry>()
+        val bmA = res.optJSONArray("bookmarks") ?: JSONArray()
+        for (i in 0 until bmA.length()) {
+            val o = bmA.optJSONObject(i) ?: continue
+            val u = o.optString("url")
+            if (u.startsWith("http") && seen.add(u)) list.add(Entry(u, o.optString("title"), o.optLong("ts")))
+        }
+        // favori ajouté pendant l'échange : gardé (il partira à la prochaine synchronisation)
+        for (e in store.bookmarks) if (e.ts >= started && seen.add(e.url)) list.add(e)
+        list.sortByDescending { it.ts }
+        val added = list.count { it.url !in before }
+        val removed = before.count { it !in seen }
+        store.setBookmarks(list)
+        var hist = 0
+        if (settings.historyDays != 0 && res.optBoolean("historyOn")) {
+            val a = res.optJSONArray("history") ?: JSONArray()
+            hist = store.mergeHistory((0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Entry(it.optString("url"), it.optString("title"), it.optLong("ts")) }, settings.historyDays)
+        }
+        val ra = res.optJSONArray("reading") ?: JSONArray()
+        reading.merge((0 until ra.length()).mapNotNull { ra.optJSONObject(it) }.map {
+            Reading.Pos(it.optString("series"), it.optString("name"), it.optDouble("num", 0.0), it.optString("url"), it.optString("title"), it.optDouble("frac", 0.0), it.optLong("ts"))
+        })
+        sync.pcTabs = (res.optJSONArray("tabs") ?: JSONArray()).toString()
+        sync.pcTabsTs = System.currentTimeMillis()
+        res.optString("name").takeIf { it.isNotBlank() }?.let { sync.pcName = it }
+        sync.lastSync = started
+        refreshUi()
+        return "Synchronisé avec « ${sync.pcName} » — favoris +$added −$removed, historique +$hist"
+    }
+
+    private fun showPcTabs() {
+        val a = try { JSONArray(sync.pcTabs) } catch (_: Exception) { JSONArray() }
+        val list = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("url").startsWith("http") }
+        if (list.isEmpty()) {
+            alert("Onglets du PC", if (sync.pcTabsTs > 0) "Aucun onglet ouvert sur le PC lors de la dernière synchronisation." else "Synchronise d'abord pour voir les onglets ouverts sur le PC.")
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Ouverts sur « ${sync.pcName} » (${agoText(sync.pcTabsTs)})")
+            .setItems(list.map { it.optString("title").ifBlank { it.optString("url") } }.toTypedArray()) { _, i -> openTab(list[i].optString("url"), false, true) }
+            .setNegativeButton("Fermer", null).show()
     }
 
     // ------------------------------------------------------------------ page Vols (prix Travelpayouts)

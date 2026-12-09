@@ -19,10 +19,10 @@ installe au redémarrage, comme sous Windows.
 
 Différences avec la version Windows
 -----------------------------------
-- Le blocage des pubs passe par le filtre réseau local de RustNgo (domaines publicitaires coupés)
-  et par le masquage des emplacements dans les pages.
-- La traduction des scans (lecture du texte dans les images) n'est pas encore disponible ;
-  la traduction des pages et des sous-titres fonctionne.
+- Le blocage des pubs passe par les règles de blocage de WebKit (mêmes listes que sous Windows,
+  compilées au premier lancement), le filtre réseau local et le masquage des emplacements.
+- La traduction des scans lit le texte des images avec Tesseract :
+    sudo apt install tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn tesseract-ocr-chi-sim
 - Les outils propres à Windows (modes d'alimentation, mode Jeu, points de restauration) sont absents.
 - Un téléchargement ne peut pas être mis en pause.
 

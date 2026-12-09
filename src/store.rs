@@ -66,6 +66,8 @@ pub struct Settings {
     pub downloads_clean_days: u32,
     pub private_downloads_delete: bool,
     pub use_recycle_bin: bool,
+    /// synchronisation avec le téléphone par le réseau local
+    pub sync_enabled: bool,
     // Claude
     pub claude_enabled: bool,
     pub claude_allow_actions: bool,
@@ -323,6 +325,7 @@ impl Default for Settings {
             downloads_clean_days: 0,
             private_downloads_delete: true,
             use_recycle_bin: true,
+            sync_enabled: false,
             claude_enabled: false,
             claude_allow_actions: false,
             security_checks: true,

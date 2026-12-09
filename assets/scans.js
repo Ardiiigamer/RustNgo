@@ -727,10 +727,18 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
 
   /* ---------- lecture du texte à installer dans Windows ---------- */
   const names = { ko: 'coréen', ja: 'japonais', zh: 'chinois', en: 'anglais' };
+  let HINT = '';
   function needInstall(miss, want) {
     const list = want ? [want] : miss.filter((l) => l !== 'en');
     missing = list.length ? list : miss;
     setStatus();
+    // Linux : Tesseract et ses langues s'installent avec le gestionnaire de paquets
+    if (HINT) {
+      showMsg(`Pour lire le ${missing.map((l) => names[l] || l).join(', le ')}, installe Tesseract et la langue dans un terminal :<br><code style="user-select:all">${HINT.replace(/[<&]/g, '')}</code><br><button class="main" id="inst">C'est installé</button>`);
+      const b0 = $('inst');
+      if (b0) b0.onclick = () => { b0.disabled = true; showMsg('Vérification…'); poll(50); };
+      return;
+    }
     showMsg(`Windows ne sait pas encore lire le ${missing.map((l) => names[l] || l).join(', le ')}. Il faut l'ajouter une fois (quelques Mo).<br><button class="main" id="inst">Installer la lecture</button>`);
     const b = $('inst');
     if (b) b.onclick = async () => {
@@ -781,6 +789,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
   $('etude').onchange = () => { send('etude', { on: $('etude').checked }); };
   $('subs').onchange = () => { send('subs', { on: $('subs').checked }); };
   send('check', {}).then((r) => {
+    if (r && typeof r.hint === 'string') HINT = r.hint;
     if (r && typeof r.etude === 'boolean') $('etude').checked = r.etude;
     if (r && typeof r.subs === 'boolean') $('subs').checked = r.subs;
   });

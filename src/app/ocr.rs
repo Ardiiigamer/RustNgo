@@ -23,11 +23,17 @@ use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 #[cfg(windows)]
 use windows_future::IAsyncOperation;
 
-/// Linux : pas de lecture de texte dans les images (OCR de Windows) ; la traduction des scans
-/// s'annonce indisponible, la traduction des textes et sous-titres fonctionne.
+/// Linux : le texte des images est lu par Tesseract (programme libre, installé avec les
+/// langues voulues : `tesseract-ocr-kor`, `-jpn`, `-chi-sim`…). Une lecture = un appel du
+/// programme sur une bande de l'image, envoyée en niveaux de gris sur son entrée standard.
 #[cfg(not(windows))]
 #[derive(Clone)]
-pub struct OcrEngine;
+pub struct OcrEngine {
+    /// langues Tesseract (« kor », « jpn+jpn_vert »…)
+    lang: String,
+    /// mots collés (japonais, chinois) ou séparés par des espaces
+    spaced: bool,
+}
 
 #[cfg(not(windows))]
 pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
@@ -38,16 +44,66 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
     Ok(Decoded { w, h, px })
 }
 
+/// Langues que Tesseract sait lire sur ce PC (gardées 20 s : la liste change seulement après une installation).
 #[cfg(not(windows))]
-pub fn engine_for(_lang: Lang) -> Option<OcrEngine> {
-    None
+fn tesseract_langs() -> Vec<String> {
+    static CACHE: Mutex<Option<(std::time::Instant, Vec<String>)>> = Mutex::new(None);
+    if let Ok(c) = CACHE.lock() {
+        if let Some((t, v)) = c.as_ref() {
+            if t.elapsed() < std::time::Duration::from_secs(20) {
+                return v.clone();
+            }
+        }
+    }
+    let v: Vec<String> = std::process::Command::new("tesseract")
+        .arg("--list-langs")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().skip(1).map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+        .unwrap_or_default();
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((std::time::Instant::now(), v.clone()));
+    }
+    v
+}
+
+#[cfg(not(windows))]
+pub fn engine_for(lang: Lang) -> Option<OcrEngine> {
+    let have = tesseract_langs();
+    let (want, spaced): (&[&str], bool) = match lang {
+        Lang::Ko => (&["kor"], true),
+        Lang::Ja => (&["jpn", "jpn_vert"], false),
+        Lang::Zh => (&["chi_sim", "chi_tra"], false),
+        Lang::En => (&["eng"], true),
+    };
+    let found: Vec<&str> = want.iter().copied().filter(|w| have.iter().any(|h| h == w)).collect();
+    if found.is_empty() {
+        return None;
+    }
+    Some(OcrEngine { lang: found.join("+"), spaced })
 }
 
 #[cfg(not(windows))]
 pub fn available() -> Vec<Lang> {
-    Vec::new()
+    Lang::ALL.iter().copied().filter(|l| engine_for(*l).is_some()).collect()
 }
 
+/// Paquets à installer (Debian, Ubuntu, Mint) pour lire ces langues.
+#[cfg(not(windows))]
+pub fn install_hint(langs: &[Lang]) -> String {
+    let mut pk = vec!["tesseract-ocr".to_string()];
+    for l in langs {
+        pk.push(match l {
+            Lang::Ko => "tesseract-ocr-kor",
+            Lang::Ja => "tesseract-ocr-jpn",
+            Lang::Zh => "tesseract-ocr-chi-sim",
+            Lang::En => "tesseract-ocr-eng",
+        }.to_string());
+    }
+    format!("sudo apt install {}", pk.join(" "))
+}
+
+/// Pas d'installation depuis RustNgo sous Linux (il faut les droits administrateur) : la page
+/// montre la commande à lancer.
 #[cfg(not(windows))]
 pub fn install(_langs: &[Lang]) -> bool {
     false
@@ -58,14 +114,102 @@ pub fn max_dim() -> usize {
     2600
 }
 
+/// Lit un tampon BGRA avec Tesseract : lignes et rectangles (x0, y0, x1, y1) en pixels du tampon.
 #[cfg(not(windows))]
-pub fn recognize(_engine: &OcrEngine, _img: &Decoded, _bands: &[Band]) -> Result<Vec<Line>, String> {
-    Err("lecture du texte des images indisponible sous Linux".into())
+fn ocr_pixels(engine: &OcrEngine, px: &[u8], w: usize, h: usize) -> Result<Vec<(String, f32, f32, f32, f32)>, String> {
+    use std::io::Write;
+    // image PGM (niveaux de gris) : simple à produire, lue directement par Tesseract
+    let mut pgm = format!("P5\n{w} {h}\n255\n").into_bytes();
+    pgm.reserve(w * h);
+    for p in px.chunks_exact(4).take(w * h) {
+        pgm.push(((p[2] as u32 * 299 + p[1] as u32 * 587 + p[0] as u32 * 114) / 1000) as u8);
+    }
+    let mut child = std::process::Command::new("tesseract")
+        .args(["stdin", "stdout", "-l", &engine.lang, "--psm", "11", "tsv"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| "Tesseract introuvable".to_string())?;
+    if let Some(mut si) = child.stdin.take() {
+        let _ = si.write_all(&pgm);
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let tsv = String::from_utf8_lossy(&out.stdout);
+    // level page_num block_num par_num line_num word_num left top width height conf text
+    let mut lines: Vec<((u32, u32, u32), String, f32, f32, f32, f32)> = Vec::new();
+    for row in tsv.lines().skip(1) {
+        let c: Vec<&str> = row.split('\t').collect();
+        if c.len() < 12 || c[0] != "5" {
+            continue;
+        }
+        let text = c[11].trim();
+        let conf: f32 = c[10].parse().unwrap_or(-1.0);
+        if text.is_empty() || conf < 25.0 {
+            continue;
+        }
+        let n = |i: usize| c[i].parse::<f32>().unwrap_or(0.0);
+        let key = (c[2].parse().unwrap_or(0), c[3].parse().unwrap_or(0), c[4].parse().unwrap_or(0));
+        let (x0, y0, x1, y1) = (n(6), n(7), n(6) + n(8), n(7) + n(9));
+        match lines.iter_mut().find(|l| l.0 == key) {
+            Some(l) => {
+                // Tesseract coupe parfois un mot coréen syllabe par syllabe : une espace seulement
+                // si l'écart entre les deux mots est net
+                if engine.spaced && x0 - l.4 > (y1 - y0) * 0.3 {
+                    l.1.push(' ');
+                }
+                l.1.push_str(text);
+                l.2 = l.2.min(x0);
+                l.3 = l.3.min(y0);
+                l.4 = l.4.max(x1);
+                l.5 = l.5.max(y1);
+            }
+            None => lines.push((key, text.to_string(), x0, y0, x1, y1)),
+        }
+    }
+    Ok(lines.into_iter().map(|(_, t, a, b, c, d)| (t, a, b, c, d)).collect())
 }
 
+/// Lit le texte des bandes données.
 #[cfg(not(windows))]
-fn recognize_region(_engine: &OcrEngine, _img: &Decoded, _r: [usize; 4], _f: f32) -> Vec<Line> {
-    Vec::new()
+pub fn recognize(engine: &OcrEngine, img: &Decoded, bands: &[Band]) -> Result<Vec<Line>, String> {
+    let f = read_factor(img.w, max_dim());
+    let mut out = Vec::new();
+    for bd in bands {
+        let th = bd.y1 - bd.y0;
+        if th < 8 {
+            continue;
+        }
+        let slice = &img.px[bd.y0 * img.w * 4..bd.y1 * img.w * 4];
+        let (px, tw, tth) = if (f - 1.0).abs() > 0.01 { scale(slice, img.w, th, f) } else { (slice.to_vec(), img.w, th) };
+        for (text, x0, yy0, x1, yy1) in ocr_pixels(engine, &px, tw, tth)? {
+            let (x, y, w, h) = (x0 / f, yy0 / f + bd.y0 as f32, (x1 - x0) / f, (yy1 - yy0) / f);
+            let cy = y + h / 2.0 - bd.y0 as f32;
+            if cy < bd.skip_top as f32 || cy > (th - bd.skip_bottom) as f32 {
+                continue; // déjà lue par la bande voisine
+            }
+            out.push(Line { text, x, y, w, h });
+        }
+    }
+    Ok(out)
+}
+
+/// Relit une zone (une bulle) agrandie de `f`.
+#[cfg(not(windows))]
+fn recognize_region(engine: &OcrEngine, img: &Decoded, r: [usize; 4], f: f32) -> Vec<Line> {
+    let (x0, y0, x1, y1) = (r[0], r[1], r[2].min(img.w), r[3].min(img.h));
+    if x1 <= x0 + 8 || y1 <= y0 + 8 {
+        return Vec::new();
+    }
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut crop = Vec::with_capacity(cw * ch * 4);
+    for y in y0..y1 {
+        crop.extend_from_slice(&img.px[(y * img.w + x0) * 4..(y * img.w + x1) * 4]);
+    }
+    let (px, tw, th) = scale(&crop, cw, ch, f);
+    ocr_pixels(engine, &px, tw, th)
+        .map(|v| v.into_iter().map(|(text, a, b, c, d)| Line { text, x: a / f + x0 as f32, y: b / f + y0 as f32, w: (c - a) / f, h: (d - b) / f }).collect())
+        .unwrap_or_default()
 }
 
 use super::sys;
@@ -138,7 +282,6 @@ pub fn install(langs: &[Lang]) -> bool {
 }
 
 /// Agrandissement léger (bilinéaire) d'une bande de l'image : le texte des scans est parfois petit.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn scale(src: &[u8], w: usize, h: usize, f: f32) -> (Vec<u8>, usize, usize) {
     let (nw, nh) = ((((w as f32) * f) as usize).max(1), (((h as f32) * f) as usize).max(1));
     let mut out = vec![0u8; nw * nh * 4];
@@ -164,7 +307,6 @@ fn scale(src: &[u8], w: usize, h: usize, f: f32) -> (Vec<u8>, usize, usize) {
 
 /// Bande de l'image à lire : lignes [y0, y1), et les marges où une ligne est déjà lue par la voisine.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Band {
     pub y0: usize,
     pub y1: usize,
@@ -1362,5 +1504,29 @@ fn translate_batch_online(sh: &Shared, lang: Lang, parts: &[&str]) -> Result<Vec
             Err(format!("{first}second service : code {code}"))
         }
         Err(e) => Err(format!("{first}second service : {e}")),
+    }
+}
+
+/// Essai manuel de la lecture Tesseract : RUSTNGO_OCR_IMAGE=image.png cargo test --bin RustNgo lecture_tesseract -- --ignored --nocapture
+#[cfg(all(test, not(windows)))]
+mod essais {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn lecture_tesseract() {
+        let path = std::env::var("RUSTNGO_OCR_IMAGE").expect("RUSTNGO_OCR_IMAGE");
+        let bytes = std::fs::read(path).unwrap();
+        gtk::init().ok();
+        let img = decode(&bytes).unwrap();
+        let eng = engine_for(Lang::Ko).expect("tesseract-ocr-kor");
+        let bands = content_bands(&img, max_dim());
+        let t = std::time::Instant::now();
+        let lines = recognize(&eng, &img, &bands).unwrap();
+        println!("{} bande(s), {} ligne(s) en {} ms", bands.len(), lines.len(), t.elapsed().as_millis());
+        for l in &lines {
+            println!("  {:?} @ ({:.0},{:.0}) {:.0}×{:.0}", l.text, l.x, l.y, l.w, l.h);
+        }
+        assert!(!lines.is_empty());
     }
 }

@@ -45,6 +45,13 @@ class Settings(ctx: Context) {
     var lastUpdateCheck: Long
         get() = p.getLong("last_update_check", 0)
         set(v) = p.edit().putLong("last_update_check", v).apply()
+    /** Mode sombre des sites : "off", "auto" (comme le téléphone) ou "on" */
+    var darkMode: String
+        get() = p.getString("dark_mode", "off") ?: "off"
+        set(v) = p.edit().putString("dark_mode", v).apply()
+    var subsFr: Boolean
+        get() = p.getBoolean("subs_fr", false)
+        set(v) = p.edit().putBoolean("subs_fr", v).apply()
     var skippedVersion: String
         get() = p.getString("skipped_version", "") ?: ""
         set(v) = p.edit().putString("skipped_version", v).apply()
@@ -153,6 +160,35 @@ class Store(ctx: Context) {
         return existing == null
     }
 
+    /** Favoris après synchronisation avec le PC (liste commune aux deux). */
+    fun setBookmarks(list: List<Entry>) {
+        bookmarks.clear()
+        bookmarks.addAll(list)
+        save(favFile, bookmarks)
+    }
+
+    /** Historique reçu du PC : ajouté sans doublon, dans l'ordre chronologique. Nombre de pages ajoutées. */
+    fun mergeHistory(list: List<Entry>, days: Int): Int {
+        if (days == 0 || list.isEmpty()) return 0
+        val seen = history.mapTo(HashSet()) { it.url + "\u0000" + it.ts }
+        var n = 0
+        for (e in list) {
+            if (e.url.startsWith("http") && e.ts > 0 && seen.add(e.url + "\u0000" + e.ts)) {
+                history.add(Entry(e.url.take(4000), e.title.take(300), e.ts))
+                n++
+            }
+        }
+        if (n == 0) return 0
+        history.sortBy { it.ts }
+        if (days > 0) {
+            val limit = System.currentTimeMillis() - days * 86_400_000L
+            history.removeAll { it.ts < limit }
+        }
+        while (history.size > 3000) history.removeAt(0)
+        save(histFile, history)
+        return n
+    }
+
     fun removeBookmark(e: Entry) {
         bookmarks.remove(e)
         save(favFile, bookmarks)
@@ -188,3 +224,77 @@ class Store(ctx: Context) {
         }
     }
 }
+
+/** Où tu en es dans chaque série de scans (le dernier chapitre lu et la position dans la page). */
+class Reading(ctx: Context) {
+    class Pos(val series: String, var name: String, var num: Double, var url: String, var title: String, var frac: Double, var ts: Long)
+
+    private val file = File(ctx.filesDir, "lectures.json")
+    val items = mutableListOf<Pos>()
+
+    init {
+        try {
+            val a = JSONArray(file.readText())
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                items.add(Pos(o.optString("series"), o.optString("name"), o.optDouble("num", 0.0), o.optString("url"), o.optString("title"), o.optDouble("frac", 0.0), o.optLong("ts")))
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun save() {
+        try {
+            val a = JSONArray()
+            for (r in items) a.put(JSONObject().put("series", r.series).put("name", r.name).put("num", r.num).put("url", r.url).put("title", r.title).put("frac", r.frac).put("ts", r.ts))
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(a.toString())
+            tmp.renameTo(file)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Nouveau chapitre ouvert : la série remonte en tête (150 séries au plus). */
+    fun chapter(series: String, name: String, num: Double, url: String, title: String) {
+        if (series.isBlank() || !url.startsWith("http")) return
+        val old = items.firstOrNull { it.series == series }
+        items.removeAll { it.series == series }
+        val same = old != null && old.url == url
+        items.add(0, Pos(series.take(200), name.take(120).ifBlank { old?.name ?: title.take(120) }, num, url.take(2000), title.take(160), if (same) old!!.frac else 0.0, System.currentTimeMillis()))
+        while (items.size > 150) items.removeAt(items.size - 1)
+        save()
+    }
+
+    fun progress(series: String, url: String, frac: Double) {
+        val r = items.firstOrNull { it.series == series && it.url == url } ?: return
+        r.frac = frac.coerceIn(0.0, 1.0)
+        r.ts = System.currentTimeMillis()
+        save()
+    }
+
+    fun remove(series: String) {
+        items.removeAll { it.series == series }
+        save()
+    }
+
+    /** Positions reçues du PC : pour chaque série, la plus récente gagne. */
+    fun merge(list: List<Pos>): Boolean {
+        var changed = false
+        for (x in list) {
+            if (x.series.isBlank() || !x.url.startsWith("http")) continue
+            val old = items.firstOrNull { it.series == x.series }
+            if (old != null && old.ts >= x.ts) continue
+            if (old != null) items.remove(old)
+            val name = x.name.ifBlank { old?.name ?: "" }
+            items.add(Pos(x.series.take(200), name.take(120), if (x.num > 0) x.num else 0.0, x.url.take(2000), x.title.take(160), x.frac.coerceIn(0.0, 1.0), x.ts))
+            changed = true
+        }
+        if (changed) {
+            items.sortByDescending { it.ts }
+            while (items.size > 150) items.removeAt(items.size - 1)
+            save()
+        }
+        return changed
+    }
+}
+

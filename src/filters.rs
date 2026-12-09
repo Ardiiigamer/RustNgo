@@ -573,6 +573,37 @@ pub fn blocked_hosts(texts: &[String]) -> Vec<String> {
 }
 
 /// Lit les listes en cache (+ règles intégrées et personnelles) et renvoie les domaines à couper.
+/// Linux (WebKitGTK) : règles de blocage au format WebKit (« content blockers »), tirées des
+/// mêmes listes que le moteur de RustNgo. Seules les règles réseau sont gardées (le masquage des
+/// emplacements reste fait par le script de RustNgo). Renvoie le JSON et le nombre de règles.
+#[cfg(target_os = "linux")]
+pub fn webkit_rules(dir: &Path, cookies: bool, user_rules: &str) -> (String, usize) {
+    use adblock::content_blocking::{CbRule, CbType};
+    let mut texts = vec![BUILTIN.to_string(), user_rules.to_string()];
+    for (name, _, is_cookie) in LISTS {
+        if *is_cookie && !cookies {
+            continue;
+        }
+        if let Ok(t) = fs::read_to_string(dir.join(name)) {
+            texts.push(t);
+        }
+    }
+    let mut set = FilterSet::new(true);
+    for t in texts {
+        let _ = set.add_filter_list(t, ParseOptions::default());
+    }
+    let (rules, _) = set.into_content_blocking().unwrap_or_default();
+    // WebKit accepte au plus 150 000 règles : les exceptions (fin de liste) sont toujours gardées
+    const MAX: usize = 150_000;
+    let (ignore, block): (Vec<CbRule>, Vec<CbRule>) =
+        rules.into_iter().filter(|r| !matches!(r.action.typ, CbType::CssDisplayNone)).partition(|r| matches!(r.action.typ, CbType::IgnorePreviousRules));
+    let room = MAX.saturating_sub(ignore.len());
+    let mut out: Vec<CbRule> = block.into_iter().take(room).collect();
+    out.extend(ignore.into_iter().take(MAX));
+    let n = out.len();
+    (serde_json::to_string(&out).unwrap_or_else(|_| "[]".into()), n)
+}
+
 pub fn blocked_hosts_from_dir(dir: &Path, cookies: bool, user_rules: &str) -> Vec<String> {
     let mut texts = vec![BUILTIN.to_string(), user_rules.to_string()];
     for (name, _, is_cookie) in LISTS {

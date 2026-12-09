@@ -83,6 +83,16 @@ class SettingsActivity : Activity() {
                     build()
                 }.show()
         }
+        val darks = listOf("off" to "Non", "auto" to "Comme le téléphone", "on" to "Toujours")
+        action("Mode sombre des sites", (darks.firstOrNull { it.first == settings.darkMode }?.second ?: "Non") + " — pour les sites qui n'ont pas de thème sombre") {
+            AlertDialog.Builder(this).setTitle("Mode sombre des sites")
+                .setSingleChoiceItems(darks.map { it.second }.toTypedArray(), darks.indexOfFirst { it.first == settings.darkMode }) { d, i ->
+                    settings.darkMode = darks[i].first
+                    d.dismiss()
+                    build()
+                }.show()
+        }
+        toggle("Sous-titres des vidéos en français", "Les sous-titres sont traduits par Google (pour les onglets ouverts ensuite).", settings.subsFr) { settings.subsFr = it }
         toggle("Rouvrir les onglets au démarrage", "Les onglets privés ne sont jamais gardés.", settings.restoreTabs) { settings.restoreTabs = it }
         val keep = listOf(30 to "30 jours", 7 to "7 jours", -1 to "Toujours", 0 to "Ne pas garder d'historique")
         action("Historique", keep.firstOrNull { it.first == settings.historyDays }?.second ?: "30 jours") {

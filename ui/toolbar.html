@@ -164,6 +164,7 @@ body.side ::-webkit-scrollbar{width:8px}body.side ::-webkit-scrollbar-thumb{back
   <button class="ic" id="p-downloads" title="Téléchargements (Ctrl+J)"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg><span class="badge" id="ndl"></span></button>
   <button class="ic" id="p-history" title="Historique (Ctrl+H)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
   <button class="ic" id="p-system" title="Nettoyage et optimisation du PC"><svg viewBox="0 0 24 24"><path d="M14 4l6 6"/><path d="M12.5 5.5l6 6-6.5 6.5a3 3 0 0 1-4.2 0l-1.8-1.8a3 3 0 0 1 0-4.2z"/><path d="M5 21h6"/></svg></button>
+  <button class="ic" id="p-sync" title="Synchronisation avec le téléphone" style="display:none"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg><span class="badge" id="nsync"></span></button>
   <button class="ic" id="p-claude" title="Accès Claude"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg><span class="badge" id="nclaude"></span></button>
   <button class="ic" id="p-settings" title="Réglages"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   <span id="caps2"><div class="caps"><button class="cap" data-cap="min" title="Réduire"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><button class="cap" data-cap="max" title="Agrandir"><svg class="i-max" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1"/></svg><svg class="i-res" viewBox="0 0 24 24"><rect x="6" y="9" width="9" height="9" rx="1"/><path d="M9 9V6.5a.5.5 0 0 1 .5-.5H17a1 1 0 0 1 1 1v7.5a.5.5 0 0 1-.5.5H15"/></svg></button><button class="cap close" data-cap="close" title="Fermer"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div></span>
@@ -294,7 +295,9 @@ function render() {
   $('nblock').textContent = S.adblock && !S.siteAllowed && S.blocked > 0 ? (S.blocked > 99 ? '99+' : S.blocked) : '';
   $('ndl').textContent = S.downloads > 0 ? S.downloads : '';
   $('nclaude').textContent = S.claudePending > 0 ? '!' : '';
-  for (const p of ['library', 'bookmarks', 'downloads', 'history', 'system', 'claude', 'settings']) $('p-' + p).classList.toggle('on', S.panel === p);
+  for (const p of ['library', 'bookmarks', 'downloads', 'history', 'system', 'sync', 'claude', 'settings']) $('p-' + p).classList.toggle('on', S.panel === p);
+  $('p-sync').style.display = S.syncOn || S.panel === 'sync' ? '' : 'none';
+  $('nsync').textContent = S.syncAsk ? '!' : '';
   $('nlib').textContent = S.unread > 0 ? (S.unread > 99 ? '99+' : S.unread) : '';
   $('eco').style.display = S.eco ? 'grid' : 'none';
   $('star').classList.toggle('on', !!S.bookmarked);
@@ -507,7 +510,7 @@ $('reload').onclick = () => send({ t: S && S.loading ? 'stop' : 'reload' });
 $('home').onclick = () => send({ t: 'home' });
 $('priv').onclick = () => send({ t: 'action', a: 'togglePrivate' });
 $('shield').onclick = () => send({ t: 'panel', name: 'shield' });
-for (const p of ['library', 'bookmarks', 'downloads', 'history', 'system', 'claude', 'settings']) $('p-' + p).onclick = () => send({ t: 'panel', name: p });
+for (const p of ['library', 'bookmarks', 'downloads', 'history', 'system', 'sync', 'claude', 'settings']) $('p-' + p).onclick = () => send({ t: 'panel', name: p });
 $('follow').onclick = () => send({ t: 'action', a: 'follow' });
 $('eco').onclick = () => send({ t: 'panel', name: 'settings' });
 $('readb').onclick = () => send({ t: 'action', a: 'reader' });

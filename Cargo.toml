@@ -1,6 +1,6 @@
 [package]
 name = "rustngo"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "RustNgo - navigateur léger pour Windows (WebView2) et Linux (WebKitGTK) avec bloqueur et accès Claude sécurisé"
 license = "MIT"
@@ -28,6 +28,10 @@ adblock = { version = "0.13.6", default-features = false, features = ["embedded-
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 regex = "1.13"
 sha2 = "0.11"
+# synchronisation PC ↔ téléphone : échange de clés et chiffrement
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
 
 # Fenêtre et vues web : WebView2 sous Windows, WebKitGTK sous Linux
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
@@ -40,6 +44,8 @@ gtk = "0.19"
 webkit2gtk = { version = "3.1", features = ["v2_40"] }
 soup3 = "0.9"
 javascriptcore = { package = "javascriptcore-rs", version = "2" }
+# listes de filtres converties en règles de blocage WebKit
+adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "content-blocking"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
