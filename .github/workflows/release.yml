@@ -47,11 +47,16 @@ jobs:
           cd dist
           zip -r RustNgo-windows-x64.zip RustNgo
           sha256sum RustNgo-windows-x64.zip > RustNgo-windows-x64.zip.sha256
+          # mises à jour automatiques : RustNgo télécharge seulement ce fichier et vérifie son empreinte
+          cp RustNgo/RustNgo.exe RustNgo.exe
+          sha256sum RustNgo.exe > RustNgo.exe.sha256
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/RustNgo-windows-x64.zip
             dist/RustNgo-windows-x64.zip.sha256
+            dist/RustNgo.exe
+            dist/RustNgo.exe.sha256
 
   android:
     runs-on: ubuntu-latest

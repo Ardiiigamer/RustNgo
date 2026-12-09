@@ -1786,13 +1786,14 @@ dependencies = [
 
 [[package]]
 name = "rustngo"
-version = "0.2.24"
+version = "0.3.7"
 dependencies = [
  "adblock",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tao",
  "webview2-com",
  "windows",

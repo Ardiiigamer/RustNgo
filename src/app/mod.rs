@@ -19,7 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -42,6 +42,10 @@ const TAB_H: f64 = 36.0;
 const BAR_H: f64 = 42.0;
 const INFO_H: f64 = 44.0;
 const PANEL_W: f64 = 400.0;
+/// barre « Rechercher dans la page »
+const FIND_H: f64 = 40.0;
+/// barre d'onglets sur le côté
+const SIDE_W: f64 = 240.0;
 const UI_THROTTLE: Duration = Duration::from_millis(120);
 
 // ------------------------------------------------------------------ Événements
@@ -90,6 +94,28 @@ pub enum Ev {
     FrameRules(u32, String),
     /// traduction d'une image de scan prête (onglet, JSON)
     ScanDone(u32, String),
+    /// recherche dans la page : (onglet, n° du résultat affiché, nombre de résultats)
+    FindRes(u32, i32, i32),
+    /// zoom changé dans un onglet (Ctrl+molette, Ctrl+plus…)
+    Zoom(u32, f64),
+    /// texte d'une page chargée (onglet, JSON)
+    PageText(u32, String),
+    /// page d'une série suivie chargée dans la page cachée de vérification
+    LibLoaded(String),
+    /// liens relevés sur la page d'une série (série, JSON)
+    LibLinks(String, Option<String>),
+    /// mesures de la page entière pour la capture (onglet, JSON)
+    ShotMetrics(u32, Option<String>),
+    /// capture faite (onglet, JSON avec l'image en base64)
+    Shot(u32, Option<String>),
+    /// passages sponsorisés d'une vidéo (onglet, identifiant de la vidéo, passages en JSON)
+    Sponsor(u32, String, String),
+    /// vérification des mises à jour finie (demandée par l'utilisateur ?, version installée ou erreur)
+    Updated(bool, Result<Option<String>, String>),
+    /// liste des versions publiées
+    Versions(Result<Vec<rustngo::update::Listed>, String>),
+    /// version choisie téléchargée (étiquette, plus ancienne ?, résultat)
+    VersionReady(String, bool, Result<String, String>),
 }
 
 // ------------------------------------------------------------------ État partagé avec les rappels COM
@@ -105,6 +131,8 @@ pub struct Shared {
     popups_blocked: Cell<u64>,
     dl_ops: RefCell<HashMap<u64, wv2::DlOp>>,
     dl_next: Cell<u64>,
+    /// raccourcis clavier : « ctrl+shift+84 » → action
+    keys: RefCell<HashMap<String, String>>,
 }
 
 impl Shared {
@@ -180,6 +208,17 @@ struct Tab {
     security: Vec<rustngo::security::Finding>,
     sec_url: String,
     sec_dismissed: bool,
+    /// épinglé : à gauche, réduit à son icône
+    pinned: bool,
+    group: Option<u32>,
+    /// zoom appliqué (pour reconnaître les changements faits par l'utilisateur)
+    zoom: f64,
+    /// chapitre de scans affiché (détecté par la page)
+    chapter: Option<rustngo::library::ChapterInfo>,
+    /// mode lecture (plein écran, seulement les pages du chapitre) ou article mis en page
+    reader: bool,
+    /// la page affichée est un article (mode lecture possible)
+    article: bool,
 }
 
 impl Tab {
@@ -202,8 +241,97 @@ impl Tab {
             security: Vec::new(),
             sec_url: String::new(),
             sec_dismissed: false,
+            pinned: false,
+            group: None,
+            zoom: 1.0,
+            chapter: None,
+            reader: false,
+            article: false,
         }
     }
+}
+
+/// Avis simple dans la barre (boutons choisis), après les avis plus importants.
+#[derive(Clone, Debug, Default)]
+struct Notice {
+    kind: String,
+    text: String,
+    allow: String,
+    always: String,
+    deny: String,
+    good: bool,
+    /// adresse ou donnée liée à l'avis (chapitre à lire, fichier…)
+    data: String,
+}
+
+/// Actions différées (vérification des séries, sortie du mode lecture…).
+#[derive(Clone, Debug, PartialEq)]
+enum Timer {
+    /// la page de la série est chargée : relever ses liens
+    LibCollect(String),
+    /// la page de la série ne répond pas
+    LibTimeout(String),
+    /// série suivante à vérifier
+    LibNext,
+    /// l'onglet n'est plus sur un chapitre : quitter le mode lecture
+    ReaderOff(u32),
+    /// capture d'une zone (onglet, paramètres de la capture)
+    Capture(u32, String),
+}
+
+/// Vidéo flottante.
+struct Pip {
+    tab: u32,
+    window: tao::window::Window,
+}
+
+/// Vérification d'une série dans une page cachée.
+struct LibCheck {
+    series: String,
+    _wv: WebView,
+}
+
+/// Télécharge `RustNgo.exe` d'une version publiée, vérifie son empreinte et le prépare pour le
+/// prochain démarrage (« RustNgo.new.exe ») ; `older` : version plus ancienne choisie exprès.
+fn download_release(rel: &rustngo::update::Release, older: bool) -> Result<(), String> {
+    use rustngo::update::*;
+    let ua = format!("RustNgo/{}", env!("CARGO_PKG_VERSION"));
+    let expected = match &rel.digest {
+        Some(d) => d.clone(),
+        None => {
+            let url = rel.sha_url.as_ref().ok_or("empreinte de la version absente")?;
+            let (_, b) = sys::http_get_public(url, &[("User-Agent", &ua)], 4096)?;
+            sha_from_file(&String::from_utf8_lossy(&b)).ok_or("empreinte illisible")?
+        }
+    };
+    let (c, exe) = sys::http_get_public(&rel.exe_url, &[("User-Agent", &ua)], 64 << 20)?;
+    if c != 200 || !verify(&exe, &expected) {
+        return Err("le fichier téléchargé ne correspond pas à l'empreinte publiée : ignoré".into());
+    }
+    let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).ok_or("dossier de RustNgo introuvable")?;
+    let part = dir.join("RustNgo.new.exe.part");
+    std::fs::write(&part, &exe).map_err(|e| format!("écriture impossible ({e})"))?;
+    std::fs::rename(&part, dir.join("RustNgo.new.exe")).map_err(|e| format!("écriture impossible ({e})"))?;
+    let marker = dir.join("RustNgo.retour");
+    if older {
+        std::fs::write(&marker, &rel.tag).map_err(|e| format!("écriture impossible ({e})"))?;
+    } else {
+        let _ = std::fs::remove_file(&marker);
+    }
+    Ok(())
+}
+
+/// « 12 », « 12.5 »
+fn fmt_num(n: f64) -> String {
+    if n.fract() == 0.0 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
+fn group_color_name(c: &str) -> &'static str {
+    GROUP_COLORS.iter().find(|(k, _)| *k == c).map(|(_, n)| *n).unwrap_or("Gris")
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -213,27 +341,8 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
     }
 }
 
-fn key_action(k: &wv2::Keys) -> Option<String> {
-    let a = match (k.ctrl, k.shift, k.alt, k.vk) {
-        (true, false, false, 0x54) | (true, false, false, 0x4E) => "newTab",
-        (true, true, false, 0x54) => "reopenTab",
-        (true, true, false, 0x4E) => "togglePrivate",
-        (true, true, false, 0x41) => "tabSearch",
-        (true, false, false, 0x57) | (true, false, false, 0x73) => "closeTab",
-        (true, _, false, 0x4C) | (false, false, false, 0x75) | (false, false, true, 0x44) => "focusAddress",
-        (true, false, false, 0x48) => "history",
-        (true, false, false, 0x44) => "star",
-        (true, true, false, 0x4F) => "bookmarks",
-        (true, false, false, 0x4A) => "downloads",
-        (true, false, false, 0x09) | (true, false, false, 0x22) => "nextTab",
-        (true, true, false, 0x09) | (true, false, false, 0x21) => "prevTab",
-        (true, true, false, 0x21) => "moveTabLeft",
-        (true, true, false, 0x22) => "moveTabRight",
-        (true, false, false, v @ 0x31..=0x39) => return Some(format!("tab{}", v - 0x30)),
-        (false, false, false, 0x7A) => "fullscreen",
-        _ => return None,
-    };
-    Some(a.to_string())
+fn key_action(sh: &Shared, k: &wv2::Keys) -> Option<String> {
+    sh.keys.borrow().get(&combo(k.ctrl, k.shift, k.alt, k.vk)).cloned()
 }
 
 /// Sert l'interface (barre et panneaux) via le protocole interne `rustngo://` (http://rustngo.localhost).
@@ -285,6 +394,9 @@ fn is_internal(url: &str) -> bool {
 const SCANS_JS: &str = include_str!("../../assets/scans.js");
 const PERF_JS: &str = include_str!("../../assets/perf.js");
 const TR_JS: &str = include_str!("../../assets/translate.js");
+const PAGE_JS: &str = include_str!("../../assets/page.js");
+const ARTICLE_JS: &str = include_str!("../../assets/article.js");
+const READABILITY_JS: &str = include_str!("../../assets/readability.js");
 const SCANS_FONTS: &str = include_str!("../../assets/scans-fonts.css");
 
 /// Script de traduction des scans pour la page (polices et jeton de session compris).
@@ -357,6 +469,44 @@ struct App {
     active: usize,
     next_id: u32,
     closed: Vec<SessionTab>,
+    /// groupes d'onglets
+    groups: Vec<TabGroup>,
+    next_group: u32,
+    /// onglets dans une barre sur le côté (quand le réglage est actif)
+    sidebar: Option<WebView>,
+    /// bibliothèque de scans
+    library: rustngo::library::Library,
+    lib_check: Option<LibCheck>,
+    lib_queue: std::collections::VecDeque<String>,
+    lib_status: String,
+    /// avis simple (nouveau chapitre, capture enregistrée…)
+    notice: Option<Notice>,
+    timers: Vec<(Instant, Timer)>,
+    /// démarrage de RustNgo (rien de lourd dans la première minute)
+    born: Instant,
+    /// le plein écran vient du mode lecture (on le quitte en sortant du mode)
+    reader_fs: bool,
+    /// fermeture en cours (tout est enregistré)
+    exiting: bool,
+    /// passages sponsorisés déjà demandés (vidéo → JSON)
+    sb_cache: HashMap<String, String>,
+    /// vidéo flottante : onglet et sa petite fenêtre toujours au premier plan
+    pip: Option<Pip>,
+    /// mises à jour depuis GitHub : vérification en cours, dernière vérification
+    upd_busy: bool,
+    upd_last: Option<Instant>,
+    /// versions publiées sur GitHub (liste demandée dans les réglages)
+    versions: Option<Result<Vec<rustngo::update::Listed>, String>>,
+    versions_busy: bool,
+    /// version choisie en cours de téléchargement
+    installing: String,
+    /// secteur débranché (mode économie « sur batterie »)
+    on_battery: bool,
+    pip_request: Option<u32>,
+    /// barre « Rechercher dans la page » : ouverte, texte, (n° du résultat, nombre de résultats)
+    find_open: bool,
+    find_q: String,
+    find_res: (i32, i32),
     ui_dirty: bool,
     panel_dirty: bool,
     last_ui: Instant,
@@ -408,6 +558,11 @@ struct App {
     scans_tx: Option<ocr::Workers>,
     /// jeton du script de traduction des sous-titres (tous les cadres)
     tr_nonce: String,
+    /// jeton des messages du script d'aide des pages (gestes, texte pour l'historique…)
+    page_nonce: String,
+    /// texte des pages visitées (recherche dans l'historique par le contenu)
+    page_index: Option<Arc<Mutex<rustngo::fulltext::PageIndex>>>,
+    last_index_prune: Instant,
     /// service de traduction choisi (Google puis local, local seul, Google seul)
     tr_mode: Arc<std::sync::atomic::AtomicU8>,
     scans_mem: Arc<std::sync::Mutex<rustngo::scans::Memory>>,
@@ -456,7 +611,12 @@ pub fn main() {
 
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    // sans barre de titre Windows : les onglets montent tout en haut, comme dans Chrome ;
+    // l'ombre garde le cadre invisible qui permet de redimensionner la fenêtre par ses bords
+    use tao::platform::windows::WindowBuilderExtWindows;
     let window = match WindowBuilder::new()
+        .with_decorations(false)
+        .with_undecorated_shadow(true)
         .with_title("RustNgo")
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(tao::dpi::LogicalSize::new(520.0, 360.0))
@@ -555,6 +715,7 @@ pub fn main() {
 
     let history = History::load(&paths.history(), settings.history_days);
     let reading: rustngo::store::Reading = load_json(&paths.reading());
+    let library: rustngo::library::Library = load_json(&paths.library());
     let bookmarks = Bookmarks::load(&paths.bookmarks());
     let downloads = Downloads::load(&paths.downloads());
     shared.dl_next.set(downloads.next_id);
@@ -598,6 +759,30 @@ pub fn main() {
         active: 0,
         next_id: 1,
         closed: vec![],
+        groups: Vec::new(),
+        next_group: 1,
+        sidebar: None,
+        library,
+        lib_check: None,
+        lib_queue: Default::default(),
+        lib_status: String::new(),
+        notice: None,
+        timers: Vec::new(),
+        born: Instant::now(),
+        reader_fs: false,
+        exiting: false,
+        sb_cache: HashMap::new(),
+        pip: None,
+        pip_request: None,
+        upd_busy: false,
+        upd_last: None,
+        versions: None,
+        versions_busy: false,
+        installing: String::new(),
+        on_battery: false,
+        find_open: false,
+        find_q: String::new(),
+        find_res: (0, 0),
         ui_dirty: true,
         panel_dirty: false,
         last_ui: Instant::now() - Duration::from_secs(1),
@@ -639,6 +824,9 @@ pub fn main() {
         vols_after: Instant::now() + Duration::from_secs(90),
         scans_tx: None,
         tr_nonce: sys::random_token(),
+        page_nonce: sys::random_token(),
+        page_index: None,
+        last_index_prune: Instant::now(),
         tr_mode: Arc::new(std::sync::atomic::AtomicU8::new(local::mode_of(&settings_translator))),
         scans_mem: Arc::new(std::sync::Mutex::new(scans_mem)),
         scans_images: Arc::new(std::sync::Mutex::new(ocr::ImageCache::default())),
@@ -662,8 +850,8 @@ pub fn main() {
     }
     app.start();
 
-    event_loop.run(move |event, _, control_flow| {
-        app.handle(event, control_flow);
+    event_loop.run(move |event, target, control_flow| {
+        app.handle(event, target, control_flow);
     });
 }
 
@@ -671,6 +859,11 @@ impl App {
     // -------------------------------------------------------------- Démarrage / arrêt
 
     fn start(&mut self) {
+        *self.shared.keys.borrow_mut() = shortcut_table(&self.settings.shortcuts);
+        self.sync_page_index();
+        if self.settings.dark_mode == "on" {
+            wv2::set_color_scheme(&self.toolbar.webview(), "dark");
+        }
         self.start_filters(false);
         self.claude_sync();
         self.auto_clean_downloads();
@@ -684,11 +877,17 @@ impl App {
             debug_log(&self.paths, "premier lancement");
         }
         if self.settings.restore_session && !session.tabs.is_empty() {
+            self.groups = session.groups.clone();
+            self.next_group = self.groups.iter().map(|g| g.id + 1).max().unwrap_or(1);
             for t in &session.tabs {
                 let id = self.alloc_id();
-                self.tabs.push(Tab::new(id, &t.url, &t.title, false));
+                let mut tab = Tab::new(id, &t.url, &t.title, false);
+                tab.pinned = t.pinned;
+                tab.group = t.group.filter(|g| self.groups.iter().any(|x| x.id == *g));
+                self.tabs.push(tab);
             }
             self.active = session.active.min(self.tabs.len() - 1);
+            self.normalize_tabs();
         }
         for u in &urls {
             let id = self.alloc_id();
@@ -702,6 +901,7 @@ impl App {
             self.tabs.push(Tab::new(id, &home, "", false));
             self.active = 0;
         }
+        self.sync_sidebar();
         let a = self.active;
         self.show_tab(a);
         self.layout();
@@ -714,6 +914,10 @@ impl App {
     }
 
     fn shutdown(&mut self) {
+        if self.exiting {
+            return;
+        }
+        self.exiting = true;
         self.record_webview_pids();
         let _ = std::fs::remove_file(self.paths.claude_token());
         self.save_session();
@@ -746,6 +950,7 @@ impl App {
             t.wv = None;
         }
         self.parked.clear();
+        self.pip = None;
         if self.awake {
             sys::keep_awake(false);
             self.awake = false;
@@ -762,20 +967,40 @@ impl App {
             if i == self.active {
                 s.active = s.tabs.len();
             }
-            s.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone() });
+            s.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group });
         }
+        let used: HashSet<u32> = s.tabs.iter().filter_map(|t| t.group).collect();
+        s.groups = self.groups.iter().filter(|g| used.contains(&g.id)).cloned().collect();
         let _ = save_json(&self.paths.session(), &s);
         self.session_dirty = false;
     }
 
     // -------------------------------------------------------------- Boucle d'événements
 
-    fn handle(&mut self, event: Event<Ev>, cf: &mut ControlFlow) {
+    fn handle(&mut self, event: Event<Ev>, target: &tao::event_loop::EventLoopWindowTarget<Ev>, cf: &mut ControlFlow) {
+        // RustNgo se ferme : plus rien à traiter (les derniers événements arrivent encore)
+        if self.exiting {
+            *cf = ControlFlow::Exit;
+            return;
+        }
+        // fenêtre de la vidéo flottante : ses propres événements
+        if let Event::WindowEvent { window_id, event: we, .. } = &event {
+            if self.pip.as_ref().map(|p| p.window.id() == *window_id).unwrap_or(false) {
+                match we {
+                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.pip_layout(),
+                    WindowEvent::CloseRequested => self.end_pip(),
+                    _ => {}
+                }
+                return;
+            }
+        }
         match event {
             Event::NewEvents(StartCause::Init) => {}
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
                 self.hide_suggest();
                 self.layout();
+                // agrandie ou non : icône du bouton du milieu
+                self.ui_dirty = true;
             }
             Event::WindowEvent { event: WindowEvent::Moved(_), .. } => self.hide_suggest(),
             Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
@@ -787,33 +1012,28 @@ impl App {
                 }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                // téléchargements en cours : on demande d'abord (une fermeture les arrêterait)
-                let n = self.downloads.items.iter().filter(|d| d.state == DlState::Progress).count();
-                if n > 0 && self.quit_notice.is_none() {
-                    self.quit_notice = Some(if n == 1 {
-                        "Un téléchargement est en cours : fermer RustNgo l'arrêtera.".to_string()
-                    } else {
-                        format!("{n} téléchargements sont en cours : fermer RustNgo les arrêtera.")
-                    });
-                    self.layout();
-                    self.ui_dirty = true;
-                    let _ = self.window.set_focus();
+                if self.close_requested() {
+                    self.shutdown();
+                    *cf = ControlFlow::Exit;
                     return;
                 }
-                self.shutdown();
-                *cf = ControlFlow::Exit;
                 return;
             }
             Event::UserEvent(ev) => self.on_event(ev),
             _ => {}
         }
+        if let Some(id) = self.pip_request.take() {
+            self.open_pip_window(id, target);
+        }
         if self.quit_requested {
+            self.quit_requested = false;
             self.shutdown();
             *cf = ControlFlow::Exit;
             return;
         }
         if self.restart_requested {
-            // « Redémarrer » : tout est enregistré, la nouvelle version rouvre les onglets
+            // « Redémarrer » : tout est enregistré, la nouvelle version rouvre les onglets (lancée une seule fois)
+            self.restart_requested = false;
             debug_log(&self.paths, "mise à jour : redémarrage sur la nouvelle version");
             self.shutdown();
             sys::spawn_updated();
@@ -831,7 +1051,18 @@ impl App {
             self.maintenance();
         }
         self.claude_timeouts();
+        // actions différées arrivées à échéance
+        if self.timers.iter().any(|(at, _)| *at <= now) {
+            let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.timers).into_iter().partition(|(at, _)| *at <= now);
+            self.timers = rest;
+            for (_, t) in due {
+                self.on_timer(t);
+            }
+        }
         let mut wake = now + Duration::from_secs(20);
+        if let Some(t) = self.timers.iter().map(|(at, _)| *at).min() {
+            wake = wake.min(t.max(now + Duration::from_millis(10)));
+        }
         if let Some(d) = self.claude.pending.front().map(|p| p.deadline) {
             wake = wake.min(d);
         }
@@ -888,6 +1119,12 @@ impl App {
         }
     }
 
+    /// Envoie l'état à la barre tout de suite (avant d'y écrire, par exemple pour renommer un groupe).
+    fn flush_ui_now(&mut self) {
+        self.ui_dirty = false;
+        self.push_ui();
+    }
+
     fn idx_of(&self, id: u32) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
@@ -895,6 +1132,95 @@ impl App {
     fn on_event(&mut self, ev: Ev) {
         match ev {
             Ev::Toolbar(msg) => self.on_toolbar(&msg),
+            Ev::FindRes(id, idx, count) => {
+                if self.find_open && self.tabs.get(self.active).map(|t| t.id) == Some(id) {
+                    self.find_res = (idx, count);
+                    self.ui_dirty = true;
+                }
+            }
+            Ev::Zoom(id, f) => self.on_zoom(id, f),
+            Ev::PageText(id, r) => self.on_page_text(id, r),
+            Ev::LibLoaded(series) => {
+                if self.lib_check.as_ref().map(|c| c.series == series).unwrap_or(false) {
+                    // les sites d'une seule page remplissent la liste des chapitres après le chargement
+                    self.timers.retain(|(_, t)| *t != Timer::LibCollect(series.clone()));
+                    self.timers.push((Instant::now() + Duration::from_millis(3500), Timer::LibCollect(series)));
+                }
+            }
+            Ev::LibLinks(series, res) => self.lib_links(series, res),
+            Ev::ShotMetrics(id, res) => self.capture_full(id, res),
+            Ev::Shot(id, res) => self.shot_done(id, res),
+            Ev::Versions(r) => {
+                self.versions_busy = false;
+                self.versions = Some(r);
+                if self.panel_kind == "settings" {
+                    self.panel_dirty = true;
+                }
+            }
+            Ev::VersionReady(tag, older, r) => {
+                self.upd_busy = false;
+                self.installing.clear();
+                match r {
+                    Ok(_) => {
+                        // version plus ancienne : RustNgo y reste (sinon il remonterait tout seul à la dernière)
+                        self.settings.update_pin = if older { tag.clone() } else { String::new() };
+                        if older {
+                            self.settings.auto_update = false;
+                        }
+                        let _ = save_json(&self.paths.settings(), &self.settings);
+                        debug_log(&self.paths, &format!("version {tag} téléchargée et vérifiée"));
+                        self.notice = Some(Notice {
+                            kind: "version".into(),
+                            text: format!("La version {tag} est prête. Redémarrer pour l'utiliser ? Tes onglets seront rouverts."),
+                            allow: "Redémarrer".into(),
+                            always: String::new(),
+                            deny: "Plus tard".into(),
+                            good: true,
+                            data: String::new(),
+                        });
+                        self.layout();
+                        self.ui_dirty = true;
+                    }
+                    Err(e) => self.info("maj", &format!("La version {tag} n'a pas pu être installée : {e}.")),
+                }
+                if self.panel_kind == "settings" {
+                    self.panel_dirty = true;
+                }
+            }
+            Ev::Updated(manual, r) => {
+                self.upd_busy = false;
+                match r {
+                    Ok(Some(tag)) => {
+                        // dernière version demandée à la main : la version choisie avant n'est plus « épinglée »
+                        if !self.settings.update_pin.is_empty() {
+                            self.settings.update_pin.clear();
+                            let _ = save_json(&self.paths.settings(), &self.settings);
+                        }
+                        debug_log(&self.paths, &format!("mise à jour {tag} téléchargée et vérifiée"));
+                        self.check_ready_update(true);
+                    }
+                    Ok(None) if manual => self.info("maj", &format!("RustNgo est à jour (version {}).", env!("CARGO_PKG_VERSION"))),
+                    Err(e) => {
+                        debug_log(&self.paths, &format!("mise à jour : {e}"));
+                        if manual {
+                            self.info("maj", &format!("Mise à jour impossible pour l'instant : {e}."));
+                        }
+                    }
+                    _ => {}
+                }
+                if self.panel_kind == "settings" {
+                    self.panel_dirty = true;
+                }
+            }
+            Ev::Sponsor(id, vid, segs) => {
+                self.sb_cache.insert(vid.clone(), segs.clone());
+                if self.sb_cache.len() > 300 {
+                    self.sb_cache.clear();
+                }
+                if let Some(wv) = self.idx_of(id).and_then(|i| self.tabs[i].wv.as_ref()) {
+                    wv2::exec_quiet(&wv.webview(), &format!("window.__rngPage&&window.__rngPage.sb({},{segs})", json!(vid)));
+                }
+            }
             Ev::Panel(msg) => self.on_panel(&msg),
             Ev::Title(id, title) => {
                 if let Some(i) = self.idx_of(id) {
@@ -981,13 +1307,27 @@ impl App {
                     if !url.is_empty() && !(is_internal(&t.url) && (url.starts_with("about:") || url.starts_with("data:"))) {
                         t.url = url;
                     }
+                    self.apply_zoom(i);
+                    let t = &mut self.tabs[i];
                     if started {
                         t.favicon.clear();
+                        t.chapter = None;
+                        t.article = false;
+                        if t.reader {
+                            // la page suivante doit être un chapitre, sinon le mode lecture s'arrête
+                            self.timers.retain(|(_, x)| *x != Timer::ReaderOff(id));
+                            self.timers.push((Instant::now() + Duration::from_secs(10), Timer::ReaderOff(id)));
+                        }
+                        let t = &mut self.tabs[i];
                         if t.sec_url != t.url {
                             t.security.clear();
                             t.sec_dismissed = false;
                         }
-                    } else if self.settings.security_checks && t.url.starts_with("http") {
+                    } else if self.page_index.is_some() && t.url.starts_with("http") && !t.private {
+                        self.capture_page_text(i);
+                    }
+                    let t = &mut self.tabs[i];
+                    if !started && self.settings.security_checks && t.url.starts_with("http") {
                         // Contrôle de sécurité passif : lit seulement ce que la page affiche déjà.
                         if let Some(wv) = &t.wv {
                             let p = self.proxy.clone();
@@ -1285,6 +1625,9 @@ impl App {
         if let Some(p) = &self.panel {
             let _ = p.set_visible(!want);
         }
+        if let Some(sb) = &self.sidebar {
+            let _ = sb.set_visible(!want);
+        }
         self.layout();
         if let Some(wv) = self.tabs.get(self.active).and_then(|t| t.wv.as_ref()) {
             let _ = wv.focus();
@@ -1295,7 +1638,41 @@ impl App {
         if self.is_fullscreen() {
             return 0.0;
         }
-        TAB_H + BAR_H + if self.info_visible() { INFO_H } else { 0.0 }
+        let tabs = if self.settings.vertical_tabs { 0.0 } else { TAB_H };
+        tabs + BAR_H + if self.find_open { FIND_H } else { 0.0 } + if self.info_visible() { INFO_H } else { 0.0 }
+    }
+
+    /// Largeur de la barre d'onglets sur le côté (0 sans elle).
+    fn side_width(&self) -> f64 {
+        if self.settings.vertical_tabs && self.sidebar.is_some() && !self.is_fullscreen() {
+            SIDE_W.min(self.client_size().0 * 0.4)
+        } else {
+            0.0
+        }
+    }
+
+    /// Crée ou retire la barre d'onglets sur le côté selon le réglage.
+    fn sync_sidebar(&mut self) {
+        if self.settings.vertical_tabs && self.sidebar.is_none() {
+            let p = self.proxy.clone();
+            self.sidebar = WebViewBuilder::new()
+                .with_environment(self.env.clone())
+                .with_custom_protocol("rustngo".into(), serve_ui)
+                .with_url("rustngo://localhost/toolbar.html?side=1")
+                .with_bounds(rect(0.0, self.top_height(), SIDE_W, 100.0))
+                .with_ipc_handler(move |req| {
+                    if ui_origin_ok(req.uri()) {
+                        let _ = p.send_event(Ev::Toolbar(req.into_body()));
+                    }
+                })
+                .with_browser_accelerator_keys(false)
+                .build_as_child(&self.window)
+                .ok();
+        } else if !self.settings.vertical_tabs {
+            self.sidebar = None;
+        }
+        self.layout();
+        self.ui_dirty = true;
     }
 
     /// Avertissement de sécurité à afficher pour l'onglet actif (faille « élevée », non ignorée)
@@ -1323,6 +1700,7 @@ impl App {
             || self.maj_notice.is_some()
             || self.restart_notice.is_some()
             || self.dl_notice.is_some()
+            || self.notice.is_some()
     }
 
     fn client_size(&self) -> (f64, f64) {
@@ -1333,20 +1711,30 @@ impl App {
     fn content_rect(&self) -> Rect {
         let (w, h) = self.client_size();
         let top = self.top_height();
+        let side = self.side_width();
         let pw = if self.panel.is_some() && !self.is_fullscreen() { PANEL_W.min(w * 0.6) } else { 0.0 };
-        rect(0.0, top, w - pw, h - top)
+        rect(side, top, w - pw - side, h - top)
     }
 
     fn layout(&mut self) {
         let (w, h) = self.client_size();
         let top = self.top_height();
         let _ = self.toolbar.set_bounds(rect(0.0, 0.0, w, top));
+        if let Some(sb) = &self.sidebar {
+            let side = self.side_width();
+            let _ = sb.set_visible(side > 0.0);
+            let _ = sb.set_bounds(rect(0.0, top, side.max(1.0), h - top));
+        }
         let cr = self.content_rect();
         if let Some(p) = &self.panel {
             let pw = PANEL_W.min(w * 0.6);
             let _ = p.set_bounds(rect(w - pw, top, pw, h - top));
         }
+        let pip = self.pip_tab();
         for t in &self.tabs {
+            if Some(t.id) == pip {
+                continue;
+            }
             if let Some(wv) = &t.wv {
                 let _ = wv.set_bounds(cr);
             }
@@ -1360,12 +1748,980 @@ impl App {
     fn perf_script(&self, private: bool) -> String {
         let hw = self.hw_video.load(std::sync::atomic::Ordering::Relaxed);
         let known = hw & 4 != 0;
+        // mode économie : formats vidéo légers et pas de préchargement
+        let eco = self.eco_active();
+        let light = self.settings.light_video || eco;
         let cfg = json!({
-            "noAv1": self.settings.light_video && known && hw & 1 == 0,
-            "noVp9": self.settings.light_video && known && hw & 2 == 0,
-            "preload": self.settings.preload_links && !private,
+            "noAv1": light && known && hw & 1 == 0,
+            "noVp9": light && known && hw & 2 == 0,
+            "preload": self.settings.preload_links && !private && !eco,
         });
         PERF_JS.replace("__PERF__", &cfg.to_string())
+    }
+
+    /// Index du texte des pages : ouvert quand l'historique est gardé sur le disque et que le réglage
+    /// est actif ; vidé dans le cas contraire.
+    fn sync_page_index(&mut self) {
+        let want = self.settings.history_text && self.settings.history_days != 0;
+        let path = self.paths.data.join("historique-texte.sqlite");
+        if want && self.page_index.is_none() {
+            self.page_index = rustngo::fulltext::PageIndex::open(&path).map(|ix| Arc::new(Mutex::new(ix)));
+            if self.settings.history_days > 0 {
+                let before = now_ms().saturating_sub(self.settings.history_days as u64 * 86_400_000);
+                self.with_index(move |ix| ix.prune_before(before));
+            }
+        } else if !want {
+            if let Some(ix) = self.page_index.take() {
+                if let Ok(ix) = ix.lock() {
+                    ix.clear();
+                }
+            } else if path.exists() {
+                if let Some(ix) = rustngo::fulltext::PageIndex::open(&path) {
+                    ix.clear();
+                }
+            }
+        }
+    }
+
+    /// Travail sur l'index hors du fil de l'interface.
+    fn with_index(&self, f: impl FnOnce(&rustngo::fulltext::PageIndex) + Send + 'static) {
+        if let Some(ix) = self.page_index.clone() {
+            let _ = std::thread::Builder::new().name("index".into()).spawn(move || {
+                if let Ok(ix) = ix.lock() {
+                    f(&ix);
+                }
+            });
+        }
+    }
+
+    /// Page chargée : son texte est gardé pour la recherche dans l'historique (sauf en privé,
+    /// sur les sites sensibles et les pages de connexion).
+    fn capture_page_text(&self, i: usize) {
+        let Some(t) = self.tabs.get(i) else { return };
+        if self.page_index.is_none() || t.private || !t.url.starts_with("http") {
+            return;
+        }
+        if rustngo::fulltext::sensitive_host(&host_of(&t.url), &self.settings.claude_blocked_sites) {
+            return;
+        }
+        let Some(wv) = &t.wv else { return };
+        let p = self.proxy.clone();
+        let id = t.id;
+        wv2::exec(&wv.webview(), "window.__rngPage?JSON.stringify(window.__rngPage.text()):''", move |res| {
+            if let Some(r) = res {
+                let _ = p.send_event(Ev::PageText(id, r));
+            }
+        });
+    }
+
+    fn on_page_text(&mut self, id: u32, res: String) {
+        // le résultat est une chaîne JSON qui contient elle-même du JSON
+        let Some(inner) = serde_json::from_str::<String>(&res).ok() else { return };
+        let Ok(m) = serde_json::from_str::<Value>(&inner) else { return };
+        let Some(t) = self.idx_of(id).map(|i| &self.tabs[i]) else { return };
+        let url = m["url"].as_str().unwrap_or("").to_string();
+        let text = m["text"].as_str().unwrap_or("").to_string();
+        if t.private || url != t.url || text.chars().count() < 200 {
+            return;
+        }
+        let title = m["title"].as_str().unwrap_or("").to_string();
+        self.with_index(move |ix| ix.put(&url, &title, &text, now_ms()));
+    }
+
+    /// Réglages du script d'aide des pages.
+    fn page_cfg(&self) -> Value {
+        let s = &self.settings;
+        json!({"gestures": s.mouse_gestures, "dark": {"mode": s.dark_mode, "on": s.dark_on, "off": s.dark_off}, "sb": s.sponsorblock})
+    }
+
+    fn page_script(&self) -> String {
+        PAGE_JS.replace("__PAGENONCE__", &self.page_nonce).replace("__PAGECFG__", &self.page_cfg().to_string())
+    }
+
+    /// Réglages changés : les pages déjà ouvertes les prennent tout de suite.
+    fn push_page_cfg(&self) {
+        let js = format!("window.__rngPage&&window.__rngPage.cfg({})", self.page_cfg());
+        for t in &self.tabs {
+            if let Some(wv) = &t.wv {
+                wv2::exec_quiet(&wv.webview(), &js);
+            }
+        }
+    }
+
+    /// Messages du script d'aide des pages.
+    fn on_page(&mut self, id: u32, m: Value) {
+        if m["n"].as_str() != Some(self.page_nonce.as_str()) {
+            return;
+        }
+        let Some(i) = self.idx_of(id) else { return };
+        match m["op"].as_str().unwrap_or("") {
+            "gesture" if self.settings.mouse_gestures => match m["g"].as_str().unwrap_or("") {
+                "L" => {
+                    if let Some(wv) = &self.tabs[i].wv {
+                        let _ = wv.go_back();
+                    }
+                }
+                "R" => {
+                    if let Some(wv) = &self.tabs[i].wv {
+                        let _ = wv.go_forward();
+                    }
+                }
+                "D" => {
+                    let private = self.tabs[i].private;
+                    self.active = i;
+                    self.open_tab(NEWTAB, private, true, true);
+                    self.focus_address();
+                }
+                "DR" => self.close_tab(i),
+                "UD" => {
+                    if let Some(wv) = &self.tabs[i].wv {
+                        let _ = wv.reload();
+                    }
+                }
+                _ => {}
+            },
+            "chapter" => {
+                let s = |k: &str, n: usize| -> String { m[k].as_str().unwrap_or("").chars().take(n).collect() };
+                let url = s("url", 2000);
+                // une page ne parle que d'elle-même
+                if host_of(&url) != host_of(&self.tabs[i].url) {
+                    return;
+                }
+                let link = |k: &str| -> String {
+                    let u = s(k, 2000);
+                    if u.starts_with("http") && host_of(&u) == host_of(&url) { u } else { String::new() }
+                };
+                let cover = s("cover", 2000);
+                let (series_url, next, prev) = (link("seriesUrl"), link("next"), link("prev"));
+                let c = rustngo::library::ChapterInfo {
+                    series: s("series", 200),
+                    name: s("name", 120),
+                    num: m["num"].as_f64().filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(0.0),
+                    url,
+                    series_url,
+                    cover: if cover.starts_with("https://") { cover } else { String::new() },
+                    next,
+                    prev,
+                };
+                if c.series.is_empty() {
+                    return;
+                }
+                let private = self.tabs[i].private;
+                if !private && self.library.on_read(&c) {
+                    let _ = save_json(&self.paths.library(), &self.library);
+                    if self.panel_kind == "library" {
+                        self.panel_dirty = true;
+                    }
+                }
+                let t = &mut self.tabs[i];
+                t.chapter = Some(c);
+                // mode lecture gardé d'un chapitre à l'autre
+                if t.reader {
+                    self.timers.retain(|(_, x)| *x != Timer::ReaderOff(id));
+                    if let Some(wv) = &t.wv {
+                        wv2::exec_quiet(&wv.webview(), "window.__rngPage&&window.__rngPage.reader(true)");
+                    }
+                }
+                if i == self.active {
+                    self.ui_dirty = true;
+                }
+            }
+            "progress" => {
+                // où en est la lecture (jamais en navigation privée)
+                if !self.tabs[i].private {
+                    let series: String = m["series"].as_str().unwrap_or("").chars().take(200).collect();
+                    let url = m["url"].as_str().unwrap_or("");
+                    if host_of(url) == host_of(&self.tabs[i].url) {
+                        let title = m["title"].as_str().unwrap_or("");
+                        let frac = m["frac"].as_f64().unwrap_or(0.0) as f32;
+                        self.reading.update(&series, title, url, frac);
+                        let _ = save_json(&self.paths.reading(), &self.reading);
+                    }
+                }
+            }
+            "reader" => {
+                if !m["on"].as_bool().unwrap_or(true) {
+                    self.reader_off(i);
+                }
+            }
+            "article" => {
+                self.tabs[i].article = m["ok"].as_bool().unwrap_or(false);
+                if i == self.active {
+                    self.ui_dirty = true;
+                }
+            }
+            "sb" => {
+                let vid = m["id"].as_str().unwrap_or("").to_string();
+                let yt = host_matches(&host_of(&self.tabs[i].url), "youtube.com");
+                if !self.settings.sponsorblock || !yt || !rustngo::sponsor::valid_id(&vid) {
+                    return;
+                }
+                if let Some(segs) = self.sb_cache.get(&vid).cloned() {
+                    let _ = self.proxy.send_event(Ev::Sponsor(id, vid, segs));
+                    return;
+                }
+                let p = self.proxy.clone();
+                let _ = std::thread::Builder::new().name("sponsorblock".into()).spawn(move || {
+                    let segs = sys::http_get_public(&rustngo::sponsor::request_url(&vid), &[], 1 << 20)
+                        .ok()
+                        .filter(|(code, _)| *code == 200)
+                        .map(|(_, body)| rustngo::sponsor::segments_for(&vid, &String::from_utf8_lossy(&body)))
+                        .unwrap_or_default();
+                    let _ = p.send_event(Ev::Sponsor(id, vid, serde_json::to_string(&segs).unwrap_or_else(|_| "[]".into())));
+                });
+            }
+            "zone" => {
+                let f = |k: &str| m[k].as_f64().filter(|v| v.is_finite()).unwrap_or(0.0);
+                let (w, h) = (f("w").clamp(1.0, 8000.0), f("h").clamp(1.0, 16000.0));
+                let scale = f("dpr").clamp(1.0, 3.0);
+                let params = json!({"format": "png", "captureBeyondViewport": true, "fromSurface": true, "clip": {"x": f("x").max(0.0), "y": f("y").max(0.0), "width": w, "height": h, "scale": scale}});
+                self.timers.push((Instant::now() + Duration::from_millis(60), Timer::Capture(id, params.to_string())));
+            }
+            "readerPrefs" => {
+                if let Ok(p) = serde_json::from_value::<ReaderPrefs>(m["prefs"].clone()) {
+                    self.settings.reader_prefs = p.sanitized();
+                    let _ = save_json(&self.paths.settings(), &self.settings);
+                }
+            }
+            "speakFail" => self.info("reader", "La lecture à voix haute n'est pas disponible : aucune voix de synthèse n'est installée dans Windows."),
+            _ => {}
+        }
+    }
+
+    // -------------------------------------------------------------- Mode lecture
+
+    /// F9 : chapitre de scans → seulement les pages, en plein écran ; sinon, mode lecture d'article.
+    fn toggle_reader(&mut self) {
+        let i = self.active;
+        let Some(t) = self.tabs.get_mut(i) else { return };
+        if t.reader {
+            self.reader_off(i);
+            return;
+        }
+        if t.chapter.is_some() {
+            t.reader = true;
+            if let Some(wv) = &t.wv {
+                let p = self.proxy.clone();
+                let id = t.id;
+                wv2::exec(&wv.webview(), "window.__rngPage?window.__rngPage.reader(true):false", move |res| {
+                    if res.as_deref() != Some("true") {
+                        let _ = p.send_event(Ev::Action(format!("readerFail{id}")));
+                    }
+                });
+            }
+            if !self.fs_user {
+                self.fs_user = true;
+                self.reader_fs = true;
+                self.apply_fullscreen();
+            }
+            self.ui_dirty = true;
+        } else {
+            self.article_reader(i);
+        }
+    }
+
+    fn reader_off(&mut self, i: usize) {
+        let Some(t) = self.tabs.get_mut(i) else { return };
+        if !t.reader {
+            return;
+        }
+        t.reader = false;
+        let id = t.id;
+        if let Some(wv) = &t.wv {
+            wv2::exec_quiet(&wv.webview(), "window.__rngPage&&window.__rngPage.reader(false)");
+        }
+        self.timers.retain(|(_, x)| *x != Timer::ReaderOff(id));
+        if i == self.active && self.reader_fs && self.fs_user && !self.fs_page {
+            self.fs_user = false;
+            self.apply_fullscreen();
+        }
+        self.reader_fs = false;
+        self.ui_dirty = true;
+    }
+
+    /// Le site est-il assombri ? (listes du site, puis réglage général ; « comme Windows » : thème de Windows)
+    fn dark_for(&self, host: &str) -> bool {
+        let s = &self.settings;
+        let on = |l: &Vec<String>| l.iter().any(|p| host_matches(host, p));
+        if on(&s.dark_off) {
+            return false;
+        }
+        if on(&s.dark_on) {
+            return true;
+        }
+        match s.dark_mode.as_str() {
+            "on" => true,
+            "auto" => sys::windows_dark(),
+            _ => false,
+        }
+    }
+
+    fn set_dark_site(&mut self, host: &str, on: bool) {
+        let mut a = self.settings.dark_on.clone();
+        let mut b = self.settings.dark_off.clone();
+        a.retain(|p| !host_matches(host, p));
+        b.retain(|p| !host_matches(host, p));
+        // seulement l'exception au réglage général est retenue
+        let general = match self.settings.dark_mode.as_str() {
+            "on" => true,
+            "auto" => sys::windows_dark(),
+            _ => false,
+        };
+        if on != general {
+            if on { a.push(host.to_string()) } else { b.push(host.to_string()) }
+        }
+        self.set_setting("dark_on", json!(a));
+        self.set_setting("dark_off", json!(b));
+        if self.panel_kind == "shield" {
+            self.panel_dirty = true;
+        }
+    }
+
+    /// Script du mode lecture des articles (Readability compris), avec ses réglages.
+    fn article_script(&self, mode: &str) -> String {
+        let cfg = json!({"n": self.page_nonce, "prefs": self.settings.reader_prefs, "mode": mode});
+        ARTICLE_JS.replace("// __READABILITY__", READABILITY_JS).replace("__ARTCFG__", &cfg.to_string())
+    }
+
+    /// Mode lecture d'un article (texte seul, mis en page pour la lecture) ; `speak` : le lire à voix haute.
+    fn article_reader(&mut self, i: usize) {
+        self.run_article(i, "read");
+    }
+
+    fn run_article(&mut self, i: usize, mode: &str) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let Some(wv) = &t.wv else { return };
+        if !t.url.starts_with("http") && !t.url.starts_with("file:") {
+            return;
+        }
+        let p = self.proxy.clone();
+        let id = t.id;
+        let speak = mode == "speak";
+        wv2::exec(&wv.webview(), &self.article_script(mode), move |res| {
+            let a = match res.as_deref() {
+                Some("true") => format!("articleOn{id}"),
+                _ if speak => "speakNothing".to_string(),
+                _ => "articleNothing".to_string(),
+            };
+            let _ = p.send_event(Ev::Action(a));
+        });
+    }
+
+    /// Message court dans la barre (avec seulement « Fermer »).
+    fn info(&mut self, kind: &str, text: &str) {
+        self.notice = Some(Notice { kind: kind.into(), text: text.into(), allow: String::new(), always: String::new(), deny: "Fermer".into(), good: false, data: String::new() });
+        self.layout();
+        self.ui_dirty = true;
+    }
+
+    // -------------------------------------------------------------- Bibliothèque de scans
+
+    /// Suivre (ou ne plus suivre) la série du chapitre affiché.
+    fn toggle_follow(&mut self) {
+        let Some(c) = self.tabs.get(self.active).and_then(|t| if t.private { None } else { t.chapter.clone() }) else { return };
+        if self.library.is_followed(&c.series) {
+            self.library.unfollow(&c.series);
+        } else {
+            self.library.follow(&c);
+            // première vérification bientôt : la liste des chapitres parus
+            self.lib_queue.push_back(c.series.clone());
+            if self.lib_check.is_none() && !self.timers.iter().any(|(_, t)| *t == Timer::LibNext) {
+                self.timers.push((Instant::now() + Duration::from_secs(5), Timer::LibNext));
+            }
+        }
+        let _ = save_json(&self.paths.library(), &self.library);
+        self.ui_dirty = true;
+        if self.panel_kind == "library" {
+            self.panel_dirty = true;
+        }
+    }
+
+    /// Toutes les 20 s : lance la vérification des séries qui en ont besoin (une à la fois).
+    fn lib_tick(&mut self) {
+        if self.lib_check.is_some() || self.born.elapsed() < Duration::from_secs(60) || self.timers.iter().any(|(_, t)| *t == Timer::LibNext) {
+            return;
+        }
+        if self.lib_queue.is_empty() {
+            self.lib_queue = self.library.due(now_ms()).into();
+        }
+        if !self.lib_queue.is_empty() {
+            self.lib_next();
+        }
+    }
+
+    fn lib_next(&mut self) {
+        self.lib_check = None;
+        while let Some(series) = self.lib_queue.pop_front() {
+            let Some(f) = self.library.get(&series) else { continue };
+            let url = f.series_url.clone();
+            if !url.starts_with("http") {
+                continue;
+            }
+            let p = self.proxy.clone();
+            let s2 = series.clone();
+            let wv = WebViewBuilder::new()
+                .with_environment(self.env.clone())
+                .with_visible(false)
+                .with_bounds(rect(0.0, 0.0, 1000.0, 800.0))
+                .with_url(&url)
+                .with_on_page_load_handler(move |e, _| {
+                    if matches!(e, PageLoadEvent::Finished) {
+                        let _ = p.send_event(Ev::LibLoaded(s2.clone()));
+                    }
+                })
+                .build_as_child(&self.window);
+            let Ok(wv) = wv else { continue };
+            let core = wv.webview();
+            wv2::set_muted(&core, true);
+            // ni images, ni vidéos, ni polices : seulement la liste des chapitres
+            let _ = wv2::on_resource(&core, wv.environment(), true, |_, kind, _| match kind {
+                "image" | "media" | "font" => wv2::Verdict::Block,
+                _ => wv2::Verdict::Allow,
+            });
+            self.lib_status = format!("Vérification : {}", f.name);
+            self.lib_check = Some(LibCheck { series: series.clone(), _wv: wv });
+            self.timers.push((Instant::now() + Duration::from_secs(40), Timer::LibTimeout(series)));
+            if self.panel_kind == "library" {
+                self.panel_dirty = true;
+            }
+            return;
+        }
+        self.lib_status.clear();
+        if self.panel_kind == "library" {
+            self.panel_dirty = true;
+        }
+    }
+
+    fn lib_collect(&mut self, series: String) {
+        let Some(c) = &self.lib_check else { return };
+        if c.series != series {
+            return;
+        }
+        let p = self.proxy.clone();
+        let js = "JSON.stringify([...document.querySelectorAll('a[href]')].slice(0,5000).map(a=>[a.href,(a.innerText||a.title||'').trim().slice(0,100)]))";
+        wv2::exec(&c._wv.webview(), js, move |res| {
+            let _ = p.send_event(Ev::LibLinks(series, res));
+        });
+    }
+
+    fn lib_links(&mut self, series: String, res: Option<String>) {
+        if self.lib_check.as_ref().map(|c| c.series != series).unwrap_or(true) {
+            return;
+        }
+        self.timers.retain(|(_, t)| *t != Timer::LibTimeout(series.clone()) && *t != Timer::LibCollect(series.clone()));
+        let links: Vec<(String, String)> = res
+            .and_then(|r| serde_json::from_str::<String>(&r).ok())
+            .and_then(|inner| serde_json::from_str::<Vec<(String, String)>>(&inner).ok())
+            .unwrap_or_default();
+        let fresh = self.library.apply_check(&series, &links, now_ms());
+        let _ = save_json(&self.paths.library(), &self.library);
+        if !fresh.is_empty() {
+            if let Some(f) = self.library.get(&series) {
+                let (text, data) = if fresh.len() == 1 {
+                    (format!("Nouveau chapitre de {} : chapitre {}", f.name, fmt_num(fresh[0].0)), f.next_url())
+                } else {
+                    (format!("{} nouveaux chapitres de {} (jusqu'au {})", fresh.len(), f.name, fmt_num(fresh[fresh.len() - 1].0)), f.next_url())
+                };
+                // plusieurs séries à la fois : un seul avis, qui renvoie à la bibliothèque
+                let merged = self.notice.as_ref().map(|n| n.kind == "chapter").unwrap_or(false);
+                self.notice = Some(if merged {
+                    Notice { kind: "chapter".into(), text: "Nouveaux chapitres dans tes séries suivies".into(), allow: "Voir la bibliothèque".into(), always: String::new(), deny: "Fermer".into(), good: true, data: String::new() }
+                } else {
+                    Notice { kind: "chapter".into(), text, allow: "Lire".into(), always: "Bibliothèque".into(), deny: "Fermer".into(), good: true, data }
+                });
+                self.layout();
+            }
+        }
+        self.lib_check = None;
+        self.timers.push((Instant::now() + Duration::from_secs(4), Timer::LibNext));
+        self.ui_dirty = true;
+        if self.panel_kind == "library" {
+            self.panel_dirty = true;
+        }
+    }
+
+    fn on_timer(&mut self, t: Timer) {
+        match t {
+            Timer::LibCollect(series) => self.lib_collect(series),
+            Timer::LibTimeout(series) => {
+                if self.lib_check.as_ref().map(|c| c.series == series).unwrap_or(false) {
+                    if let Some(f) = self.library.items.iter_mut().find(|f| f.series == series) {
+                        f.checked = now_ms();
+                        f.problem = "La page de la série n'a pas répondu".into();
+                    }
+                    let _ = save_json(&self.paths.library(), &self.library);
+                    self.lib_check = None;
+                    self.timers.push((Instant::now() + Duration::from_secs(4), Timer::LibNext));
+                }
+            }
+            Timer::LibNext => self.lib_next(),
+            Timer::Capture(id, params) => {
+                if let Some(wv) = self.idx_of(id).and_then(|i| self.tabs[i].wv.as_ref()) {
+                    let p = self.proxy.clone();
+                    wv2::cdp(&wv.webview(), "Page.captureScreenshot", &params, move |res| {
+                        let _ = p.send_event(Ev::Shot(id, res));
+                    });
+                }
+            }
+            Timer::ReaderOff(id) => {
+                if let Some(i) = self.idx_of(id) {
+                    if self.tabs[i].chapter.is_none() {
+                        self.reader_off(i);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fermeture demandée (croix de la fenêtre, Alt+F4) : vrai si RustNgo peut quitter tout de suite.
+    /// Des téléchargements en cours : on demande d'abord (une fermeture les arrêterait).
+    fn close_requested(&mut self) -> bool {
+        let n = self.downloads.items.iter().filter(|d| d.state == DlState::Progress).count();
+        if n > 0 && self.quit_notice.is_none() {
+            self.quit_notice = Some(if n == 1 {
+                "Un téléchargement est en cours : fermer RustNgo l'arrêtera.".to_string()
+            } else {
+                format!("{n} téléchargements sont en cours : fermer RustNgo les arrêtera.")
+            });
+            self.layout();
+            self.ui_dirty = true;
+            let _ = self.window.set_focus();
+            return false;
+        }
+        true
+    }
+
+    // -------------------------------------------------------------- Mises à jour depuis GitHub
+
+    /// Cherche une version plus récente publiée sur GitHub ; si elle existe, la télécharge, vérifie son
+    /// empreinte et la prépare (« RustNgo.new.exe ») : l'avis « Redémarrer » s'affiche ensuite.
+    fn check_updates(&mut self, manual: bool) {
+        if self.upd_busy {
+            return;
+        }
+        self.upd_busy = true;
+        self.upd_last = Some(Instant::now());
+        let p = self.proxy.clone();
+        let _ = std::thread::Builder::new().name("mise-a-jour".into()).spawn(move || {
+            let r = (|| -> Result<Option<String>, String> {
+                use rustngo::update::*;
+                let current = parse_version(env!("CARGO_PKG_VERSION"));
+                let api = api_url(env!("CARGO_PKG_REPOSITORY")).ok_or("dépôt inconnu")?;
+                let ua = format!("RustNgo/{}", env!("CARGO_PKG_VERSION"));
+                let hd: &[(&str, &str)] = &[("User-Agent", &ua), ("Accept", "application/vnd.github+json")];
+                let (code, body) = sys::http_get_public(&api, hd, 1 << 20)?;
+                if code == 404 {
+                    return Ok(None); // aucune version publiée pour l'instant
+                }
+                if code != 200 {
+                    return Err(format!("GitHub a répondu {code}"));
+                }
+                let Some(rel) = parse_release(&String::from_utf8_lossy(&body)) else { return Ok(None) };
+                if Some(rel.version) <= current {
+                    return Ok(None);
+                }
+                download_release(&rel, false)?;
+                Ok(Some(rel.tag))
+            })();
+            let _ = p.send_event(Ev::Updated(manual, r));
+        });
+    }
+
+    /// Liste des versions publiées sur GitHub (pour en choisir une, y compris plus ancienne).
+    fn list_versions(&mut self) {
+        if self.versions_busy {
+            return;
+        }
+        self.versions_busy = true;
+        let p = self.proxy.clone();
+        let _ = std::thread::Builder::new().name("versions".into()).spawn(move || {
+            let r = (|| -> Result<Vec<rustngo::update::Listed>, String> {
+                let url = rustngo::update::list_url(env!("CARGO_PKG_REPOSITORY")).ok_or("dépôt inconnu")?;
+                let ua = format!("RustNgo/{}", env!("CARGO_PKG_VERSION"));
+                let (code, body) = sys::http_get_public(&url, &[("User-Agent", &ua), ("Accept", "application/vnd.github+json")], 4 << 20)?;
+                if code != 200 {
+                    return Err(format!("GitHub a répondu {code}"));
+                }
+                Ok(rustngo::update::parse_releases(&String::from_utf8_lossy(&body)))
+            })();
+            let _ = p.send_event(Ev::Versions(r));
+        });
+        if self.panel_kind == "settings" {
+            self.panel_dirty = true;
+        }
+    }
+
+    /// Installe la version choisie dans la liste (plus récente ou plus ancienne) ; prête au redémarrage.
+    fn install_version(&mut self, tag: &str) {
+        let Some(Ok(list)) = &self.versions else { return };
+        let Some(v) = list.iter().find(|v| v.tag == tag).cloned() else { return };
+        if self.upd_busy {
+            return;
+        }
+        self.upd_busy = true;
+        self.installing = v.tag.clone();
+        let older = rustngo::update::parse_version(env!("CARGO_PKG_VERSION")).map(|c| v.version < c).unwrap_or(false);
+        let p = self.proxy.clone();
+        let _ = std::thread::Builder::new().name("version".into()).spawn(move || {
+            let r = download_release(&v.release, older).map(|_| v.tag.clone());
+            let _ = p.send_event(Ev::VersionReady(v.tag, older, r));
+        });
+        if self.panel_kind == "settings" {
+            self.panel_dirty = true;
+        }
+    }
+
+    // -------------------------------------------------------------- Sauvegarde complète
+
+    fn backup_export(&mut self, with_history: bool) {
+        let mut settings = self.settings.clone();
+        settings.seen_version.clear();
+        let mut session = Session::default();
+        for t in self.tabs.iter().filter(|t| !t.private && t.url.starts_with("http")) {
+            session.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group });
+        }
+        session.groups = self.groups.clone();
+        let scans = self.scans_mem.lock().ok().and_then(|m| serde_json::to_value(&*m).ok());
+        let b = json!({
+            "format": rustngo::backup::FORMAT, "version": 1, "app": env!("CARGO_PKG_VERSION"), "created": now_ms(),
+            "settings": settings, "bookmarks": self.bookmarks.items,
+            "history": if with_history { serde_json::to_value(&self.history.entries).unwrap_or_default() } else { json!([]) },
+            "library": self.library, "reading": self.reading, "session": session, "scans": scans,
+        });
+        let name = format!("Sauvegarde RustNgo {}.json", sys::local_stamp());
+        let dir = sys::downloads_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(&name);
+        match std::fs::write(&path, serde_json::to_string_pretty(&b).unwrap_or_default()) {
+            Ok(()) => {
+                self.notice = Some(Notice {
+                    kind: "backup".into(),
+                    text: format!("Sauvegarde enregistrée dans Téléchargements : {name}"),
+                    allow: "Afficher dans le dossier".into(),
+                    always: String::new(),
+                    deny: "Fermer".into(),
+                    good: true,
+                    data: path.to_string_lossy().to_string(),
+                });
+                self.layout();
+                self.ui_dirty = true;
+            }
+            Err(e) => self.info("backup", &format!("La sauvegarde n'a pas pu être enregistrée ({e}).")),
+        }
+    }
+
+    fn backup_import(&mut self) {
+        use tao::platform::windows::WindowExtWindows;
+        let Some(path) = sys::pick_file(self.window.hwnd(), "Restaurer une sauvegarde RustNgo", &[("Sauvegarde RustNgo", "*.json")]) else { return };
+        let text = match std::fs::metadata(&path).map(|m| m.len()) {
+            Ok(n) if n < 300 << 20 => std::fs::read_to_string(&path).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let b = match rustngo::backup::parse(&text) {
+            Ok(b) => b,
+            Err(e) => return self.info("backup", &format!("Restauration impossible : {e}.")),
+        };
+        let mut r = rustngo::backup::Restored::default();
+        if let Some(mut st) = b.settings {
+            // chaque réglage passe par le même chemin qu'un changement fait à la main (effets appliqués)
+            st.seen_version = self.settings.seen_version.clone();
+            if let Ok(Value::Object(map)) = serde_json::to_value(&st) {
+                let cur = serde_json::to_value(&self.settings).unwrap_or_default();
+                for (k, v) in map {
+                    if cur.get(&k) != Some(&v) {
+                        self.set_setting(&k, v);
+                    }
+                }
+            }
+            r.settings = true;
+        }
+        r.bookmarks = self.bookmarks.merge(b.bookmarks);
+        self.bookmarks.save(&self.paths.bookmarks());
+        if !b.history.is_empty() && self.settings.history_days != 0 {
+            r.history = self.history.merge(b.history, self.settings.history_days, now_ms());
+            self.history.save(&self.paths.history(), self.settings.history_days);
+        }
+        if let Some(lib) = b.library {
+            r.series = rustngo::backup::merge_library(&mut self.library, lib);
+            let _ = save_json(&self.paths.library(), &self.library);
+        }
+        if let Some(rd) = b.reading {
+            r.reading = rustngo::backup::merge_reading(&mut self.reading, rd);
+            let _ = save_json(&self.paths.reading(), &self.reading);
+        }
+        if let Some(Ok(other)) = b.scans.map(serde_json::from_value::<rustngo::scans::Memory>) {
+            if let Ok(mut m) = self.scans_mem.lock() {
+                for (k, v) in other.series {
+                    m.series.entry(k).or_insert(v);
+                }
+                let _ = save_json(&self.paths.scans(), &*m);
+            }
+        }
+        self.notice = Some(Notice { kind: "backup".into(), text: format!("Sauvegarde restaurée : {}.", r.summary()), allow: String::new(), always: String::new(), deny: "Fermer".into(), good: true, data: String::new() });
+        self.layout();
+        self.ui_dirty = true;
+        self.panel_dirty = true;
+    }
+
+    // -------------------------------------------------------------- Mode économie et thème
+
+    fn eco_active(&self) -> bool {
+        match self.settings.eco_mode.as_str() {
+            "on" => true,
+            "battery" => self.on_battery,
+            _ => false,
+        }
+    }
+
+    /// Fond de la page Nouvel onglet (valeur CSS), selon le réglage.
+    fn newtab_background(&self) -> String {
+        match self.settings.newtab_bg.as_str() {
+            "aurore" => "linear-gradient(135deg,#1e3a8a,#7c3aed 55%,#db2777)".into(),
+            "ocean" => "linear-gradient(160deg,#0f766e,#0369a1 60%,#1e3a8a)".into(),
+            "foret" => "linear-gradient(160deg,#14532d,#3f6212 55%,#a16207)".into(),
+            "crepuscule" => "linear-gradient(170deg,#7c2d12,#c2410c 40%,#facc15)".into(),
+            "ardoise" => "linear-gradient(160deg,#0f172a,#334155)".into(),
+            "image" => std::fs::read(self.paths.newtab_image())
+                .ok()
+                .filter(|b| b.len() < 1_800_000)
+                .map(|b| format!("center/cover no-repeat url(data:image/jpeg;base64,{})", rustngo::scans::b64_encode(&b)))
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    /// Couleur d'accent dans la barre, le panneau et la liste de suggestions.
+    fn push_accent(&self) {
+        let a = &self.settings.accent;
+        let ok = a.len() == 7 && a.starts_with('#') && a[1..].chars().all(|c| c.is_ascii_hexdigit());
+        let js = format!("window.ACC&&ACC({})", json!(if ok { a.as_str() } else { "" }));
+        let _ = self.toolbar.evaluate_script(&js);
+        for wv in [&self.sidebar, &self.panel, &self.suggest].into_iter().flatten() {
+            let _ = wv.evaluate_script(&js);
+        }
+    }
+
+    /// Image choisie pour le fond de la page Nouvel onglet : réduite et gardée dans les données de RustNgo.
+    fn pick_newtab_image(&mut self) {
+        use tao::platform::windows::WindowExtWindows;
+        let Some(path) = sys::pick_file(self.window.hwnd(), "Image de fond de la page Nouvel onglet", &[("Images", "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif")]) else { return };
+        let Ok(bytes) = std::fs::read(&path) else { return };
+        match sys::reencode_jpeg(&bytes, 1920, 1200) {
+            Some(jpg) if jpg.len() < 1_800_000 => {
+                let _ = std::fs::write(self.paths.newtab_image(), jpg);
+                self.set_setting("newtab_bg", json!("image"));
+                self.refresh_newtabs();
+            }
+            _ => self.info("theme", "Cette image n'a pas pu être utilisée (format non pris en charge ?)."),
+        }
+    }
+
+    /// Pages Nouvel onglet ouvertes : redessinées avec le nouveau fond ou la nouvelle couleur.
+    fn refresh_newtabs(&self) {
+        let html = self.newtab_html();
+        for t in &self.tabs {
+            if t.url == NEWTAB {
+                if let Some(wv) = &t.wv {
+                    let _ = wv.load_html(&html);
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- Vidéo flottante
+
+    /// La page (déjà préparée : sa vidéo remplit l'écran) passe dans une petite fenêtre au premier plan.
+    fn open_pip_window(&mut self, id: u32, target: &tao::event_loop::EventLoopWindowTarget<Ev>) {
+        use tao::platform::windows::WindowExtWindows;
+        let Some(i) = self.idx_of(id) else { return };
+        if self.tabs[i].wv.is_none() {
+            return;
+        }
+        let (w, h) = (480.0, 270.0);
+        let mut b = WindowBuilder::new()
+            .with_title(&format!("{} — vidéo flottante", if self.tabs[i].title.is_empty() { "RustNgo" } else { &self.tabs[i].title }))
+            .with_inner_size(LogicalSize::new(w, h))
+            .with_min_inner_size(LogicalSize::new(240.0, 135.0))
+            .with_always_on_top(true)
+            .with_window_icon(Icon::from_rgba(ICON_RGBA.to_vec(), 64, 64).ok());
+        // en bas à droite de l'écran de RustNgo, au-dessus de la barre des tâches
+        if let Some(mon) = self.window.current_monitor() {
+            let sf = mon.scale_factor();
+            let (mp, ms) = (mon.position(), mon.size());
+            let x = mp.x + ms.width as i32 - ((w + 24.0) * sf) as i32;
+            let y = mp.y + ms.height as i32 - ((h + 90.0) * sf) as i32;
+            b = b.with_position(tao::dpi::PhysicalPosition::new(x, y));
+        }
+        let Ok(win) = b.build(target) else {
+            if let Some(wv) = &self.tabs[i].wv {
+                wv2::exec_quiet(&wv.webview(), "window.__rngPage&&window.__rngPage.pip(false)");
+            }
+            return;
+        };
+        if let Some(wv) = &self.tabs[i].wv {
+            let _ = wv.reparent(win.hwnd());
+            let _ = wv.set_bounds(rect(0.0, 0.0, w, h));
+            let _ = wv.set_visible(true);
+        }
+        self.pip = Some(Pip { tab: id, window: win });
+        // la fenêtre principale montre un autre onglet (le plus récemment vu)
+        if i == self.active {
+            let other = self.tabs.iter().enumerate().filter(|(k, _)| *k != i).max_by_key(|(_, t)| t.last_active).map(|(k, _)| k);
+            match other {
+                Some(k) => self.show_tab(k),
+                None => self.open_tab(NEWTAB, false, true, false),
+            }
+        }
+        self.ui_dirty = true;
+    }
+
+    fn pip_layout(&self) {
+        let Some(p) = &self.pip else { return };
+        let s = p.window.inner_size().to_logical::<f64>(p.window.scale_factor());
+        if let Some(wv) = self.idx_of(p.tab).and_then(|i| self.tabs[i].wv.as_ref()) {
+            let _ = wv.set_bounds(rect(0.0, 0.0, s.width, s.height));
+        }
+    }
+
+    /// Fin de la vidéo flottante : la page retourne dans son onglet (la vidéo continue).
+    fn end_pip(&mut self) {
+        use tao::platform::windows::WindowExtWindows;
+        let Some(p) = self.pip.take() else { return };
+        if let Some(i) = self.idx_of(p.tab) {
+            let cr = self.content_rect();
+            if let Some(wv) = &self.tabs[i].wv {
+                let _ = wv.reparent(self.window.hwnd());
+                wv2::exec_quiet(&wv.webview(), "window.__rngPage&&window.__rngPage.pip(false)");
+                let _ = wv.set_bounds(cr);
+                let _ = wv.set_visible(i == self.active);
+            }
+        }
+        drop(p.window);
+        self.ui_dirty = true;
+    }
+
+    fn pip_tab(&self) -> Option<u32> {
+        self.pip.as_ref().map(|p| p.tab)
+    }
+
+    // -------------------------------------------------------------- Capture de page
+
+    fn screenshot_menu(&mut self) {
+        use sys::MenuItem as M;
+        let items = [M::new(1, "Toute la page"), M::new(2, "La partie visible"), M::new(3, "Une zone à choisir…")];
+        let (w, _) = self.client_size();
+        let top = self.top_height();
+        let choice = self.popup(&items, (w - 300.0).max(0.0), top, false);
+        match choice {
+            1 => self.capture("full"),
+            2 => self.capture("visible"),
+            3 => self.capture("zone"),
+            _ => {}
+        }
+    }
+
+    fn capture(&mut self, kind: &str) {
+        let Some(t) = self.tabs.get(self.active) else { return };
+        let Some(wv) = &t.wv else { return };
+        let core = wv.webview();
+        let id = t.id;
+        let p = self.proxy.clone();
+        match kind {
+            "visible" => wv2::cdp(&core, "Page.captureScreenshot", r#"{"format":"png","fromSurface":true}"#, move |res| {
+                let _ = p.send_event(Ev::Shot(id, res));
+            }),
+            "full" => wv2::cdp(&core, "Page.getLayoutMetrics", "{}", move |res| {
+                let _ = p.send_event(Ev::ShotMetrics(id, res));
+            }),
+            _ => wv2::exec_quiet(&core, "window.__rngPage&&window.__rngPage.zone()"),
+        }
+    }
+
+    /// Page entière : sa taille connue, on capture au-delà de ce qui est affiché (16 000 pixels de haut au plus).
+    fn capture_full(&mut self, id: u32, res: Option<String>) {
+        let Some(m) = res.and_then(|r| serde_json::from_str::<Value>(&r).ok()) else { return };
+        let size = if m["cssContentSize"].is_object() { &m["cssContentSize"] } else { &m["contentSize"] };
+        let w = size["width"].as_f64().unwrap_or(0.0).clamp(1.0, 4096.0);
+        let h = size["height"].as_f64().unwrap_or(0.0).clamp(1.0, 16000.0);
+        let params = json!({"format": "png", "captureBeyondViewport": true, "fromSurface": true, "clip": {"x": 0, "y": 0, "width": w, "height": h, "scale": 1}});
+        if let Some(wv) = self.idx_of(id).and_then(|i| self.tabs[i].wv.as_ref()) {
+            let p = self.proxy.clone();
+            wv2::cdp(&wv.webview(), "Page.captureScreenshot", &params.to_string(), move |res| {
+                let _ = p.send_event(Ev::Shot(id, res));
+            });
+        }
+    }
+
+    /// Capture reçue : enregistrée dans Téléchargements, avis pour l'ouvrir ou la copier.
+    fn shot_done(&mut self, id: u32, res: Option<String>) {
+        let data = res.and_then(|r| serde_json::from_str::<Value>(&r).ok()).and_then(|m| m["data"].as_str().and_then(rustngo::scans::b64));
+        let Some(png) = data else {
+            self.info("shot", "La capture n'a pas pu être faite sur cette page.");
+            return;
+        };
+        let host = self.idx_of(id).map(|i| host_of(&self.tabs[i].url)).unwrap_or_default();
+        let host: String = host.chars().filter(|c| c.is_alphanumeric() || *c == '.' || *c == '-').collect();
+        let name = format!("Capture {} {}.png", if host.is_empty() { "RustNgo" } else { &host }, sys::local_stamp());
+        let dir = sys::downloads_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(&name);
+        if std::fs::write(&path, &png).is_err() {
+            self.info("shot", "La capture n'a pas pu être enregistrée dans Téléchargements.");
+            return;
+        }
+        self.notice = Some(Notice {
+            kind: "shot".into(),
+            text: format!("Capture enregistrée dans Téléchargements : {name}"),
+            allow: "Ouvrir".into(),
+            always: "Copier l'image".into(),
+            deny: "Fermer".into(),
+            good: true,
+            data: path.to_string_lossy().to_string(),
+        });
+        self.layout();
+        self.ui_dirty = true;
+    }
+
+    /// L'avis simple est-il celui affiché (aucun avis plus important) ?
+    fn notice_shown(&self) -> bool {
+        self.notice.is_some()
+            && self.claude.pending.is_empty()
+            && self.quit_notice.is_none()
+            && self.sec_warning().is_none()
+            && self.vols_notice.is_none()
+            && self.maj_notice.is_none()
+            && self.restart_notice.is_none()
+            && self.dl_notice.is_none()
+    }
+
+    fn on_notice_answer(&mut self, answer: &str) {
+        let Some(n) = self.notice.take() else { return };
+        match (n.kind.as_str(), answer) {
+            ("chapter", "allow") if !n.data.is_empty() => self.navigate(&n.data, true),
+            ("shot", "allow") => sys::open_path(&n.data),
+            ("backup", "allow") if !n.data.is_empty() => sys::show_in_folder(&n.data),
+            ("version", "allow") => self.restart_requested = true,
+            ("shot", "always") => {
+                // décodage et copie hors du fil de l'interface (une page entière peut être grande)
+                let p = self.proxy.clone();
+                let path = n.data.clone();
+                let _ = std::thread::Builder::new().name("copie".into()).spawn(move || {
+                    let ok = std::fs::read(&path)
+                        .ok()
+                        .and_then(|png| ocr::decode(&png).ok().map(|d| sys::set_clipboard_image(d.w, d.h, &d.px, &png)))
+                        .unwrap_or(false);
+                    let _ = p.send_event(Ev::Action(if ok { "shotCopied".into() } else { "shotCopyFail".into() }));
+                });
+            }
+            ("chapter", "allow") | ("chapter", "always") => {
+                if !(self.panel.is_some() && self.panel_kind == "library") {
+                    self.toggle_panel("library");
+                }
+            }
+            _ => {}
+        }
+        self.layout();
+        self.ui_dirty = true;
     }
 
     fn build_webview(&self, tab: &Tab, visible: bool) -> Option<WebView> {
@@ -1388,6 +2744,7 @@ impl App {
             .with_initialization_script(filters::early_script(self.settings.adblock_enabled, &self.settings.adblock_allowlist))
             .with_initialization_script(self.perf_script(private))
             .with_initialization_script(tr_script(&self.tr_nonce, self.settings.subs_fr))
+            .with_initialization_script(self.page_script())
             .with_document_title_changed_handler(move |t| {
                 let _ = p1.send_event(Ev::Title(id, t));
             })
@@ -1626,7 +2983,18 @@ impl App {
         }
         {
             let p = self.proxy.clone();
-            wv2::on_keys(&wv.controller(), move |k| match key_action(&k) {
+            wv2::on_zoom(&wv.controller(), move |z| {
+                let _ = p.send_event(Ev::Zoom(id, z));
+            });
+            let p = self.proxy.clone();
+            wv2::on_find(&core, move |i, n| {
+                let _ = p.send_event(Ev::FindRes(id, i, n));
+            });
+        }
+        {
+            let p = self.proxy.clone();
+            let sh = self.shared.clone();
+            wv2::on_keys(&wv.controller(), move |k| match key_action(&sh, &k) {
                 Some(a) => {
                     let _ = p.send_event(Ev::Action(a));
                     true
@@ -1681,9 +3049,24 @@ impl App {
         if i >= self.tabs.len() {
             return;
         }
+        // un onglet d'un groupe replié qu'on affiche déplie son groupe
+        if let Some(g) = self.tabs[i].group {
+            if let Some(gr) = self.groups.iter_mut().find(|x| x.id == g && x.collapsed) {
+                gr.collapsed = false;
+                self.session_dirty = true;
+            }
+        }
+        if self.find_open && i != self.active {
+            self.close_find();
+        }
+        // l'onglet de la vidéo flottante qu'on affiche : la vidéo revient dans la fenêtre principale
+        if self.pip_tab() == Some(self.tabs[i].id) {
+            self.end_pip();
+        }
+        let pip = self.pip_tab();
         let busy = self.downloading_tabs();
         for (j, t) in self.tabs.iter_mut().enumerate() {
-            if j != i {
+            if j != i && Some(t.id) != pip {
                 if let Some(wv) = &t.wv {
                     if j == self.active {
                         t.last_active = Instant::now();
@@ -1727,8 +3110,16 @@ impl App {
 
     fn open_tab(&mut self, url: &str, private: bool, activate: bool, after_current: bool) {
         let id = self.alloc_id();
-        let tab = Tab::new(id, url, "", private);
-        let idx = if after_current { (self.active + 1).min(self.tabs.len()) } else { self.tabs.len() };
+        let mut tab = Tab::new(id, url, "", private);
+        let idx = if after_current {
+            // ouvert depuis un onglet d'un groupe : il rejoint le groupe, juste après lui
+            tab.group = self.tabs.get(self.active).and_then(|t| t.group);
+            (self.active + 1).min(self.tabs.len())
+        } else {
+            self.tabs.len()
+        };
+        // jamais au milieu des onglets épinglés
+        let idx = idx.max(self.tabs.iter().filter(|t| t.pinned).count());
         self.tabs.insert(idx, tab);
         if activate {
             self.show_tab(idx);
@@ -1751,6 +3142,9 @@ impl App {
         if i >= self.tabs.len() {
             return;
         }
+        if self.pip_tab() == Some(self.tabs[i].id) {
+            self.pip = None; // la petite fenêtre se ferme avec l'onglet
+        }
         let tab = self.tabs.remove(i);
         self.claude.labels.remove(&tab.id);
         self.work_budget.remove(&tab.id);
@@ -1760,7 +3154,7 @@ impl App {
             }
         }
         if !tab.private && tab.url.starts_with("http") {
-            self.closed.push(SessionTab { url: tab.url.clone(), title: tab.title.clone() });
+            self.closed.push(SessionTab { url: tab.url.clone(), title: tab.title.clone(), pinned: false, group: None });
             if self.closed.len() > 25 {
                 self.closed.remove(0);
             }
@@ -1793,26 +3187,357 @@ impl App {
         if tab.private && !self.tabs.iter().any(|t| t.private) {
             self.end_private_session();
         }
+        self.normalize_tabs();
         self.session_dirty = true;
     }
 
-    /// Déplace un onglet à une autre place ; l'onglet actif reste le même.
+    /// Déplace un onglet à une autre place ; l'onglet actif reste le même. Posé entre deux onglets
+    /// d'un même groupe, il le rejoint ; sorti de son groupe, il le quitte. Les épinglés restent à gauche.
     fn move_tab(&mut self, from: usize, to: usize) {
         if from >= self.tabs.len() {
             return;
         }
-        let to = to.min(self.tabs.len() - 1);
+        let pinned_n = self.tabs.iter().filter(|t| t.pinned).count();
+        let to = if self.tabs[from].pinned { to.min(pinned_n.saturating_sub(1)) } else { to.max(pinned_n) }.min(self.tabs.len() - 1);
         if from == to {
             return;
         }
         let active = self.tabs.get(self.active).map(|t| t.id);
-        let t = self.tabs.remove(from);
+        let mut t = self.tabs.remove(from);
+        if !t.pinned {
+            let left = to.checked_sub(1).and_then(|k| self.tabs.get(k)).and_then(|x| x.group);
+            let right = self.tabs.get(to).and_then(|x| x.group);
+            if left.is_some() && left == right {
+                t.group = left;
+            } else if t.group.is_some() && t.group != left && t.group != right {
+                t.group = None;
+            }
+        }
         self.tabs.insert(to, t);
         if let Some(i) = active.and_then(|id| self.idx_of(id)) {
             self.active = i;
         }
+        self.normalize_tabs();
         self.session_dirty = true;
         self.ui_dirty = true;
+    }
+
+    /// Remet les onglets en ordre (épinglés d'abord, groupes d'un seul tenant) et oublie les groupes vides.
+    fn normalize_tabs(&mut self) {
+        for t in &mut self.tabs {
+            if t.pinned {
+                t.group = None;
+            }
+        }
+        let pinned: Vec<bool> = self.tabs.iter().map(|t| t.pinned).collect();
+        let group: Vec<Option<u32>> = self.tabs.iter().map(|t| t.group).collect();
+        let order = tab_order(&pinned, &group);
+        if order.iter().enumerate().any(|(k, &i)| k != i) {
+            let active = self.tabs.get(self.active).map(|t| t.id);
+            let mut slots: Vec<Option<Tab>> = self.tabs.drain(..).map(Some).collect();
+            self.tabs = order.iter().filter_map(|&i| slots[i].take()).collect();
+            if let Some(i) = active.and_then(|id| self.idx_of(id)) {
+                self.active = i;
+            }
+            self.session_dirty = true;
+        }
+        let used: HashSet<u32> = self.tabs.iter().filter_map(|t| t.group).collect();
+        let before = self.groups.len();
+        self.groups.retain(|g| used.contains(&g.id));
+        if self.groups.len() != before {
+            self.session_dirty = true;
+        }
+        self.ui_dirty = true;
+    }
+
+    /// Épingle (à la fin des épinglés) ou détache (juste après eux) un onglet.
+    fn set_pinned(&mut self, i: usize, pinned: bool) {
+        if self.tabs.get(i).map(|t| t.pinned == pinned).unwrap_or(true) {
+            return;
+        }
+        let active = self.tabs.get(self.active).map(|t| t.id);
+        let mut tab = self.tabs.remove(i);
+        tab.pinned = pinned;
+        tab.group = None;
+        let n = self.tabs.iter().filter(|t| t.pinned).count();
+        self.tabs.insert(n, tab);
+        if let Some(a) = active.and_then(|a| self.idx_of(a)) {
+            self.active = a;
+        }
+        self.normalize_tabs();
+        self.session_dirty = true;
+    }
+
+    fn duplicate_tab(&mut self, i: usize) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let (url, private, group) = (t.url.clone(), t.private, t.group);
+        let url = if url.is_empty() { NEWTAB.to_string() } else { url };
+        self.active = i;
+        self.open_tab(&url, private, true, true);
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.group = group;
+        }
+        self.normalize_tabs();
+    }
+
+    /// Ferme les onglets choisis (du dernier au premier) ; les onglets épinglés ne sont jamais fermés en lot.
+    fn close_many(&mut self, ids: Vec<u32>) {
+        for id in ids {
+            if let Some(i) = self.idx_of(id) {
+                if !self.tabs[i].pinned {
+                    self.close_tab(i);
+                }
+            }
+        }
+    }
+
+    fn new_group(&mut self, tab_ids: &[u32]) -> u32 {
+        let id = self.next_group;
+        self.next_group += 1;
+        // couleur pas encore prise, dans l'ordre de la palette
+        let color = GROUP_COLORS
+            .iter()
+            .map(|(c, _)| *c)
+            .find(|c| !self.groups.iter().any(|g| g.color == *c))
+            .unwrap_or(GROUP_COLORS[(id as usize) % GROUP_COLORS.len()].0);
+        self.groups.push(TabGroup { id, name: String::new(), color: color.to_string(), collapsed: false });
+        for t in self.tabs.iter_mut().filter(|t| tab_ids.contains(&t.id)) {
+            t.pinned = false;
+            t.group = Some(id);
+        }
+        self.normalize_tabs();
+        self.session_dirty = true;
+        id
+    }
+
+    fn set_group(&mut self, tab: u32, group: Option<u32>) {
+        if let Some(i) = self.idx_of(tab) {
+            // il rejoint le groupe à sa fin
+            let t = &mut self.tabs[i];
+            t.pinned = false;
+            t.group = group;
+            if let Some(g) = group {
+                let last = self.tabs.iter().rposition(|x| x.group == Some(g) && x.id != tab);
+                if let Some(last) = last {
+                    let to = if last > i { last } else { last + 1 };
+                    let active = self.tabs.get(self.active).map(|t| t.id);
+                    let t = self.tabs.remove(i);
+                    self.tabs.insert(to.min(self.tabs.len()), t);
+                    if let Some(a) = active.and_then(|a| self.idx_of(a)) {
+                        self.active = a;
+                    }
+                }
+            }
+        }
+        self.normalize_tabs();
+        self.session_dirty = true;
+    }
+
+    /// Replie ou déplie un groupe ; replié, il ne garde pas l'onglet affiché.
+    fn toggle_group(&mut self, g: u32) {
+        let Some(gr) = self.groups.iter_mut().find(|x| x.id == g) else { return };
+        gr.collapsed = !gr.collapsed;
+        let collapsed = gr.collapsed;
+        self.session_dirty = true;
+        self.ui_dirty = true;
+        if collapsed && self.tabs.get(self.active).map(|t| t.group == Some(g)).unwrap_or(false) {
+            let a = self.active;
+            let next = (a + 1..self.tabs.len()).chain((0..a).rev()).find(|&k| self.tabs[k].group != Some(g));
+            match next {
+                Some(k) => {
+                    // ne pas déplier tout de suite le groupe qu'on vient de replier
+                    self.show_tab(k);
+                }
+                None => {
+                    self.open_tab(NEWTAB, false, true, false);
+                    if let Some(t) = self.tabs.last_mut() {
+                        t.group = None;
+                    }
+                }
+            }
+            if let Some(gr) = self.groups.iter_mut().find(|x| x.id == g) {
+                gr.collapsed = true;
+            }
+        }
+    }
+
+    /// Menu du clic droit sur un onglet.
+    fn tab_menu(&mut self, id: u32, x: f64, y: f64, from_side: bool) {
+        use sys::MenuItem as M;
+        let Some(i) = self.idx_of(id) else { return };
+        let t = &self.tabs[i];
+        let (pinned, muted, private, url, group) = (t.pinned, t.muted, t.private, t.url.clone(), t.group);
+        let web = url.starts_with("http");
+        let starred = self.bookmarks.contains(&url);
+        let right = self.tabs[i + 1..].iter().any(|t| !t.pinned);
+        let others = self.tabs.iter().any(|t| t.id != id && !t.pinned);
+        let mut grp: Vec<M> = vec![M::new(10, "Nouveau groupe")];
+        let others_groups: Vec<&TabGroup> = self.groups.iter().filter(|g| Some(g.id) != group).collect();
+        if !others_groups.is_empty() {
+            grp.push(M::Sep);
+            for g in others_groups {
+                let name = if g.name.is_empty() { format!("Groupe {}", group_color_name(&g.color).to_lowercase()) } else { g.name.clone() };
+                grp.push(M::new(1000 + g.id, &name));
+            }
+        }
+        let mut items = vec![
+            M::new(1, "Nouvel onglet à droite"),
+            M::Sep,
+            M::new(2, "Actualiser\tF5"),
+            M::new(3, "Dupliquer"),
+            M::new(4, if pinned { "Détacher" } else { "Épingler" }),
+            M::new(5, if muted { "Réactiver le son du site" } else { "Couper le son du site" }),
+            M::Sep,
+            M::Sub { label: "Ajouter au groupe".into(), items: grp },
+        ];
+        if group.is_some() {
+            items.push(M::new(11, "Retirer du groupe"));
+        }
+        items.extend([
+            M::Sep,
+            M::Sub { label: "Capturer".into(), items: vec![M::new(30, "Toute la page"), M::new(31, "La partie visible"), M::new(32, "Une zone à choisir…")] },
+            M::when(40, if self.pip_tab() == Some(id) { "Remettre la vidéo dans l'onglet" } else { "Vidéo flottante\tAlt+P" }, web),
+            M::when(6, "Copier l'adresse", web),
+            M::when(7, if starred { "Retirer des favoris" } else { "Ajouter aux favoris" }, web),
+            M::when(8, "Ouvrir dans un onglet privé", web && !private),
+            M::Sep,
+            M::new(20, "Fermer\tCtrl+W"),
+            M::when(21, "Fermer les autres onglets", others),
+            M::when(22, "Fermer les onglets à droite", right),
+            M::when(23, "Rouvrir l'onglet fermé\tCtrl+Maj+T", !self.closed.is_empty()),
+        ]);
+        let choice = self.popup(&items, x, y, from_side);
+        let Some(i) = self.idx_of(id) else { return };
+        match choice {
+            1 => {
+                self.active = i;
+                self.open_tab(NEWTAB, false, true, true);
+                self.focus_address();
+            }
+            2 => {
+                if let Some(wv) = &self.tabs[i].wv {
+                    let _ = wv.reload();
+                } else {
+                    self.show_tab(i);
+                }
+            }
+            3 => self.duplicate_tab(i),
+            4 => self.set_pinned(i, !pinned),
+            5 => {
+                let t = &mut self.tabs[i];
+                t.muted = !t.muted;
+                if let Some(wv) = &t.wv {
+                    wv2::set_muted(&wv.webview(), t.muted);
+                }
+            }
+            6 => {
+                sys::set_clipboard_text(&url);
+            }
+            7 => {
+                let title = self.tabs[i].title.clone();
+                self.bookmarks.toggle(&url, &title, now_ms());
+                self.bookmarks.save(&self.paths.bookmarks());
+                if self.panel_kind == "bookmarks" {
+                    self.panel_dirty = true;
+                }
+            }
+            8 => self.open_tab(&url, true, true, false),
+            10 => {
+                let g = self.new_group(&[id]);
+                self.rename_group(g, from_side);
+            }
+            11 => self.set_group(id, None),
+            20 => self.close_tab(i),
+            21 => {
+                let ids: Vec<u32> = self.tabs.iter().filter(|t| t.id != id).map(|t| t.id).rev().collect();
+                self.close_many(ids);
+            }
+            22 => {
+                let ids: Vec<u32> = self.tabs[i + 1..].iter().map(|t| t.id).rev().collect();
+                self.close_many(ids);
+            }
+            23 => self.action("reopenTab"),
+            40 => {
+                if self.pip_tab() == Some(id) {
+                    self.end_pip();
+                } else {
+                    if i != self.active {
+                        self.show_tab(i);
+                    }
+                    self.action("pip");
+                }
+            }
+            30..=32 => {
+                if i != self.active {
+                    self.show_tab(i);
+                }
+                self.capture(["full", "visible", "zone"][(choice - 30) as usize]);
+            }
+            c if c > 1000 => self.set_group(id, Some(c - 1000)),
+            _ => {}
+        }
+        self.ui_dirty = true;
+    }
+
+    /// Menu du clic droit sur l'étiquette d'un groupe.
+    fn group_menu(&mut self, g: u32, x: f64, y: f64, from_side: bool) {
+        use sys::MenuItem as M;
+        let Some(gr) = self.groups.iter().find(|x| x.id == g).cloned() else { return };
+        let colors: Vec<M> = GROUP_COLORS.iter().enumerate().map(|(k, (c, name))| M::check(100 + k as u32, name, gr.color == *c)).collect();
+        let items = vec![
+            M::new(1, "Nouvel onglet dans ce groupe"),
+            M::new(2, "Renommer le groupe…"),
+            M::Sub { label: "Couleur".into(), items: colors },
+            M::new(3, if gr.collapsed { "Déplier le groupe" } else { "Replier le groupe" }),
+            M::Sep,
+            M::new(4, "Dégrouper"),
+            M::new(5, "Fermer le groupe"),
+        ];
+        match self.popup(&items, x, y, from_side) {
+            1 => {
+                if let Some(last) = self.tabs.iter().rposition(|t| t.group == Some(g)) {
+                    self.active = last;
+                    self.open_tab(NEWTAB, false, true, true);
+                    self.focus_address();
+                }
+            }
+            2 => self.rename_group(g, from_side),
+            3 => self.toggle_group(g),
+            4 => {
+                for t in self.tabs.iter_mut().filter(|t| t.group == Some(g)) {
+                    t.group = None;
+                }
+                self.normalize_tabs();
+            }
+            5 => {
+                let ids: Vec<u32> = self.tabs.iter().filter(|t| t.group == Some(g)).map(|t| t.id).rev().collect();
+                self.close_many(ids);
+            }
+            c @ 100..=199 => {
+                if let (Some(gr), Some((col, _))) = (self.groups.iter_mut().find(|x| x.id == g), GROUP_COLORS.get((c - 100) as usize)) {
+                    gr.color = col.to_string();
+                }
+            }
+            _ => {}
+        }
+        self.session_dirty = true;
+        self.ui_dirty = true;
+    }
+
+    /// Champ de nom du groupe dans la barre d'onglets (là où le groupe est affiché).
+    fn rename_group(&mut self, g: u32, from_side: bool) {
+        self.flush_ui_now();
+        let target = if from_side { self.sidebar.as_ref().unwrap_or(&self.toolbar) } else { &self.toolbar };
+        let _ = target.focus();
+        let _ = target.evaluate_script(&format!("RENAME({g})"));
+    }
+
+    /// Menu natif à la position (x, y) donnée en pixels CSS de la barre (ou de la barre latérale).
+    fn popup(&mut self, items: &[sys::MenuItem], x: f64, y: f64, from_side: bool) -> u32 {
+        use tao::platform::windows::WindowExtWindows;
+        let scale = self.window.scale_factor();
+        let (ox, oy) = if from_side { (0.0, self.top_height()) } else { (0.0, 0.0) };
+        sys::popup_menu(self.window.hwnd(), ((x + ox) * scale) as i32, ((y + oy) * scale) as i32, items)
     }
 
     /// Passe l'onglet courant en navigation privée (ou l'inverse) sans changer d'onglet.
@@ -1862,7 +3587,11 @@ impl App {
     }
 
     fn navigate(&mut self, text: &str, new_tab: bool) {
-        let url = to_url(text, &self.settings.search_engine);
+        // « yt chat » : recherche sur YouTube
+        let url = match keyword_search(text, &self.settings.search_keywords) {
+            Some((_, u)) => u,
+            None => to_url(text, &self.settings.search_engine),
+        };
         if url.is_empty() {
             return;
         }
@@ -1944,6 +3673,32 @@ impl App {
             }
             "togglePrivate" => self.toggle_private(),
             "focusAddress" => self.focus_address(),
+            "find" => self.open_find(),
+            "darkSite" => {
+                let host = self.tabs.get(self.active).map(|t| host_of(&t.url)).unwrap_or_default();
+                if !host.is_empty() {
+                    let on = !self.dark_for(&host);
+                    self.set_dark_site(&host, on);
+                }
+            }
+            "reader" => self.toggle_reader(),
+            "library" => self.toggle_panel("library"),
+            "follow" => self.toggle_follow(),
+            "pinTab" => {
+                let a = self.active;
+                let p = self.tabs.get(a).map(|t| t.pinned).unwrap_or(false);
+                self.set_pinned(a, !p);
+            }
+            "duplicateTab" => self.duplicate_tab(self.active),
+            "verticalTabs" => {
+                let v = !self.settings.vertical_tabs;
+                self.set_setting("vertical_tabs", json!(v));
+            }
+            "zoomReset" => {
+                if let Some(wv) = self.active_wv() {
+                    let _ = wv.zoom(1.0);
+                }
+            }
             "tabSearch" => {
                 // Ctrl+Maj+A : la barre d'adresse liste les onglets ouverts, la frappe les filtre
                 let _ = self.toolbar.focus();
@@ -1971,11 +3726,62 @@ impl App {
                 }
             }
             "escape" => {
-                if self.fs_user && !self.fs_page {
+                if self.tabs.get(self.active).map(|t| t.reader).unwrap_or(false) {
+                    let a = self.active;
+                    self.reader_off(a);
+                } else if self.find_open {
+                    self.close_find();
+                } else if self.fs_user && !self.fs_page {
                     self.fs_user = false;
                     self.apply_fullscreen();
                 } else {
                     self.close_panel();
+                }
+            }
+            "speak" => {
+                let a = self.active;
+                self.run_article(a, "speak");
+            }
+            "articleNothing" => self.info("reader", "Pas d'article à mettre en page sur cette page."),
+            "screenshot" => self.screenshot_menu(),
+            "pip" => {
+                if self.pip.is_some() {
+                    self.end_pip();
+                } else if let Some(t) = self.tabs.get(self.active) {
+                    if let (Some(wv), true) = (&t.wv, t.url.starts_with("http")) {
+                        let p = self.proxy.clone();
+                        let id = t.id;
+                        let js = "(()=>{try{return window.__rngPage&&window.__rngPage.pip?(window.__rngPage.pip(true)?'ok':'none'):'noscript'}catch(e){return 'err:'+e}})()";
+                        wv2::exec(&wv.webview(), js, move |res| {
+                            let r = res.unwrap_or_default();
+                            let _ = p.send_event(Ev::Action(if r == "\"ok\"" { format!("pipReady{id}") } else { format!("pipNone{r}") }));
+                        });
+                    }
+                }
+            }
+            _ if a.starts_with("pipNone") => {
+                let why = a.trim_start_matches("pipNone");
+                if why != "\"none\"" {
+                    debug_log(&self.paths, &format!("vidéo flottante : {why}"));
+                }
+                self.info("pip", "Aucune vidéo à sortir sur cette page.");
+            }
+            _ if a.starts_with("pipReady") => {
+                self.pip_request = a.trim_start_matches("pipReady").parse::<u32>().ok();
+            }
+            "shotCopied" => self.info("shot", "Image copiée : colle-la où tu veux (Ctrl+V)."),
+            "shotCopyFail" => self.info("shot", "L'image n'a pas pu être copiée (trop grande ?). Le fichier est dans Téléchargements."),
+            "speakNothing" => self.info("reader", "Rien à lire à voix haute ici : sélectionne un passage, ou ouvre un article."),
+            _ if a.starts_with("articleOn") => {
+                if let Some(i) = a.trim_start_matches("articleOn").parse::<u32>().ok().and_then(|id| self.idx_of(id)) {
+                    self.tabs[i].reader = true;
+                    self.ui_dirty = true;
+                }
+            }
+            _ if a.starts_with("readerFail") => {
+                // la page n'a pas pu passer en mode lecture
+                if let Some(i) = a.trim_start_matches("readerFail").parse::<u32>().ok().and_then(|id| self.idx_of(id)) {
+                    self.reader_off(i);
                 }
             }
             _ => {
@@ -1998,6 +3804,29 @@ impl App {
             .map(|t| (t.id, t.title.clone(), if is_internal(&t.url) { String::new() } else { t.url.clone() }))
             .collect();
         let mut items = rustngo::store::omnibox(q, &tabs, &self.bookmarks.items, &self.history, tabs_only, 8);
+        // pages retrouvées par un mot de leur texte : deux au plus, après les autres suggestions
+        if !tabs_only && q.trim().chars().count() >= 3 && items.len() < 8 {
+            if let Some(ix) = &self.page_index {
+                let hits = ix.lock().map(|ix| ix.search(q, 4)).unwrap_or_default();
+                let fresh: Vec<_> = hits.into_iter().filter(|h| !items.iter().any(|s| s.url == h.url)).take(2).collect();
+                for h in fresh {
+                    let title = if h.title.is_empty() { h.url.clone() } else { h.title };
+                    items.push(rustngo::store::Sugg { kind: "hist", title, url: h.url, tab: None, act: String::new() });
+                }
+            }
+        }
+        // mot-clé de recherche : « yt chat » → « chat — Rechercher sur YouTube »
+        if !tabs_only {
+            if let Some((name, url)) = keyword_search(q, &self.settings.search_keywords) {
+                let rest = q.trim_start().split_once(char::is_whitespace).map(|(_, r)| r.trim().to_string()).unwrap_or_default();
+                let kw = rustngo::store::Sugg { kind: "kw", title: rest, url, tab: None, act: name };
+                if items.first().map(|s| s.kind == "search").unwrap_or(false) {
+                    items[0] = kw;
+                } else {
+                    items.insert(0, kw);
+                }
+            }
+        }
         // saisie semi-automatique : l'adresse connue qui commence par ce qui est tapé complète la frappe,
         // et devient ce que fait Entrée
         if complete && !tabs_only && !q.contains(' ') && q.chars().count() >= 2 {
@@ -2081,6 +3910,7 @@ impl App {
                 None => self.action(&s.act),
             },
             "search" => self.navigate(&s.title, new_tab),
+            "kw" => self.navigate(&s.url, new_tab),
             _ => self.navigate(&s.url, new_tab),
         }
     }
@@ -2132,7 +3962,7 @@ impl App {
             .items
             .iter()
             .take(6)
-            .map(|r| json!({"u": r.url, "t": r.title, "f": r.frac, "ago": now.saturating_sub(r.ts) / 60_000}))
+            .map(|r| json!({"u": r.url, "t": r.title, "f": r.frac, "ago": now.saturating_sub(r.ts) / 60_000, "n": self.library.get(&r.series).map(|f| f.unread()).unwrap_or(0), "next": self.library.get(&r.series).filter(|f| f.unread() > 0).map(|f| f.next_url())}))
             .collect();
         let engine = match self.settings.search_engine.as_str() {
             "duckduckgo" => ("https://duckduckgo.com/", "DuckDuckGo"),
@@ -2145,7 +3975,7 @@ impl App {
         NEWTAB_HTML
             .replace("__ACTION__", engine.0)
             .replace("__ENGINE__", engine.1)
-            .replace("__DATA__", &json!({"top": top, "favs": favs, "read": read}).to_string().replace("</", "<\\/"))
+            .replace("__DATA__", &json!({"top": top, "favs": favs, "read": read, "bg": self.newtab_background(), "accent": self.settings.accent}).to_string().replace("</", "<\\/"))
     }
 
     fn push_ui(&mut self) {
@@ -2157,7 +3987,8 @@ impl App {
                 json!({
                     "id": t.id, "title": t.title, "url": t.url, "private": t.private, "loading": t.loading && t.wv.is_some(),
                     "audio": t.audio, "muted": t.muted, "favicon": if t.private { "" } else { &t.favicon },
-                    "sleeping": t.wv.is_none() || t.suspended,
+                    "sleeping": t.wv.is_none() || t.suspended, "pinned": t.pinned, "group": t.group,
+                    "floating": self.pip.as_ref().map(|p| p.tab == t.id).unwrap_or(false),
                 })
             })
             .collect();
@@ -2183,13 +4014,29 @@ impl App {
                     .or_else(|| self.vols_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "vols"})))
                     .or_else(|| self.maj_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "maj"})))
                     .or_else(|| self.restart_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "restart"})))
-                    .or_else(|| self.dl_notice.as_ref().map(|(text, _)| json!({"text": text, "site": true, "kind": "dl"}))),
+                    .or_else(|| self.dl_notice.as_ref().map(|(text, _)| json!({"text": text, "site": true, "kind": "dl"})))
+                    .or_else(|| {
+                        self.notice.as_ref().map(|n| {
+                            json!({"text": n.text, "site": !n.always.is_empty(), "kind": n.kind,
+                                   "labels": {"allow": n.allow, "always": n.always, "deny": n.deny, "good": n.good}})
+                        })
+                    }),
             },
             "sec": self.tabs.get(self.active).filter(|t| t.sec_url == t.url).map(|t| t.security.iter().map(|f| f.level).max().unwrap_or(0)).unwrap_or(0),
             "secChecked": self.tabs.get(self.active).map(|t| t.sec_url == t.url && t.url.starts_with("http")).unwrap_or(false),
             "claudeOn": self.settings.claude_enabled, "claudePending": self.claude.pending.len(),
+            "groups": self.groups, "vertical": self.settings.vertical_tabs,
+            "chapter": a.chapter.as_ref().filter(|_| !a.private).map(|c| json!({"followed": self.library.is_followed(&c.series), "name": c.name, "num": c.num})),
+            "unread": self.library.unread_total(), "reader": a.reader, "article": a.article,
+            "eco": self.eco_active(), "maximized": self.window.is_maximized(),
+            "zoom": if (a.zoom - 1.0).abs() < 0.005 { 0 } else { (a.zoom * 100.0).round() as i64 },
+            "find": if self.find_open { json!({"q": self.find_q, "i": self.find_res.0, "n": self.find_res.1}) } else { Value::Null },
         });
-        let _ = self.toolbar.evaluate_script(&format!("U({state})"));
+        let js = format!("U({state})");
+        let _ = self.toolbar.evaluate_script(&js);
+        if let Some(sb) = &self.sidebar {
+            let _ = sb.evaluate_script(&js);
+        }
     }
 
     fn on_toolbar(&mut self, msg: &str) {
@@ -2201,11 +4048,19 @@ impl App {
                 self.ui_dirty = true;
                 self.last_ui = Instant::now() - Duration::from_secs(1);
                 self.record_webview_pids();
+                self.push_keys();
+                self.push_accent();
             }
             "jsError" => debug_log(&self.paths, &format!("barre : {}", m["m"])),
             "activate" => {
                 if let Some(i) = self.idx_of(id) {
                     self.show_tab(i);
+                    // bouton de la souris encore appuyé : la barre garde la main (l'onglet peut être glissé),
+                    // la page la reprend au relâchement
+                    if m["hold"].as_bool().unwrap_or(false) {
+                        let bar = if m["side"].as_bool().unwrap_or(false) { self.sidebar.as_ref().unwrap_or(&self.toolbar) } else { &self.toolbar };
+                        let _ = bar.focus();
+                    }
                 }
             }
             "close" => {
@@ -2213,14 +4068,77 @@ impl App {
                     self.close_tab(i);
                 }
             }
-            // onglet glissé à la souris vers une autre place
+            // onglet glissé à la souris : posé avant ou après un autre onglet
             "moveTab" => {
-                if let Some(i) = self.idx_of(id) {
-                    let to = m["to"].as_u64().unwrap_or(i as u64) as usize;
+                let target = m["target"].as_u64().unwrap_or(0) as u32;
+                if let (Some(i), Some(j)) = (self.idx_of(id), self.idx_of(target)) {
+                    let after = m["after"].as_bool().unwrap_or(false);
+                    let to = if after { if j >= i { j } else { j + 1 } } else if j > i { j - 1 } else { j };
                     self.move_tab(i, to);
                 }
                 self.ui_dirty = true;
             }
+            // boutons et zones de la fenêtre (plus de barre de titre Windows)
+            "winDrag" => {
+                let _ = self.window.drag_window();
+            }
+            "winMin" => self.window.set_minimized(true),
+            "winMax" => {
+                let m = self.window.is_maximized();
+                self.window.set_maximized(!m);
+                self.ui_dirty = true;
+            }
+            "winClose" => {
+                if self.close_requested() {
+                    self.quit_requested = true;
+                }
+            }
+            "winResize" => {
+                use tao::window::ResizeDirection as R;
+                let dir = match m["dir"].as_str().unwrap_or("") {
+                    "n" => Some(R::North),
+                    "ne" => Some(R::NorthEast),
+                    "nw" => Some(R::NorthWest),
+                    _ => None,
+                };
+                if let Some(d) = dir {
+                    if !self.window.is_maximized() {
+                        let _ = self.window.drag_resize_window(d);
+                    }
+                }
+            }
+            "tabMenu" => {
+                let side = m["side"].as_bool().unwrap_or(false);
+                self.tab_menu(id, m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0), side);
+            }
+            "groupMenu" => {
+                let g = m["g"].as_u64().unwrap_or(0) as u32;
+                let side = m["side"].as_bool().unwrap_or(false);
+                self.group_menu(g, m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0), side);
+            }
+            "groupToggle" => {
+                let g = m["g"].as_u64().unwrap_or(0) as u32;
+                self.toggle_group(g);
+            }
+            "groupName" => {
+                let g = m["g"].as_u64().unwrap_or(0) as u32;
+                let name: String = m["name"].as_str().unwrap_or("").trim().chars().take(40).collect();
+                if let Some(gr) = self.groups.iter_mut().find(|x| x.id == g) {
+                    gr.name = name;
+                    self.session_dirty = true;
+                }
+                self.ui_dirty = true;
+                if let Some(wv) = self.active_wv() {
+                    let _ = wv.focus();
+                }
+            }
+            "find" => {
+                let q: String = m["q"].as_str().unwrap_or("").chars().take(300).collect();
+                let dir = m["dir"].as_i64().unwrap_or(0);
+                let case = m["case"].as_bool().unwrap_or(false);
+                self.find(&q, dir, case);
+            }
+            "findClose" => self.close_find(),
             "mute" => {
                 if let Some(i) = self.idx_of(id) {
                     let t = &mut self.tabs[i];
@@ -2268,7 +4186,10 @@ impl App {
                 }
             }
             "suggHide" => self.hide_suggest(),
-            "suggReady" => self.render_suggest(),
+            "suggReady" => {
+                self.push_accent();
+                self.render_suggest();
+            }
             "pick" => {
                 let i = m["i"].as_u64().unwrap_or(0) as usize;
                 let new_tab = m["newTab"].as_bool().unwrap_or(false);
@@ -2286,6 +4207,8 @@ impl App {
                 let answer = m["answer"].as_str().unwrap_or("deny").to_string();
                 if !self.claude.pending.is_empty() {
                     self.claude_answer(&answer);
+                } else if self.notice_shown() {
+                    self.on_notice_answer(&answer);
                 } else if self.quit_notice.is_some() {
                     // « Quitter quand même » ou « Continuer les téléchargements »
                     self.quit_notice = None;
@@ -2362,6 +4285,118 @@ impl App {
         }
     }
 
+    /// Raccourcis clavier à jour dans les barres (touches → action).
+    fn push_keys(&self) {
+        let table = self.shared.keys.borrow().clone();
+        let js = format!("KEYS({})", json!(table));
+        let _ = self.toolbar.evaluate_script(&js);
+        if let Some(sb) = &self.sidebar {
+            let _ = sb.evaluate_script(&js);
+        }
+    }
+
+    // -------------------------------------------------------------- Zoom retenu par site
+
+    /// Zoom changé dans un onglet : s'il vient de l'utilisateur, il est retenu pour ce site.
+    fn on_zoom(&mut self, id: u32, z: f64) {
+        let Some(i) = self.idx_of(id) else { return };
+        let t = &mut self.tabs[i];
+        if (z - t.zoom).abs() < 0.005 {
+            return; // c'est RustNgo qui l'a réglé
+        }
+        t.zoom = z;
+        let host = host_of(&t.url);
+        if !t.private && !host.is_empty() {
+            if (z - 1.0).abs() < 0.005 {
+                self.settings.zoom_sites.remove(&host);
+            } else {
+                self.settings.zoom_sites.insert(host, (z * 100.0).round() / 100.0);
+            }
+            let _ = save_json(&self.paths.settings(), &self.settings);
+        }
+        self.ui_dirty = true;
+    }
+
+    /// Règle le zoom de l'onglet sur celui retenu pour le site affiché (100 % sinon).
+    fn apply_zoom(&mut self, i: usize) {
+        let Some(t) = self.tabs.get_mut(i) else { return };
+        let host = host_of(&t.url);
+        let want = if host.is_empty() { 1.0 } else { self.settings.zoom_sites.get(&host).copied().unwrap_or(1.0) };
+        if (want - t.zoom).abs() < 0.005 {
+            return;
+        }
+        t.zoom = want;
+        if let Some(wv) = &t.wv {
+            let _ = wv.zoom(want);
+        }
+        if i == self.active {
+            self.ui_dirty = true;
+        }
+    }
+
+    // -------------------------------------------------------------- Rechercher dans la page
+
+    fn open_find(&mut self) {
+        if !self.find_open {
+            self.find_open = true;
+            self.find_res = (0, 0);
+            self.layout();
+        }
+        self.flush_ui_now();
+        let _ = self.toolbar.focus();
+        let _ = self.toolbar.evaluate_script("FINDFOCUS()");
+    }
+
+    fn close_find(&mut self) {
+        if !self.find_open {
+            return;
+        }
+        self.find_open = false;
+        if let Some(wv) = self.active_wv() {
+            wv2::find_stop(&wv.webview());
+            let _ = wv.focus();
+        }
+        self.layout();
+        self.ui_dirty = true;
+    }
+
+    /// Recherche dans la page affichée : `dir` 0 = nouvelle recherche, 1 = suivant, -1 = précédent.
+    fn find(&mut self, q: &str, dir: i64, case: bool) {
+        let Some(t) = self.tabs.get(self.active) else { return };
+        let Some(wv) = &t.wv else { return };
+        let core = wv.webview();
+        if q.is_empty() {
+            wv2::find_stop(&core);
+            self.find_q.clear();
+            self.find_res = (0, 0);
+            self.ui_dirty = true;
+            return;
+        }
+        if dir != 0 && q == self.find_q {
+            wv2::find_next(&core, dir > 0);
+            return;
+        }
+        let fresh = q != self.find_q;
+        self.find_q = q.to_string();
+        if wv2::find_start(&core, &wv.environment(), q, case) {
+            return;
+        }
+        // moteur WebView2 ancien : recherche de la page elle-même (sans numéro du résultat affiché)
+        let id = t.id;
+        let p = self.proxy.clone();
+        let js = format!(
+            "(()=>{{const q={q},cs={case};if({fresh})getSelection().removeAllRanges();window.find(q,cs,{back},true,false,false,false);\
+             let t=(document.body&&document.body.innerText)||'',w=q;if(!cs){{t=t.toLowerCase();w=w.toLowerCase()}}\
+             let n=0,i=0;while((i=t.indexOf(w,i))>=0){{n++;i+=w.length||1}}return n}})()",
+            q = json!(q),
+            back = dir < 0,
+        );
+        wv2::exec(&core, &js, move |res| {
+            let n = res.and_then(|r| r.parse::<i32>().ok()).unwrap_or(0);
+            let _ = p.send_event(Ev::FindRes(id, 0, n));
+        });
+    }
+
     // -------------------------------------------------------------- Panneau latéral
 
     fn toggle_panel(&mut self, kind: &str) {
@@ -2418,7 +4453,11 @@ impl App {
             }
             "history" => {
                 let items = self.history.search(&self.hist_query, 400);
-                json!({"items": items, "sessionOnly": self.settings.history_days == 0, "message": self.hist_message})
+                let found: Vec<rustngo::fulltext::Hit> = match (&self.page_index, self.hist_query.trim().chars().count() >= 2) {
+                    (Some(ix), true) => ix.lock().map(|ix| ix.search(&self.hist_query, 40)).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                json!({"items": items, "found": found, "textIndex": self.page_index.is_some(), "sessionOnly": self.settings.history_days == 0, "message": self.hist_message})
             }
             "shield" => {
                 let url = active.map(|t| t.url.as_str()).unwrap_or("");
@@ -2439,6 +4478,7 @@ impl App {
                     "secIgnored": self.tabs.get(self.active).map(|t| { let h = host_of(&t.url); self.settings.security_ignored.iter().any(|s| host_matches(&h, s)) }).unwrap_or(false),
                     "security": self.tabs.get(self.active).filter(|t| t.sec_url == t.url).map(|t| t.security.iter().map(|f| json!({"level": f.level, "name": rustngo::security::level_name(f.level), "title": f.title, "detail": f.detail})).collect::<Vec<_>>()).unwrap_or_default(),
                     "youtube": s.adblock_youtube, "cookieBanners": s.hide_cookie_banners,
+                    "dark": !host.is_empty() && self.dark_for(&host),
                     "tracking": s.tracking_prevention, "clearCookies": s.clear_cookies_on_exit,
                     "lists": self.lists_status,
                     "seen": active.map(|t| t.ts.seen.get()).unwrap_or(0),
@@ -2462,6 +4502,15 @@ impl App {
                 "settings": self.settings, "version": env!("CARGO_PKG_VERSION"),
                 "defaultBrowser": {"registered": default_browser::is_registered(), "isDefault": default_browser::is_default()},
                 "engine": wry::webview_version().unwrap_or_default(), "dataDir": self.paths.config.to_string_lossy(),
+                "shortcutDefs": SHORTCUTS.iter().map(|s| json!({"action": s.action, "label": s.label, "keys": s.keys})).collect::<Vec<_>>(),
+                "keywordDefaults": default_keywords(),
+                "updBusy": self.upd_busy, "eco": self.eco_active(), "battery": self.on_battery,
+                "versionsBusy": self.versions_busy, "pin": self.settings.update_pin, "installing": self.installing,
+                "versions": match &self.versions {
+                    None => Value::Null,
+                    Some(Ok(l)) => json!(l),
+                    Some(Err(e)) => json!({"error": e}),
+                },
             }),
             "bookmarks" => {
                 let local = sys::env_dir("LOCALAPPDATA", ".");
@@ -2471,6 +4520,32 @@ impl App {
                     .map(|(n, _)| *n)
                     .collect();
                 json!({"items": self.bookmarks.items, "browsers": browsers, "message": self.import_msg, "busy": self.import_busy})
+            }
+            "library" => {
+                let now = now_ms();
+                let items: Vec<Value> = self
+                    .library
+                    .items
+                    .iter()
+                    .map(|f| {
+                        json!({
+                            "series": f.series, "name": f.name, "url": f.series_url, "cover": f.cover, "host": host_of(&f.series_url),
+                            "readNum": f.read_num, "readUrl": f.read_url, "readAgo": if f.read_ts > 0 { now.saturating_sub(f.read_ts) / 60_000 } else { 0 },
+                            "latestNum": f.latest_num, "unread": f.unread(), "next": f.next_url(),
+                            "checkedAgo": if f.checked > 0 { Some(now.saturating_sub(f.checked) / 60_000) } else { None }, "problem": f.problem,
+                        })
+                    })
+                    .collect();
+                // lus récemment sans être suivis : pour reprendre ou suivre en un clic depuis le chapitre
+                let recent: Vec<Value> = self
+                    .reading
+                    .items
+                    .iter()
+                    .filter(|r| !self.library.is_followed(&r.series))
+                    .take(8)
+                    .map(|r| json!({"title": r.title, "url": r.url, "frac": r.frac, "ago": now.saturating_sub(r.ts) / 60_000}))
+                    .collect();
+                json!({"items": items, "recent": recent, "status": self.lib_status, "checking": self.lib_check.is_some() || !self.lib_queue.is_empty()})
             }
             "system" => self.system_data(),
             "claude" => self.claude_data(),
@@ -2490,7 +4565,10 @@ impl App {
         let t = m["t"].as_str().unwrap_or("");
         let id = m["id"].as_u64().unwrap_or(0);
         match t {
-            "ready" => self.push_panel(),
+            "ready" => {
+                self.push_panel();
+                self.push_accent();
+            }
             "jsError" => debug_log(&self.paths, &format!("panneau : {}", m["m"])),
             "close" => self.close_panel(),
             "open" => {
@@ -2567,6 +4645,50 @@ impl App {
                 let days = m["days"].as_u64().unwrap_or(7) as u32;
                 self.clean_downloads(days);
             }
+            // Sauvegarde, mises à jour, thème
+            "backupExport" => self.backup_export(m["history"].as_bool().unwrap_or(false)),
+            "backupImport" => self.backup_import(),
+            "checkUpdate" => self.check_updates(true),
+            "listVersions" => self.list_versions(),
+            "installVersion" => {
+                let tag = m["tag"].as_str().unwrap_or("").to_string();
+                self.install_version(&tag);
+            }
+            "unpin" => {
+                // retour aux mises à jour automatiques : la dernière version est cherchée tout de suite
+                self.settings.update_pin.clear();
+                self.settings.auto_update = true;
+                let _ = save_json(&self.paths.settings(), &self.settings);
+                self.check_updates(true);
+                self.panel_dirty = true;
+            }
+            "newtabImage" => self.pick_newtab_image(),
+            // Bibliothèque de scans
+            "libOpen" => {
+                let url = m["url"].as_str().unwrap_or("").to_string();
+                if url.starts_with("http") {
+                    self.navigate(&url, m["newTab"].as_bool().unwrap_or(true));
+                }
+            }
+            "libUnfollow" => {
+                let series = m["series"].as_str().unwrap_or("").to_string();
+                self.library.unfollow(&series);
+                let _ = save_json(&self.paths.library(), &self.library);
+                self.panel_dirty = true;
+                self.ui_dirty = true;
+            }
+            "libCheck" => {
+                // tout vérifier maintenant (une série à la fois)
+                for f in &self.library.items {
+                    if !self.lib_queue.contains(&f.series) {
+                        self.lib_queue.push_back(f.series.clone());
+                    }
+                }
+                if self.lib_check.is_none() && !self.timers.iter().any(|(_, t)| *t == Timer::LibNext) {
+                    self.timers.push((Instant::now(), Timer::LibNext));
+                }
+                self.panel_dirty = true;
+            }
             // Historique
             "histQuery" => {
                 self.hist_query = m["q"].as_str().unwrap_or("").to_string();
@@ -2576,6 +4698,10 @@ impl App {
                 let url = m["url"].as_str().unwrap_or("");
                 let ts = m["ts"].as_u64().unwrap_or(0);
                 self.history.remove(url, ts);
+                if !self.history.entries.iter().any(|e| e.url == url) {
+                    let u = url.to_string();
+                    self.with_index(move |ix| ix.remove(&u));
+                }
                 self.panel_dirty = true;
             }
             "clearData" => self.clear_data(&m),
@@ -2593,6 +4719,12 @@ impl App {
                         list.push(host);
                     }
                     self.set_setting("adblock_allowlist", json!(list));
+                }
+            }
+            "siteDark" => {
+                let host = self.tabs.get(self.active).map(|t| host_of(&t.url)).unwrap_or_default();
+                if !host.is_empty() {
+                    self.set_dark_site(&host, m["on"].as_bool().unwrap_or(false));
                 }
             }
             "siteTrust" => {
@@ -2688,7 +4820,11 @@ impl App {
             return;
         }
         v[key] = value;
-        let Ok(new) = serde_json::from_value::<Settings>(v) else { return };
+        let Ok(mut new) = serde_json::from_value::<Settings>(v) else { return };
+        if key == "auto_update" && new.auto_update {
+            // réactiver les mises à jour automatiques annule la version choisie à la main
+            new.update_pin.clear();
+        }
         let old = std::mem::replace(&mut self.settings, new);
         let s = &self.settings;
         self.tr_mode.store(local::mode_of(&s.translator), std::sync::atomic::Ordering::Relaxed);
@@ -2709,11 +4845,48 @@ impl App {
             self.history.dirty = true;
             self.history.save(&self.paths.history(), s.history_days);
         }
+        let index_changed = old.history_days != s.history_days || old.history_text != s.history_text;
         let rebuild_filters = old.hide_cookie_banners != s.hide_cookie_banners;
+        let side_changed = old.vertical_tabs != s.vertical_tabs;
+        let look_changed = old.accent != s.accent || old.newtab_bg != s.newtab_bg;
+        let eco_changed = old.eco_mode != s.eco_mode;
+        let page_changed = old.mouse_gestures != s.mouse_gestures
+            || old.dark_mode != s.dark_mode
+            || old.dark_on != s.dark_on
+            || old.dark_off != s.dark_off
+            || old.sponsorblock != s.sponsorblock;
+        if old.dark_mode != s.dark_mode {
+            // les sites qui ont leur propre thème sombre le prennent
+            wv2::set_color_scheme(&self.toolbar.webview(), if s.dark_mode == "on" { "dark" } else { "auto" });
+        }
+        if old.shortcuts != s.shortcuts {
+            *self.shared.keys.borrow_mut() = shortcut_table(&s.shortcuts);
+            self.push_keys();
+        }
         let claude_changed = old.claude_enabled != s.claude_enabled;
         let _ = save_json(&self.paths.settings(), &self.settings);
         if rebuild_filters {
             self.start_filters(false);
+        }
+        if side_changed {
+            self.sync_sidebar();
+        }
+        if look_changed {
+            self.push_accent();
+            self.refresh_newtabs();
+        }
+        if eco_changed {
+            self.ui_dirty = true;
+        }
+        if page_changed {
+            self.push_page_cfg();
+        }
+        if index_changed {
+            self.sync_page_index();
+            if self.settings.history_days > 0 {
+                let before = now_ms().saturating_sub(self.settings.history_days as u64 * 86_400_000);
+                self.with_index(move |ix| ix.prune_before(before));
+            }
         }
         if claude_changed {
             self.claude_sync();
@@ -2751,6 +4924,7 @@ impl App {
         if m["history"].as_bool().unwrap_or(false) {
             self.history.clear_range(from, now);
             self.history.save(&self.paths.history(), self.settings.history_days);
+            self.with_index(move |ix| if from == 0 { ix.clear() } else { ix.remove_range(from, now) });
             kinds |= wv2::DATA_HISTORY;
         }
         if m["cache"].as_bool().unwrap_or(false) {
@@ -2909,12 +5083,18 @@ impl App {
 
     /// Onglets (ouverts ou fermés) qui ont encore un téléchargement en cours.
     fn downloading_tabs(&self) -> std::collections::HashSet<u32> {
-        self.downloads
+        let mut s: std::collections::HashSet<u32> = self
+            .downloads
             .items
             .iter()
             .filter(|d| d.state == DlState::Progress)
             .filter_map(|d| self.dl_owner.get(&d.id).copied())
-            .collect()
+            .collect();
+        // la vidéo flottante n'est jamais mise en veille non plus
+        if let Some(t) = self.pip_tab() {
+            s.insert(t);
+        }
+        s
     }
 
     /// Remplace la page d'un onglet : si elle télécharge encore, on la garde cachée jusqu'à la fin.
@@ -3044,6 +5224,12 @@ impl App {
         if msg.starts_with("{\"rng\":\"scans\"") {
             if let Ok(m) = serde_json::from_str::<Value>(msg) {
                 self.on_scans(id, source, m);
+            }
+            return;
+        }
+        if msg.starts_with("{\"rng\":\"page\"") {
+            if let Ok(m) = serde_json::from_str::<Value>(msg) {
+                self.on_page(id, m);
             }
             return;
         }
@@ -3399,8 +5585,26 @@ impl App {
 
     fn maintenance(&mut self) {
         self.record_webview_pids();
-        let suspend = Duration::from_secs(self.settings.suspend_after_min as u64 * 60);
-        let discard = Duration::from_secs(self.settings.discard_after_min as u64 * 60);
+        self.lib_tick();
+        let bat = sys::on_battery();
+        if bat != self.on_battery {
+            self.on_battery = bat;
+            self.ui_dirty = true;
+        }
+        // nouvelle version sur GitHub : 3 min après le lancement, puis toutes les 12 h
+        let due = match self.upd_last {
+            None => self.born.elapsed() > Duration::from_secs(180),
+            Some(t) => t.elapsed() > Duration::from_secs(12 * 3600),
+        };
+        if self.settings.auto_update && self.settings.update_pin.is_empty() && due {
+            self.check_updates(false);
+        }
+        // mode économie : les onglets en arrière-plan dorment plus tôt
+        let eco = self.eco_active();
+        let suspend_min = if eco { if self.settings.suspend_after_min == 0 { 1 } else { self.settings.suspend_after_min.min(1) } } else { self.settings.suspend_after_min };
+        let discard_min = if eco { if self.settings.discard_after_min == 0 { 10 } else { self.settings.discard_after_min.min(10) } } else { self.settings.discard_after_min };
+        let suspend = Duration::from_secs(suspend_min as u64 * 60);
+        let discard = Duration::from_secs(discard_min as u64 * 60);
         let active = self.active;
         let mut changed = false;
         let busy = self.downloading_tabs();
@@ -3413,13 +5617,13 @@ impl App {
             if busy.contains(&t.id) {
                 continue;
             }
-            if self.settings.discard_after_min > 0 && idle >= discard && !t.private {
+            if discard_min > 0 && idle >= discard && !t.private {
                 // Libère toute la mémoire : l'onglet sera rechargé quand on y reviendra.
                 t.wv = None;
                 t.suspended = false;
                 t.loading = false;
                 changed = true;
-            } else if self.settings.suspend_after_min > 0 && idle >= suspend && !t.suspended {
+            } else if suspend_min > 0 && idle >= suspend && !t.suspended {
                 if let Some(wv) = &t.wv {
                     wv2::try_suspend(&wv.webview());
                     t.suspended = true;
@@ -3446,6 +5650,11 @@ impl App {
         }
         if self.history.entries.len() > 100 && self.settings.history_days > 0 {
             self.history.prune(self.settings.history_days, now_ms());
+        }
+        if self.settings.history_days > 0 && self.last_index_prune.elapsed() > Duration::from_secs(6 * 3600) {
+            self.last_index_prune = Instant::now();
+            let before = now_ms().saturating_sub(self.settings.history_days as u64 * 86_400_000);
+            self.with_index(move |ix| ix.prune_before(before));
         }
     }
 }

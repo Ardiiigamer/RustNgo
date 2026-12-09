@@ -384,6 +384,20 @@ pub fn profile(wv: &Wv) -> Option<ICoreWebView2Profile> {
     unsafe { wv.cast::<ICoreWebView2_13>().ok()?.Profile().ok() }
 }
 
+/// Thème demandé aux sites (« prefers-color-scheme ») : "dark", "light" ou automatique (Windows).
+pub fn set_color_scheme(wv: &Wv, scheme: &str) {
+    let v = match scheme {
+        "dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+        "light" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        _ => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+    };
+    if let Some(p) = profile(wv) {
+        unsafe {
+            let _ = p.SetPreferredColorScheme(v);
+        }
+    }
+}
+
 pub fn set_tracking_prevention(wv: &Wv, level: &str) {
     let lvl = match level {
         "off" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
@@ -656,5 +670,111 @@ pub fn off_image_response(wv: &Wv, token: i64) {
         if let Ok(w2) = wv.cast::<ICoreWebView2_2>() {
             let _ = w2.remove_WebResourceResponseReceived(token);
         }
+    }
+}
+
+
+// ---------------------------------------------------------------- Zoom et recherche dans la page
+
+/// Zoom changé dans l'onglet (Ctrl+molette, Ctrl+plus/moins, Ctrl+0 ou par RustNgo).
+pub fn on_zoom(ctrl: &ICoreWebView2Controller, f: impl Fn(f64) + 'static) {
+    let mut token = 0i64;
+    unsafe {
+        let _ = ctrl.add_ZoomFactorChanged(
+            &ZoomFactorChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(c) = sender {
+                    let mut z = 1.0f64;
+                    c.ZoomFactor(&mut z)?;
+                    f(z);
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+fn finder(wv: &Wv) -> Option<ICoreWebView2Find> {
+    unsafe { wv.cast::<ICoreWebView2_28>().ok()?.Find().ok() }
+}
+
+/// Résultats de la recherche dans la page : (n° du résultat affiché, à partir de 1 ; nombre de résultats).
+pub fn on_find(wv: &Wv, f: impl Fn(i32, i32) + 'static) {
+    let Some(find) = finder(wv) else { return };
+    let f = std::rc::Rc::new(f);
+    let report = |find: &ICoreWebView2Find, f: &dyn Fn(i32, i32)| unsafe {
+        let (mut i, mut n) = (0i32, 0i32);
+        let _ = find.ActiveMatchIndex(&mut i);
+        let _ = find.MatchCount(&mut n);
+        f(i, n);
+    };
+    let mut token = 0i64;
+    unsafe {
+        let f1 = f.clone();
+        let _ = find.add_ActiveMatchIndexChanged(
+            &FindActiveMatchIndexChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(s) = sender {
+                    report(&s, &*f1);
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+        let f2 = f.clone();
+        let _ = find.add_MatchCountChanged(
+            &FindMatchCountChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(s) = sender {
+                    report(&s, &*f2);
+                }
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+/// Lance une recherche (sans la fenêtre de recherche de WebView2 : RustNgo a la sienne).
+/// Faux si le moteur WebView2 installé est trop ancien pour cette fonction.
+pub fn find_start(wv: &Wv, env: &ICoreWebView2Environment, term: &str, case: bool) -> bool {
+    let Some(find) = finder(wv) else { return false };
+    unsafe {
+        let Ok(env15) = env.cast::<ICoreWebView2Environment15>() else { return false };
+        let Ok(opts) = env15.CreateFindOptions() else { return false };
+        let _ = opts.SetFindTerm(&h(term));
+        let _ = opts.SetIsCaseSensitive(case);
+        let _ = opts.SetShouldHighlightAllMatches(true);
+        let _ = opts.SetSuppressDefaultFindDialog(true);
+        find.Start(&opts, &FindStartCompletedHandler::create(Box::new(|_| Ok(())))).is_ok()
+    }
+}
+
+pub fn find_next(wv: &Wv, forward: bool) {
+    if let Some(find) = finder(wv) {
+        unsafe {
+            let _ = if forward { find.FindNext() } else { find.FindPrevious() };
+        }
+    }
+}
+
+pub fn find_stop(wv: &Wv) {
+    if let Some(find) = finder(wv) {
+        unsafe {
+            let _ = find.Stop();
+        }
+    }
+}
+
+
+/// Appel au protocole DevTools de la page (capture d'écran…) ; `cb` reçoit la réponse JSON.
+pub fn cdp(wv: &Wv, method: &str, params: &str, cb: impl FnOnce(Option<String>) + 'static) {
+    unsafe {
+        let _ = wv.CallDevToolsProtocolMethod(
+            &h(method),
+            &h(params),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |res, json| {
+                cb(res.ok().map(|_| json));
+                Ok(())
+            })),
+        );
     }
 }

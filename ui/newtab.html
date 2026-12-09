@@ -31,6 +31,11 @@ a.rd:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .rm span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar{height:4px;border-radius:2px;background:var(--border);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent)}
+/* fond choisi : titres et logo lisibles, cartes un peu transparentes */
+body.fond{background-attachment:fixed!important;min-height:100vh}
+body.fond .logo,body.fond h2{color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.55)}
+body.fond a.tile,body.fond a.rd{background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(6px)}
+.rd .nw{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;padding:0 6px;border-radius:6px;background:#2563eb;color:#fff;vertical-align:1px}
 </style>
 </head>
 <body>
@@ -45,6 +50,9 @@ a.rd:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 <script>
 'use strict';
 const D = __DATA__;
+// couleur et fond choisis dans les réglages
+if (D.accent && /^#[0-9a-f]{6}$/i.test(D.accent)) document.documentElement.style.setProperty('--accent', D.accent);
+if (D.bg) { document.body.style.background = D.bg; document.body.classList.add('fond'); }
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLORS = ['#2563eb', '#7c3aed', '#db2777', '#ea580c', '#16a34a', '#0891b2', '#ca8a04', '#4f46e5', '#dc2626', '#0d9488'];
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return String(u || ''); } };
@@ -68,7 +76,9 @@ function reading(list) {
     const pct = Math.round((x.f || 0) * 100);
     const [name, chap] = split(x.t);
     const left = (chap ? chap + ', ' : '') + (pct >= 97 ? 'terminé' : `${pct} % lu`);
-    return `<a class="rd" href="${esc(x.u)}" title="${esc((x.t || '') + ' (' + host(x.u) + ')')}"><span class="rt">${esc(name || host(x.u))}</span>`
+    // série suivie avec des chapitres parus depuis : la carte mène au suivant
+    const nw = x.n > 0 ? `<span class="nw">${x.n} nouveau${x.n > 1 ? 'x' : ''}</span>` : '';
+    return `<a class="rd" href="${esc(x.n > 0 && x.next ? x.next : x.u)}" title="${esc((x.t || '') + ' (' + host(x.u) + ')')}"><span class="rt">${esc(name || host(x.u))}${nw}</span>`
       + `<span class="rm"><span>${esc(left)}</span><span>${ago(x.ago || 0)}</span></span>`
       + `<span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span></a>`;
   }).join('') + '</div>';

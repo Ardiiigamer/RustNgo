@@ -354,9 +354,14 @@ pub fn apply_pending_update() -> bool {
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
+    // retour à une version choisie par l'utilisateur (plus ancienne) : autorisé seulement avec ce repère,
+    // posé par RustNgo quand on choisit une version dans les réglages
+    let rollback = dir.join("RustNgo.retour");
+    let back = rollback.exists();
     match found {
-        Some(v) if v > current => {}
+        Some(v) if v > current || (back && v != current) => {}
         Some(v) => {
+            let _ = std::fs::remove_file(&rollback);
             // déjà installé (ou plus ancien) : on range
             log(&format!("mise à jour {}.{}.{} ignorée : déjà à jour", v.0, v.1, v.2));
             let _ = std::fs::remove_file(&new);
@@ -377,7 +382,8 @@ pub fn apply_pending_update() -> bool {
         log(&format!("mise à jour reportée : le nouveau fichier n'a pas pu prendre sa place ({e})"));
         return false;
     }
-    log(&format!("mise à jour installée : {} → nouvelle version", env!("CARGO_PKG_VERSION")));
+    let _ = std::fs::remove_file(&rollback);
+    log(&format!("{} : {} → {}", if back { "version choisie installée" } else { "mise à jour installée" }, env!("CARGO_PKG_VERSION"), found.map(|v| format!("{}.{}.{}", v.0, v.1, v.2)).unwrap_or_default()));
     std::process::Command::new(&exe).args(args).arg("--after-update").spawn().is_ok()
 }
 
@@ -524,4 +530,278 @@ pub fn hw_video_decode() -> (bool, bool) {
         }
         (av1, vp9)
     }
+}
+
+
+// ---------------------------------------------------------------- Menus et presse-papiers
+
+/// Ligne d'un menu contextuel natif.
+pub enum MenuItem {
+    Item { id: u32, label: String, enabled: bool, checked: bool },
+    Sep,
+    Sub { label: String, items: Vec<MenuItem> },
+}
+
+impl MenuItem {
+    pub fn new(id: u32, label: &str) -> Self {
+        MenuItem::Item { id, label: label.to_string(), enabled: true, checked: false }
+    }
+    pub fn when(id: u32, label: &str, enabled: bool) -> Self {
+        MenuItem::Item { id, label: label.to_string(), enabled, checked: false }
+    }
+    pub fn check(id: u32, label: &str, checked: bool) -> Self {
+        MenuItem::Item { id, label: label.to_string(), enabled: true, checked }
+    }
+}
+
+/// Affiche un menu Windows au point (x, y) de la zone cliente de la fenêtre (pixels physiques) ;
+/// renvoie l'identifiant choisi, 0 si le menu est fermé sans choix.
+pub fn popup_menu(hwnd: isize, x: i32, y: i32, items: &[MenuItem]) -> u32 {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe fn build(items: &[MenuItem]) -> Option<HMENU> {
+        let m = unsafe { CreatePopupMenu() }.ok()?;
+        for it in items {
+            unsafe {
+                match it {
+                    MenuItem::Item { id, label, enabled, checked } => {
+                        let mut f = MF_STRING;
+                        if !*enabled {
+                            f |= MF_GRAYED;
+                        }
+                        if *checked {
+                            f |= MF_CHECKED;
+                        }
+                        // « & » souligne la lettre suivante dans un menu Windows : on le double
+                        let _ = AppendMenuW(m, f, *id as usize, &h(&label.replace('&', "&&")));
+                    }
+                    MenuItem::Sep => {
+                        let _ = AppendMenuW(m, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+                    }
+                    MenuItem::Sub { label, items } => {
+                        if let Some(sm) = build(items) {
+                            let _ = AppendMenuW(m, MF_POPUP, sm.0 as usize, &h(&label.replace('&', "&&")));
+                        }
+                    }
+                }
+            }
+        }
+        Some(m)
+    }
+    unsafe {
+        let hwnd = HWND(hwnd as _);
+        let Some(m) = build(items) else { return 0 };
+        let mut pt = POINT { x, y };
+        let _ = ClientToScreen(hwnd, &mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let r = TrackPopupMenuEx(m, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, pt.x, pt.y, hwnd, None);
+        let _ = DestroyMenu(m);
+        r.0 as u32
+    }
+}
+
+/// Copie un texte dans le presse-papiers de Windows.
+pub fn set_clipboard_text(text: &str) -> bool {
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok = (|| -> Option<()> {
+            let mem: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2).ok()?;
+            let p = GlobalLock(mem) as *mut u16;
+            if p.is_null() {
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+            let _ = GlobalUnlock(mem);
+            SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(mem.0))).ok()?;
+            Some(())
+        })()
+        .is_some();
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+
+/// Windows est-il en thème sombre (applications) ?
+pub fn windows_dark() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut v: u32 = 1;
+    let mut n = 4u32;
+    unsafe {
+        let r = RegGetValueW(
+            HKEY_CURRENT_USER,
+            &h("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            &h("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut v as *mut u32 as *mut _),
+            Some(&mut n),
+        );
+        r.is_ok() && v == 0
+    }
+}
+
+
+/// Dossier Téléchargements de Windows (jamais un dossier OneDrive : le dossier local à la place).
+pub fn downloads_dir() -> std::path::PathBuf {
+    use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    let local = env_dir("USERPROFILE", ".").join("Downloads");
+    let known = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok().map(|p| {
+            let s = p.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            std::path::PathBuf::from(s)
+        })
+    };
+    match known {
+        Some(k) if !k.as_os_str().is_empty() && !k.to_string_lossy().to_lowercase().contains("onedrive") => k,
+        _ => local,
+    }
+}
+
+/// « 2026-12-09 03-58-12 » (heure locale), pour nommer un fichier.
+pub fn local_stamp() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+/// Copie une image (pixels BGRA, de haut en bas) dans le presse-papiers.
+pub fn set_clipboard_image(w: usize, height: usize, bgra: &[u8], png: &[u8]) -> bool {
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Ole::CF_DIB;
+    if bgra.len() < w * height * 4 {
+        return false;
+    }
+    // image « DIB » 32 bits, lignes de bas en haut (lue par toutes les applications)
+    let mut dib = Vec::with_capacity(40 + w * height * 4);
+    let push32 = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());
+    push32(&mut dib, 40);
+    push32(&mut dib, w as u32);
+    push32(&mut dib, height as u32);
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    push32(&mut dib, 0); // BI_RGB
+    push32(&mut dib, (w * height * 4) as u32);
+    push32(&mut dib, 2835);
+    push32(&mut dib, 2835);
+    push32(&mut dib, 0);
+    push32(&mut dib, 0);
+    for row in (0..height).rev() {
+        dib.extend_from_slice(&bgra[row * w * 4..(row + 1) * w * 4]);
+    }
+    let put = |fmt: u32, bytes: &[u8]| -> bool {
+        unsafe {
+            let Ok(mem): Result<HGLOBAL, _> = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { return false };
+            let p = GlobalLock(mem) as *mut u8;
+            if p.is_null() {
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+            let _ = GlobalUnlock(mem);
+            SetClipboardData(fmt, Some(HANDLE(mem.0))).is_ok()
+        }
+    };
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok = put(CF_DIB.0 as u32, &dib);
+        // format PNG en plus : garde la transparence et la qualité dans les applications qui le lisent
+        let png_fmt = RegisterClipboardFormatW(&h("PNG"));
+        if png_fmt != 0 {
+            put(png_fmt, png);
+        }
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+
+/// Fenêtre « Ouvrir » de Windows ; `types` : (nom, motifs « *.json;*.txt »).
+pub fn pick_file(hwnd: isize, title: &str, types: &[(&str, &str)]) -> Option<std::path::PathBuf> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let names: Vec<windows::core::HSTRING> = types.iter().map(|(n, _)| h(n)).collect();
+        let pats: Vec<windows::core::HSTRING> = types.iter().map(|(_, p)| h(p)).collect();
+        let specs: Vec<COMDLG_FILTERSPEC> = names.iter().zip(&pats).map(|(n, p)| COMDLG_FILTERSPEC { pszName: PCWSTR(n.as_ptr()), pszSpec: PCWSTR(p.as_ptr()) }).collect();
+        let _ = dlg.SetFileTypes(&specs);
+        let _ = dlg.SetTitle(&h(title));
+        if let Ok(o) = dlg.GetOptions() {
+            let _ = dlg.SetOptions(o | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM);
+        }
+        dlg.Show(Some(HWND(hwnd as _))).ok()?;
+        let item = dlg.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s.map(std::path::PathBuf::from)
+    }
+}
+
+/// Le PC tourne-t-il sur batterie (secteur débranché) ?
+pub fn on_battery() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut st = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut st).is_ok() && st.ACLineStatus == 0 }
+}
+
+/// Image ramenée à `max_w`×`max_h` au plus et réenregistrée en JPEG (fond de la page Nouvel onglet).
+pub fn reencode_jpeg(bytes: &[u8], max_w: u32, max_h: u32) -> Option<Vec<u8>> {
+    use windows::core::Interface;
+    use windows_future::IAsyncOperation;
+    use windows::Graphics::Imaging::*;
+    use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
+    let input = InMemoryRandomAccessStream::new().ok()?;
+    let w = DataWriter::CreateDataWriter(&input).ok()?;
+    w.WriteBytes(bytes).ok()?;
+    let op: IAsyncOperation<u32> = w.StoreAsync().ok()?.cast().ok()?;
+    op.join().ok()?;
+    let _ = w.DetachStream();
+    input.Seek(0).ok()?;
+    let dec = BitmapDecoder::CreateAsync(&input).ok()?.join().ok()?;
+    let (sw, sh) = (dec.OrientedPixelWidth().ok()?, dec.OrientedPixelHeight().ok()?);
+    if sw == 0 || sh == 0 {
+        return None;
+    }
+    let k = (max_w as f64 / sw as f64).min(max_h as f64 / sh as f64).min(1.0);
+    let (tw, th) = (((sw as f64) * k).round().max(1.0) as u32, ((sh as f64) * k).round().max(1.0) as u32);
+    let tr = BitmapTransform::new().ok()?;
+    tr.SetScaledWidth(tw).ok()?;
+    tr.SetScaledHeight(th).ok()?;
+    tr.SetInterpolationMode(BitmapInterpolationMode::Fant).ok()?;
+    let px = dec
+        .GetPixelDataTransformedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, &tr, ExifOrientationMode::RespectExifOrientation, ColorManagementMode::DoNotColorManage)
+        .ok()?
+        .join()
+        .ok()?
+        .DetachPixelData()
+        .ok()?;
+    let out = InMemoryRandomAccessStream::new().ok()?;
+    let enc = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId().ok()?, &out).ok()?.join().ok()?;
+    enc.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, tw, th, 96.0, 96.0, &px).ok()?;
+    enc.FlushAsync().ok()?.join().ok()?;
+    let size = out.Size().ok()? as u32;
+    out.Seek(0).ok()?;
+    let r = DataReader::CreateDataReader(&out.GetInputStreamAt(0).ok()?).ok()?;
+    r.LoadAsync(size).ok()?.join().ok()?;
+    let mut buf = vec![0u8; size as usize];
+    r.ReadBytes(&mut buf).ok()?;
+    Some(buf)
 }

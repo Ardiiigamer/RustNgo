@@ -30,6 +30,44 @@ label.chk input{margin-top:2px;accent-color:var(--accent);width:16px;height:16px
 .field{padding:6px 0}
 .field > span{display:block;margin-bottom:5px}
 .field select,.field input[type=text]{width:100%}
+.h-item .t .snip{color:var(--muted);font-size:12px;line-height:1.4;margin-top:3px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sw{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.swc{width:28px;height:28px;padding:0;border-radius:50%;border:2px solid transparent;box-shadow:inset 0 0 0 2px rgba(255,255,255,.35);cursor:pointer}
+.swc.on{border-color:var(--text)}
+.swc.pick{display:grid;place-items:center;background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);position:relative;overflow:hidden}
+.swc.pick input{opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.bgc{width:58px;height:38px;padding:0;border-radius:8px;border:2px solid var(--border);font-size:11px;color:var(--muted);cursor:pointer}
+.bgc.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.bgc.img{background:var(--field)}
+.snip mark{background:rgba(245,179,1,.35);color:inherit;border-radius:3px;padding:0 1px}
+/* bibliothèque de scans */
+.lib{display:flex;gap:12px;padding:12px;margin:8px 0;background:var(--card);border:1px solid var(--border);border-radius:12px}
+.lib.new{border-color:var(--accent)}
+.lib .cover{width:62px;height:88px;flex:none;border-radius:8px;overflow:hidden;background:var(--field);display:grid;place-items:center}
+.lib .cover img{width:100%;height:100%;object-fit:cover}
+.lib .cv{font:700 26px "Segoe UI",system-ui,sans-serif;color:var(--muted)}
+.lib .body{flex:1;min-width:0}
+.lib .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib .sub{color:var(--muted);font-size:12px;margin-top:2px}
+.lib .sub.warn{color:var(--danger)}
+.lib .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.tag.nw{background:var(--accent);color:#fff;margin-left:6px}
+/* mots-clés de recherche et raccourcis */
+.kw{display:grid;grid-template-columns:52px 1fr 26px;gap:6px;align-items:center;margin:6px 0}
+.kw input{width:100%;height:28px;font-size:12.5px;padding:0 7px}
+.kw .u{grid-column:1 / 3}
+.kw .del{grid-row:1 / 3;grid-column:3;height:26px;width:26px;padding:0}
+.kw + .kw{border-top:1px solid var(--border);padding-top:8px}
+.kw input.bad{border-color:var(--danger)}
+.sc{display:flex;align-items:center;gap:6px;padding:7px 0;border-top:1px solid var(--border);flex-wrap:wrap}
+.sc:first-child{border-top:0}
+.sc .l{flex:1 1 150px;min-width:0}
+.key{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px 0 8px;border-radius:6px;background:var(--field);border:1px solid var(--border);font-size:12px;font-weight:600}
+.key button{height:18px;width:18px;padding:0;border:0;background:transparent;color:var(--muted);font-size:12px;line-height:1}
+.key button:hover{color:var(--danger)}
+.sc .add{height:24px;padding:0 8px;font-size:12px}
+.sc .add.rec{background:var(--accent);color:#fff;border-color:var(--accent)}
+.sc .warn{flex-basis:100%;color:var(--danger);font-size:12px}
 .item{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border)}
 .item:last-child{border-bottom:0}
 .item .body{flex:1;min-width:0}
@@ -82,6 +120,15 @@ pre{background:var(--field);padding:10px;border-radius:8px;white-space:pre-wrap;
 .finding.lv3{border-color:#d93025}.finding.lv2{border-color:#e8710a}.finding.lv1{border-color:#f9ab00}.finding.lv0{border-color:#9aa0a6}
 .finding .pill{display:inline-block;font-size:11px;padding:1px 6px;border-radius:8px;background:rgba(127,127,127,.15)}
 .finding.lv3 .pill{background:#fce8e6;color:#c5221f}.finding.lv2 .pill{background:#feefe3;color:#b06000}
+  .vers { list-style: none; margin: 6px 0 0; padding: 0; max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .vers li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-top: 1px solid var(--border); }
+  .vers li:first-child { border-top: 0; }
+  .vers li .note { margin: 0 0 0 8px; }
+  .vers .vn { margin: 2px 0 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .vers button { flex: none; }
+  .vcur { font-size: 12px; opacity: .7; flex: none; }
+  .vpre { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #f59e0b33; }
+  .note.warn { color: #b45309; } @media (prefers-color-scheme: dark) { .note.warn { color: #fbbf24; } }
 </style>
 </head>
 <body>
@@ -95,7 +142,8 @@ const send = (o) => window.ipc.postMessage(JSON.stringify(o));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const size = (b) => { if (!b) return '0 o'; const u = ['o', 'Ko', 'Mo', 'Go', 'To']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(1).replace('.', ',') : b) + ' ' + u[i]; };
 const ago = (ms) => { const s = (Date.now() - ms) / 1000; if (s < 60) return "à l'instant"; if (s < 3600) return 'il y a ' + Math.floor(s / 60) + ' min'; if (s < 86400) return 'il y a ' + Math.floor(s / 3600) + ' h'; return 'il y a ' + Math.floor(s / 86400) + ' j'; };
-const TITLES = { bookmarks: 'Favoris', downloads: 'Téléchargements', history: 'Historique', shield: 'Bloqueur et cookies', settings: 'Réglages', system: 'Nettoyage et optimisation', claude: 'Accès Claude' };
+function ACC(c) { if (c) document.documentElement.style.setProperty('--accent', c); else document.documentElement.style.removeProperty('--accent'); }
+const TITLES = { library: 'Bibliothèque de scans', bookmarks: 'Favoris', downloads: 'Téléchargements', history: 'Historique', shield: 'Bloqueur et cookies', settings: 'Réglages', system: 'Nettoyage et optimisation', claude: 'Accès Claude' };
 let KIND = '', D = {};
 $('close').onclick = () => send({ t: 'close' });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ t: 'close' }); });
@@ -162,6 +210,41 @@ R.downloads = (first) => {
   $('cleanBtn').onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => send({ t: 'dlClean', days: +$('cleanSel').value }));
 };
 
+// ------------------------------------------------------------ Bibliothèque de scans
+const chapN = (n) => (n ? 'chapitre ' + String(n).replace('.', ',') : '');
+const agoMin = (m) => (m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`);
+R.library = () => {
+  let h = `<div class="card"><div class="row" style="justify-content:space-between"><b>${D.items.length ? D.items.length + ' série' + (D.items.length > 1 ? 's' : '') + ' suivie' + (D.items.length > 1 ? 's' : '') : 'Aucune série suivie'}</b>
+    <button class="small" id="libchk" ${D.checking || !D.items.length ? 'disabled' : ''}>${D.checking ? 'Vérification…' : 'Vérifier maintenant'}</button></div>
+    <p class="note">${D.status ? esc(D.status) : 'Sur la page d’un chapitre, « + Suivre la série » dans la barre d’adresse : RustNgo vérifie toutes les 6 heures s’il en est sorti un nouveau et te prévient.'}</p></div>`;
+  for (const f of D.items) {
+    const letter = esc((f.name || f.host || '?')[0].toUpperCase());
+    const cover = f.cover ? `<img src="${esc(f.cover)}" alt="" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'cv',textContent:'${letter}'}))">` : `<span class="cv">${letter}</span>`;
+    const read = f.readNum ? `Lu : ${chapN(f.readNum)}${f.readAgo ? ' · ' + agoMin(f.readAgo) : ''}` : 'Pas encore lu';
+    const latest = f.latestNum ? `Dernier paru : ${chapN(f.latestNum)}` : '';
+    h += `<div class="lib${f.unread ? ' new' : ''}"><div class="cover">${cover}</div><div class="body">
+      <div class="name" title="${esc(f.name)}">${esc(f.name)}${f.unread ? `<span class="tag nw">${f.unread} nouveau${f.unread > 1 ? 'x' : ''}</span>` : ''}</div>
+      <div class="sub">${esc(read)}</div><div class="sub">${esc(latest)}${f.host ? ' · ' + esc(f.host) : ''}</div>
+      ${f.problem ? `<div class="sub warn">${esc(f.problem)}${f.checkedAgo != null ? ' (' + agoMin(f.checkedAgo) + ')' : ''}</div>` : ''}
+      <div class="acts"><button class="small primary" data-open="${esc(f.next)}">${f.unread ? 'Lire la suite' : 'Reprendre'}</button>
+      <button class="small" data-open="${esc(f.url)}">Page de la série</button>
+      <button class="small danger" data-unf="${esc(f.series)}">Ne plus suivre</button></div></div></div>`;
+  }
+  if (D.recent.length) {
+    h += `<h2>Lus récemment</h2><div class="card" style="padding:4px 12px">`;
+    for (const r of D.recent) {
+      const pct = Math.round((r.frac || 0) * 100);
+      h += `<div class="h-item" data-url="${esc(r.url)}"><span class="t"><div>${esc(r.title || r.url)}</div><div class="u">${pct >= 97 ? 'terminé' : pct + ' % lu'} · ${agoMin(r.ago)}</div></span></div>`;
+    }
+    h += `</div><p class="note">Pour suivre une de ces séries, ouvre un de ses chapitres puis « + Suivre la série ».</p>`;
+  }
+  $('main').innerHTML = h;
+  const c = $('libchk');
+  if (c) c.onclick = () => send({ t: 'libCheck' });
+  for (const b of document.querySelectorAll('[data-open]')) b.onclick = (e) => send({ t: 'libOpen', url: b.dataset.open, newTab: !e.shiftKey });
+  for (const b of document.querySelectorAll('[data-unf]')) b.onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => send({ t: 'libUnfollow', series: b.dataset.unf }));
+};
+
 // ------------------------------------------------------------ Favoris
 let BMQ = '';
 R.bookmarks = (first) => {
@@ -197,7 +280,7 @@ R.bookmarks = (first) => {
 // ------------------------------------------------------------ Historique
 R.history = (first) => {
   if (first) {
-    $('main').innerHTML = `<input type="search" id="q" placeholder="Rechercher dans l'historique">
+    $('main').innerHTML = `<input type="search" id="q" placeholder="Titre, adresse ou mot lu sur la page">
       <div class="card"><div class="row" style="justify-content:space-between"><b>Effacer les données</b></div>
       <div class="row"><select id="range"><option value="hour">Dernière heure</option><option value="day">Dernières 24 heures</option><option value="week">7 derniers jours</option><option value="all">Depuis toujours</option></select></div>
       <label class="chk"><input type="checkbox" id="c-history" checked>Historique</label>
@@ -225,8 +308,20 @@ R.history = (first) => {
       <span class="t"><div>${esc(e.title || e.url)}</div><div class="u">${esc(host)}</div></span>
       <button class="del" data-a="histDel" data-url="${esc(e.url)}" data-ts="${e.ts}" title="Supprimer">✕</button></div>`;
   }
-  if (!D.items.length) h = `<div class="empty">${D.sessionOnly ? "L'historique est en mode « session seulement » : rien n'est enregistré sur le disque." : 'Aucun résultat'}</div>`;
-  $('list').innerHTML = h;
+  // pages retrouvées par leur texte (pas seulement leur titre)
+  const seen = new Set(D.items.map((e) => e.url));
+  const found = (D.found || []).filter((f) => !seen.has(f.url));
+  let ft = '';
+  if (found.length) {
+    ft += `<div class="day">Dans le texte des pages</div>`;
+    for (const f of found) {
+      let host = ''; try { host = new URL(f.url).hostname.replace(/^www\./, ''); } catch (x) {}
+      const snip = esc(f.snippet).replace(/\u0001/g, '<mark>').replace(/\u0002/g, '</mark>');
+      ft += `<div class="h-item" data-url="${esc(f.url)}"><span class="t"><div>${esc(f.title || f.url)}</div><div class="u">${esc(host)} · ${ago(f.ts)}</div><div class="snip">${snip}</div></span></div>`;
+    }
+  }
+  if (!D.items.length && !found.length) h = `<div class="empty">${D.sessionOnly ? "L'historique est en mode « session seulement » : rien n'est enregistré sur le disque." : 'Aucun résultat'}</div>`;
+  $('list').innerHTML = ft + h;
 };
 
 // ------------------------------------------------------------ Bouclier
@@ -248,6 +343,7 @@ R.shield = () => {
   }
   h += `<div class="card"><div class="big"><div class="num">${s.blockedPage}</div><div>éléments bloqués sur cette page<br><span class="note">${s.blockedTotal.toLocaleString('fr-FR')} depuis le lancement</span></div></div>`;
   if (s.host) h += sw('siteOn', `Bloqueur actif sur <b>${esc(s.host)}</b>`, s.adblock ? 'Désactive-le ici si le site ne fonctionne pas bien.' : 'Le bloqueur est coupé partout.', s.adblock && !s.siteAllowed, !s.adblock);
+  if (s.host) h += sw('siteDark', `Mode sombre sur ${esc(s.host)}`, 'Assombrit le site s’il n’a pas de thème sombre (Alt+Maj+D).', s.dark);
   if (s.host && !s.private) h += sw('trust', `Site de confiance`, 'Ses cookies sont conservés quand on efface les cookies à la fermeture (tu restes connecté).', s.trusted);
   h += `</div><div class="card">`;
   h += sw('adblock_enabled', 'Bloquer les pubs et les pisteurs', 'Partout, sauf sur les sites que tu exclus.', s.adblock);
@@ -305,6 +401,7 @@ R.shield = () => {
   const on = (id, f) => { const e = $(id); if (e) e.onchange = f; };
   on('siteOn', (e) => send({ t: 'siteAllow', allow: !e.target.checked }));
   on('trust', (e) => send({ t: 'siteTrust', trust: e.target.checked }));
+  on('siteDark', (e) => send({ t: 'siteDark', on: e.target.checked }));
   for (const k of ['adblock_enabled', 'adblock_youtube', 'hide_cookie_banners', 'clear_cookies_on_exit']) on(k, (e) => send({ t: 'set', key: k, value: e.target.checked }));
   on('tracking', (e) => send({ t: 'set', key: 'tracking_prevention', value: e.target.value }));
   $('upd').onclick = (e) => { e.target.disabled = true; e.target.textContent = 'Mise à jour…'; send({ t: 'updateLists' }); };
@@ -312,6 +409,23 @@ R.shield = () => {
 
 // ------------------------------------------------------------ Réglages
 const SCHEMA = [
+  ['Onglets et navigation', [
+    ['vertical_tabs', 'check', 'Onglets sur le côté (dans une barre à gauche)'],
+    ['mouse_gestures', 'check', 'Gestes de souris : clic droit maintenu et glisser (← retour, → avancer, ↓ nouvel onglet, ↓→ fermer l’onglet, ↑↓ actualiser, ↑ haut de la page)'],
+    ['search_keywords', 'keywords', 'Mots-clés de recherche'],
+    ['shortcuts', 'shortcuts', 'Raccourcis clavier'],
+  ]],
+  ['Apparence', [
+    ['accent', 'accent', 'Couleur de l’interface'],
+    ['newtab_bg', 'newtab', 'Fond de la page Nouvel onglet'],
+    ['dark_mode', 'select', 'Mode sombre des sites', [['off', 'Non'], ['auto', 'Comme Windows'], ['on', 'Toujours']]],
+    ['', 'note', 'Les sites qui ont leur propre thème sombre le prennent ; les autres sont assombris (images et vidéos gardent leurs couleurs). Un site en particulier : panneau du bouclier, ou Alt+Maj+D.'],
+  ]],
+  ['Système', [
+    ['eco_mode', 'select', 'Mode économie (onglets en arrière-plan endormis plus tôt, vidéos plus légères)', [['off', 'Non'], ['battery', 'Sur batterie seulement'], ['on', 'Toujours']]],
+    ['auto_update', 'check', 'Installer les nouvelles versions de RustNgo publiées sur GitHub (vérifiées avant installation, avec ton accord pour redémarrer)'],
+    ['', 'system', ''],
+  ]],
   ['Général', [
     ['search_engine', 'select', 'Moteur de recherche', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo'], ['qwant', 'Qwant'], ['bing', 'Bing'], ['ecosia', 'Ecosia'], ['brave', 'Brave Search']]],
     ['homepage', 'text', "Page d'accueil"],
@@ -330,6 +444,7 @@ const SCHEMA = [
   ['Confidentialité et cookies', [
     ['tracking_prevention', 'select', 'Protection anti-pistage', [['balanced', 'Équilibrée (recommandée)'], ['strict', 'Stricte'], ['off', 'Désactivée']]],
     ['hide_cookie_banners', 'check', 'Masquer les bandeaux « Accepter les cookies »'],
+    ['history_text', 'check', 'Retrouver les pages visitées par un mot de leur texte (gardé sur ce PC seulement ; jamais en navigation privée, ni sur les messageries, banques, sites administratifs et pages de connexion)'],
     ['history_days', 'select', "Conserver l'historique", [[0, 'Session seulement (rien sur le disque)'], [1, '1 jour'], [7, '7 jours'], [30, '30 jours'], [90, '90 jours'], [-1, 'Toujours']]],
     ['clear_cookies_on_exit', 'check', 'Supprimer les cookies à la fermeture, sauf sites de confiance'],
     ['trusted_sites', 'list', 'Sites de confiance (un par ligne, ex. : google.com)'],
@@ -343,6 +458,7 @@ const SCHEMA = [
   ['Bloqueur', [
     ['adblock_enabled', 'check', 'Bloquer les pubs et les pisteurs'],
     ['adblock_youtube', 'check', 'Module anti-pubs YouTube'],
+    ['sponsorblock', 'check', 'YouTube : passer les passages sponsorisés et les rappels « abonne-toi » signalés par la communauté SponsorBlock (seule une empreinte partielle de la vidéo est envoyée, pas la vidéo regardée)'],
     ['adblock_images', 'check', 'Filtrer aussi les images, vidéos et polices (plus complet, un peu plus lent)'],
     ['security_checks', 'check', 'Analyser la sécurité des sites et avertir en cas de faille'],
     ['adblock_allowlist', 'list', 'Sites où le bloqueur est désactivé'],
@@ -360,6 +476,13 @@ R.settings = (first) => {
   if (!first) {
     const box = $('defb');
     if (box) { box.innerHTML = defaultBrowserCard(); bindDefault(); }
+    const sb = $('sysb');
+    if (sb) {
+      const keep = sb.querySelector('.vers') ? sb.querySelector('.vers').scrollTop : 0;
+      sb.innerHTML = systemHtml(); bindSystem();
+      const v = sb.querySelector('.vers'); if (v) v.scrollTop = keep;
+      const au = document.querySelector('[data-k="auto_update"]'); if (au) au.checked = !!s.auto_update;
+    }
     return;
   }
   let h = `<div id="defb">${defaultBrowserCard()}</div>`;
@@ -371,6 +494,13 @@ R.settings = (first) => {
       else if (type === 'select') h += `<div class="field"><span>${esc(label)}</span><select data-k="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(s[k]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
       else if (type === 'text') h += `<div class="field"><span>${esc(label)}</span><input type="text" data-k="${k}" value="${esc(s[k])}"></div>`;
       else if (type === 'list') h += `<div class="field"><span>${esc(label)}</span><textarea data-k="${k}" spellcheck="false">${esc((s[k] || []).join('\n'))}</textarea></div>`;
+      else if (type === 'keywords') h += `<div class="field"><span>${esc(label)}</span><p class="note">Tape le mot-clé, une espace, puis ce que tu cherches : « yt chat » cherche « chat » sur YouTube. Dans l’adresse, %s marque l’endroit de la recherche.</p><div id="kwl"></div><div class="row"><button class="small" id="kwadd">Ajouter un mot-clé</button><button class="small" id="kwreset">Remettre ceux d’origine</button></div></div>`;
+      else if (type === 'accent') h += `<div class="field"><span>${esc(label)}</span><div class="sw">${ACCENTS.map(([c, n]) => `<button class="swc${(s.accent || '') === c ? ' on' : ''}" data-acc="${c}" title="${n}" style="background:${c || '#2563eb'}"></button>`).join('')}<label class="swc pick" title="Autre couleur"><input type="color" id="acc" value="${esc(s.accent || '#2563eb')}"></label></div></div>`;
+      else if (type === 'newtab') h += `<div class="field"><span>${esc(label)}</span><div class="sw">${BGS.map(([v, n, css]) => `<button class="bgc${(s.newtab_bg || '') === v ? ' on' : ''}" data-bg="${v}" title="${n}" style="background:${css}">${v ? '' : 'Aucun'}</button>`).join('')}<button class="bgc img${s.newtab_bg === 'image' ? ' on' : ''}" id="bgimg" title="Une image de ton PC">Image…</button></div></div>`;
+      else if (type === 'system') h += `<div id="sysb">${systemHtml()}</div>
+        <div class="field"><span>Sauvegarde</span><p class="note">Un fichier avec tes réglages, favoris, séries suivies, lectures en cours et onglets, à garder ou à restaurer sur un autre PC. Les mots de passe des sites et les clés secrètes n’y sont jamais.</p>
+        <label class="chk"><input type="checkbox" id="bkhist">Avec l’historique</label><div class="row"><button class="small primary" id="bkexp">Créer une sauvegarde</button><button class="small" id="bkimp">Restaurer une sauvegarde…</button></div></div>`;
+      else if (type === 'shortcuts') h += `<div class="field"><span>${esc(label)}</span><p class="note">« + » puis appuie sur les touches voulues. Une touche déjà prise par une autre action lui est retirée.</p><div id="scl"></div><div class="row"><button class="small" id="screset">Remettre ceux d’origine</button></div></div>`;
     }
     h += '</div>';
   }
@@ -379,6 +509,19 @@ R.settings = (first) => {
   $('main').innerHTML = h;
   bindDefault();
   $('news').onclick = () => send({ t: 'nouveautes' });
+  renderKeywords();
+  renderShortcuts();
+  for (const b of document.querySelectorAll('[data-acc]')) b.onclick = () => { s.accent = b.dataset.acc; send({ t: 'set', key: 'accent', value: s.accent }); ACC(s.accent); for (const x of document.querySelectorAll('[data-acc]')) x.classList.toggle('on', x === b); };
+  const acc = $('acc');
+  if (acc) acc.onchange = () => { s.accent = acc.value; send({ t: 'set', key: 'accent', value: acc.value }); ACC(acc.value); for (const x of document.querySelectorAll('[data-acc]')) x.classList.remove('on'); };
+  for (const b of document.querySelectorAll('[data-bg]')) b.onclick = () => { s.newtab_bg = b.dataset.bg; send({ t: 'set', key: 'newtab_bg', value: s.newtab_bg }); for (const x of document.querySelectorAll('.bgc')) x.classList.toggle('on', x === b); };
+  const bi = $('bgimg');
+  if (bi) bi.onclick = () => send({ t: 'newtabImage' });
+  bindSystem();
+  const be = $('bkexp');
+  if (be) be.onclick = () => send({ t: 'backupExport', history: $('bkhist').checked });
+  const bm = $('bkimp');
+  if (bm) bm.onclick = () => send({ t: 'backupImport' });
   for (const el of document.querySelectorAll('[data-k]')) {
     el.addEventListener('change', () => {
       const k = el.dataset.k;
@@ -392,6 +535,136 @@ R.settings = (first) => {
     });
   }
 };
+
+const ACCENTS = [['', 'Bleu (d’origine)'], ['#7c3aed', 'Violet'], ['#db2777', 'Rose'], ['#dc2626', 'Rouge'], ['#ea580c', 'Orange'], ['#16a34a', 'Vert'], ['#0d9488', 'Turquoise'], ['#475569', 'Ardoise']];
+const BGS = [['', 'Aucun', 'var(--field)'], ['aurore', 'Aurore', 'linear-gradient(135deg,#1e3a8a,#7c3aed 55%,#db2777)'], ['ocean', 'Océan', 'linear-gradient(160deg,#0f766e,#0369a1 60%,#1e3a8a)'], ['foret', 'Forêt', 'linear-gradient(160deg,#14532d,#3f6212 55%,#a16207)'], ['crepuscule', 'Crépuscule', 'linear-gradient(170deg,#7c2d12,#c2410c 40%,#facc15)'], ['ardoise', 'Ardoise', 'linear-gradient(160deg,#0f172a,#334155)']];
+
+// ------------------------------------------------------------ Mots-clés de recherche
+function systemHtml() {
+  return `<div class="row"><button class="small" id="updnow" ${D.updBusy ? 'disabled' : ''}>${D.updBusy ? 'Vérification…' : 'Vérifier les mises à jour'}</button><span class="note">Version ${esc(D.version)}${D.eco ? ' · mode économie actif' + (D.battery ? ' (sur batterie)' : '') : ''}</span></div>${versionsHtml()}`;
+}
+function bindSystem() {
+  const un = $('updnow');
+  if (un) un.onclick = () => { un.disabled = true; un.textContent = 'Vérification…'; send({ t: 'checkUpdate' }); };
+  const vl = $('vlist');
+  if (vl) vl.onclick = () => { vl.disabled = true; vl.textContent = 'Chargement…'; send({ t: 'listVersions' }); };
+  const up = $('unpin');
+  if (up) up.onclick = () => { up.disabled = true; send({ t: 'unpin' }); };
+  for (const b of document.querySelectorAll('[data-ver]')) b.onclick = () => {
+    for (const x of document.querySelectorAll('[data-ver]')) x.disabled = true;
+    b.textContent = 'Téléchargement…';
+    send({ t: 'installVersion', tag: b.dataset.ver });
+  };
+}
+
+// Liste des versions publiées sur GitHub : pour en installer une autre, y compris plus ancienne.
+function verNum(t) { return String(t || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0); }
+function verCmp(a, b) { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; }
+function versionsHtml() {
+  let h = '<div class="field"><span>Versions</span>';
+  if (D.pin) h += `<p class="note warn">Tu utilises la version ${esc(D.pin)}, choisie à la main : les mises à jour automatiques sont en pause pour qu’elle ne soit pas remplacée.</p><div class="row"><button class="small primary" id="unpin">Revenir aux mises à jour automatiques</button></div>`;
+  else h += '<p class="note">Tu peux installer une autre version publiée, plus récente ou plus ancienne, si une nouveauté ne te plaît pas. Le fichier est vérifié avant installation.</p>';
+  const V = D.versions;
+  if (!V) h += `<div class="row"><button class="small" id="vlist" ${D.versionsBusy ? 'disabled' : ''}>${D.versionsBusy ? 'Chargement…' : 'Voir les versions disponibles'}</button></div>`;
+  else if (V.error) h += `<p class="note">Liste indisponible : ${esc(V.error)}.</p><div class="row"><button class="small" id="vlist">Réessayer</button></div>`;
+  else if (!V.length) h += '<p class="note">Aucune version n’est encore publiée sur GitHub.</p><div class="row"><button class="small" id="vlist">Actualiser</button></div>';
+  else {
+    h += '<ul class="vers">';
+    for (const v of V) {
+      const c = verCmp(v.tag, D.version);
+      const what = c === 0 ? '<span class="vcur">Installée</span>' : `<button class="small${c > 0 ? ' primary' : ''}" data-ver="${esc(v.tag)}" ${D.updBusy ? 'disabled' : ''}>${D.installing === v.tag ? 'Téléchargement…' : c > 0 ? 'Mettre à jour' : 'Revenir à cette version'}</button>`;
+      h += `<li><div><b>${esc(v.tag)}</b>${v.prerelease ? ' <span class="vpre">version d’essai</span>' : ''}<span class="note">${esc(v.date)}</span>${v.notes ? `<p class="note vn">${esc(v.notes.split('\n').filter(Boolean).slice(0, 2).join(' — '))}</p>` : ''}</div>${what}</li>`;
+    }
+    h += '</ul>';
+  }
+  return h + '</div>';
+}
+
+function renderKeywords() {
+  const box = $('kwl');
+  if (!box) return;
+  const list = D.settings.search_keywords || [];
+  box.innerHTML = list.map((k, i) => `<div class="kw" data-i="${i}"><input data-f="kw" value="${esc(k.kw)}" placeholder="yt" title="Mot-clé"><input data-f="name" value="${esc(k.name)}" placeholder="Nom du site">
+    <input class="u" data-f="url" value="${esc(k.url)}" placeholder="https://site.fr/recherche?q=%s" spellcheck="false"><button class="del small" title="Retirer">✕</button></div>`).join('');
+  const save = () => {
+    const out = [];
+    let ok = true;
+    for (const row of box.querySelectorAll('.kw')) {
+      const v = (f) => row.querySelector(`[data-f="${f}"]`);
+      const kw = v('kw').value.trim().toLowerCase(), name = v('name').value.trim(), url = v('url').value.trim();
+      const kwOk = /^[^\s]{1,12}$/.test(kw), urlOk = /^https?:\/\/\S+$/.test(url) && url.includes('%s');
+      v('kw').classList.toggle('bad', !kwOk);
+      v('url').classList.toggle('bad', !urlOk);
+      if (!kwOk || !urlOk) { ok = false; continue; }
+      out.push({ kw, name: name || kw, url });
+    }
+    if (!ok) return;
+    D.settings.search_keywords = out;
+    send({ t: 'set', key: 'search_keywords', value: out });
+  };
+  for (const inp of box.querySelectorAll('input')) inp.addEventListener('change', save);
+  for (const b of box.querySelectorAll('.del')) b.onclick = () => { b.closest('.kw').remove(); save(); };
+  $('kwadd').onclick = () => { D.settings.search_keywords = [...list, { kw: '', name: '', url: '' }]; renderKeywords(); const r = box.lastElementChild; if (r) r.querySelector('input').focus(); };
+  $('kwreset').onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => { D.settings.search_keywords = D.keywordDefaults; send({ t: 'set', key: 'search_keywords', value: D.keywordDefaults }); renderKeywords(); });
+}
+
+// ------------------------------------------------------------ Raccourcis clavier
+const VKN = { 8: 'Retour arrière', 9: 'Tab', 13: 'Entrée', 27: 'Échap', 32: 'Espace', 33: 'Page préc.', 34: 'Page suiv.', 35: 'Fin', 36: 'Début', 37: '←', 38: '↑', 39: '→', 40: '↓', 45: 'Inser', 46: 'Suppr',
+  186: ';', 187: '=', 188: ',', 189: '-', 190: '.', 191: '/', 192: '²', 219: '(', 220: '\\', 221: ')', 222: '\'' };
+const keyName = (c) => {
+  const p = c.split('+'), vk = +p.pop();
+  const n = VKN[vk] || (vk >= 112 && vk <= 135 ? 'F' + (vk - 111) : vk >= 96 && vk <= 105 ? 'Pavé ' + (vk - 96) : vk >= 48 && vk <= 90 ? String.fromCharCode(vk) : 'Touche ' + vk);
+  return [...p.map((m) => ({ ctrl: 'Ctrl', shift: 'Maj', alt: 'Alt' }[m])), n].join('+');
+};
+const comboOk = (c) => {
+  const p = c.split('+'), vk = +p[p.length - 1], mods = p.slice(0, -1);
+  if (mods.length === 1 && mods[0] === 'ctrl' && [65, 67, 86, 88, 89, 90].includes(vk)) return false;
+  return (vk >= 112 && vk <= 135) || mods.some((m) => m !== 'shift');
+};
+let REC = null;
+function effKeys() {
+  const over = D.settings.shortcuts || {};
+  const m = {};
+  for (const d of D.shortcutDefs) m[d.action] = over[d.action] ? [...over[d.action]] : [...d.keys];
+  return m;
+}
+function saveKeys(eff) {
+  const over = {};
+  for (const d of D.shortcutDefs) if (JSON.stringify(eff[d.action]) !== JSON.stringify(d.keys)) over[d.action] = eff[d.action];
+  D.settings.shortcuts = over;
+  send({ t: 'set', key: 'shortcuts', value: over });
+}
+function renderShortcuts(msg) {
+  const box = $('scl');
+  if (!box) return;
+  const eff = effKeys();
+  box.innerHTML = D.shortcutDefs.map((d) => `<div class="sc"><span class="l">${esc(d.label)}</span>${eff[d.action].map((k) => `<span class="key">${esc(keyName(k))}<button data-del="${d.action}" data-k="${k}" title="Retirer">✕</button></span>`).join('')}
+    <button class="add${REC === d.action ? ' rec' : ''}" data-rec="${d.action}">${REC === d.action ? 'Appuie sur les touches…' : '+'}</button>${msg && msg.a === d.action ? `<span class="warn">${esc(msg.t)}</span>` : ''}</div>`).join('');
+  for (const b of box.querySelectorAll('[data-del]')) b.onclick = () => { const e = effKeys(); e[b.dataset.del] = e[b.dataset.del].filter((k) => k !== b.dataset.k); saveKeys(e); renderShortcuts(); };
+  for (const b of box.querySelectorAll('[data-rec]')) b.onclick = () => { REC = REC === b.dataset.rec ? null : b.dataset.rec; renderShortcuts(); };
+  $('screset').onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => { D.settings.shortcuts = {}; send({ t: 'set', key: 'shortcuts', value: {} }); renderShortcuts(); });
+}
+document.addEventListener('keydown', (e) => {
+  if (!REC) return;
+  if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const a = REC;
+  if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey) { REC = null; renderShortcuts(); return; }
+  const c = (e.ctrlKey ? 'ctrl+' : '') + (e.shiftKey ? 'shift+' : '') + (e.altKey ? 'alt+' : '') + e.keyCode;
+  if (!comboOk(c)) {
+    const edit = /^ctrl\+(65|67|86|88|89|90)$/.test(c);
+    renderShortcuts({ a, t: edit ? keyName(c) + ' sert déjà à copier, coller ou annuler dans le texte : choisis d’autres touches.' : keyName(c) + ' seule sert à écrire : ajoute Ctrl ou Alt, ou choisis une touche F1 à F12.' });
+    return;
+  }
+  const eff = effKeys();
+  let moved = '';
+  for (const d of D.shortcutDefs) if (d.action !== a && eff[d.action].includes(c)) { eff[d.action] = eff[d.action].filter((k) => k !== c); moved = d.label; }
+  if (!eff[a].includes(c)) eff[a].push(c);
+  REC = null;
+  saveKeys(eff);
+  renderShortcuts(moved ? { a, t: keyName(c) + ' était pris par « ' + moved + ' » : il lui a été retiré.' } : null);
+}, true);
 
 // ------------------------------------------------------------ Système
 R.system = (first) => { if (window.RS) window.RS(first); else $('main').innerHTML = '<div class="empty">Module en préparation.</div>'; };

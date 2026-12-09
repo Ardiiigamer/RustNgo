@@ -8,7 +8,27 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:13px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
 svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-#tabs{height:36px;display:flex;align-items:flex-end;padding:0 8px;gap:2px;overflow:hidden}
+#top{height:36px;display:flex;align-items:stretch}
+#tabs{flex:1;min-width:0;height:36px;display:flex;align-items:flex-end;padding:0 48px 0 8px;gap:2px;overflow:hidden}
+/* boutons de la fenêtre (la barre de titre de Windows n'est plus là) */
+.caps{display:flex;flex:none;align-self:flex-start}
+.cap{width:46px;height:32px;border:0;background:transparent;color:var(--text);display:grid;place-items:center;cursor:default}
+.cap svg{width:16px;height:16px;stroke-width:1.4}
+.cap:hover{background:rgba(127,127,127,.2)}
+.cap.close:hover{background:#e81123;color:#fff}
+.cap .i-res,body.maxi .cap .i-max{display:none}
+body.maxi .cap .i-res{display:block}
+#caps2{display:none;margin-left:4px;align-self:stretch}
+#caps2 .caps{align-self:center}
+#caps2 .cap{height:42px}
+body.vtabs #caps2{display:flex}
+body.vtabs #top{display:none}
+/* bord du haut : on y attrape la fenêtre pour l'agrandir vers le haut */
+#rsz{position:fixed;left:0;right:0;top:0;height:4px;z-index:10;display:flex}
+#rsz i{display:block;height:4px;cursor:n-resize;flex:1}
+#rsz i[data-rsz=nw]{flex:0 0 8px;cursor:nw-resize}
+#rsz i[data-rsz=ne]{flex:0 0 8px;cursor:ne-resize}
+body.maxi #rsz,body.side #rsz{display:none}
 .tab{flex:0 1 220px;min-width:42px;height:30px;display:flex;align-items:center;gap:7px;padding:0 6px 0 10px;border-radius:9px 9px 0 0;background:transparent;color:var(--muted);cursor:default;position:relative;transition:background .12s}
 .tab:hover{background:var(--tabh)}
 .tab.active{background:var(--bar);color:var(--text)}
@@ -22,6 +42,7 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .tab .x:hover{background:rgba(127,127,127,.25);opacity:1}
 .tab .x svg{width:12px;height:12px}
 .tab.sleep .ttl{font-style:italic;opacity:.65}
+.tab.float .ttl::before{content:"⧉ ";color:var(--accent);font-weight:700}
 .tab.slide{transition:transform .15s ease}
 .tab.dragging{z-index:2;transition:none;box-shadow:0 2px 8px rgba(0,0,0,.25)}
 @media (prefers-reduced-motion: reduce){.tab.slide{transition:none}}
@@ -37,6 +58,7 @@ button.ic{width:34px;height:32px;border:0;border-radius:8px;background:transpare
 button.ic:hover:not(:disabled){background:rgba(127,127,127,.16)}
 button.ic:disabled{opacity:.3}
 button.ic.on{background:rgba(37,99,235,.14);color:var(--accent)}
+#eco{display:none;color:#16a34a}
 button.ic .tx{font:700 12.5px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:-.02em}
 .badge{position:absolute;top:1px;right:0;background:var(--accent);color:#fff;font-size:9.5px;line-height:14px;border-radius:7px;padding:0 4px;min-width:14px;text-align:center;font-weight:600}
 .badge:empty{display:none}
@@ -45,7 +67,13 @@ button.ic .tx{font:700 12.5px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:-
 #addr{width:100%;height:32px;border-radius:16px;border:1.5px solid transparent;background:var(--field);color:var(--text);padding:0 14px 0 34px;font:inherit;font-size:13.5px;outline:none;user-select:text;-webkit-user-select:text}
 #addr:focus{border-color:var(--accent);background:var(--bar)}
 #lock{position:absolute;left:11px;top:7px;color:var(--muted)}
-#star{position:absolute;right:4px;top:3px;width:28px;height:26px;border:0;border-radius:13px;background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer}
+#rt{position:absolute;right:4px;top:3px;display:flex;align-items:center;gap:4px}
+.pill{height:26px;border:0;border-radius:13px;padding:0 9px;background:rgba(127,127,127,.16);color:var(--text);font:600 11.5px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:none;align-items:center;gap:5px;white-space:nowrap}
+.pill:hover{background:rgba(127,127,127,.28)}
+.pill svg{width:16px;height:16px}
+#follow.on{background:rgba(22,163,74,.16);color:#16a34a}
+#readb.on{background:rgba(37,99,235,.16);color:var(--accent)}
+#star{width:28px;height:26px;border:0;border-radius:13px;background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer}
 #star:hover{background:rgba(127,127,127,.18)}
 #star.on{color:#f5b301}
 #star.on svg{fill:#f5b301}
@@ -69,29 +97,80 @@ body.private #priv{background:rgba(255,255,255,.22)}
 @media (prefers-color-scheme: dark){#info.danger{background:#4a1714;color:#ffd7d2;border-color:#7a2a24}}
 #info.good{background:#e6f4ea;color:#0d3b1e;border-color:#a8d5b5}
 @media (prefers-color-scheme: dark){#info.good{background:#123522;color:#c9f0d6;border-color:#1f5a37}}
+/* onglets épinglés : l'icône seule */
+.tab.pin{flex:0 0 40px;min-width:40px;padding:0;justify-content:center}
+.tab.pin .ttl,.tab.pin .x{display:none}
+.tab.pin .snd{position:absolute;right:1px;top:1px;width:14px;height:14px}
+/* groupes : étiquette de couleur, onglets soulignés de la même couleur */
+.grp{flex:none;height:22px;margin:0 2px 4px;padding:0 9px;border-radius:11px;background:var(--gc);color:#fff;font:600 12px/22px "Segoe UI",system-ui,sans-serif;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis;cursor:default}
+.grp.dot{width:14px;height:14px;padding:0;margin:0 4px 8px;border-radius:50%}
+.grp.closed{opacity:.92}
+.grp .n{opacity:.85;font-weight:500;margin-left:4px}
+.grp input{width:110px;height:20px;border:0;border-radius:6px;padding:0 6px;font:inherit;color:#1d2128;background:#fff;outline:none}
+.tab.ingrp{box-shadow:inset 0 -2.5px 0 var(--gc)}
+.tab.ingrp.active{box-shadow:inset 0 -2.5px 0 var(--gc)}
+/* recherche dans la page */
+#find{height:40px;display:none;align-items:center;gap:6px;padding:0 10px;background:var(--bar);border-bottom:1px solid var(--border)}
+#find.show{display:flex}
+#fq{width:300px;max-width:50vw;height:28px;border-radius:8px;border:1.5px solid var(--border);background:var(--field);color:var(--text);padding:0 10px;font:inherit;outline:none;user-select:text;-webkit-user-select:text}
+#fq:focus{border-color:var(--accent)}
+#fq.none{border-color:#d93025}
+#fcount{min-width:92px;color:var(--muted);font-size:12.5px}
+#find button.ic{width:30px;height:28px}
+#fcase{height:28px;border-radius:7px;border:1px solid var(--border);background:transparent;color:var(--text);font:600 12px "Segoe UI",system-ui,sans-serif;padding:0 8px}
+#fcase.on{background:rgba(37,99,235,.14);color:var(--accent);border-color:var(--accent)}
+/* zoom du site */
+#zoomb{height:24px;border:0;border-radius:12px;padding:0 8px;background:rgba(127,127,127,.16);color:var(--text);font:600 11.5px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:none}
+#zoomb:hover{background:rgba(127,127,127,.28)}
+/* onglets sur le côté : la barre du haut n'a plus de rangée d'onglets */
+body.vtabs #tabs{display:none}
+/* barre latérale : seulement les onglets, en colonne */
+body.side{background:var(--bar);border-right:1px solid var(--border)}
+body.side #bar,body.side #find,body.side #info,body.side .caps{display:none!important}
+body.side #top{height:100%}
+body.side #tabs{height:100%;flex-direction:column;align-items:stretch;padding:8px 6px;gap:2px;overflow-y:auto;overflow-x:hidden}
+body.side .tab{flex:0 0 34px;min-width:0;border-radius:8px;width:100%}
+body.side .tab.active{background:var(--tab);box-shadow:inset 0 0 0 1px var(--border)}
+body.side .pins{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
+body.side .pins .tab{flex:0 0 40px;width:40px}
+body.side .grp{margin:8px 0 2px;border-radius:8px;height:24px;line-height:24px;max-width:none;flex:none}
+body.side .grp.dot{width:auto;height:24px;border-radius:8px;margin:8px 0 2px}
+body.side .tab.ingrp{box-shadow:inset 3px 0 0 var(--gc);padding-left:14px}
+body.side #new{width:100%;height:34px;border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 10px;justify-content:flex-start;font:inherit;color:var(--muted);order:-1;margin-bottom:6px}
+body.side #new::after{content:"Nouvel onglet"}
+body.side ::-webkit-scrollbar{width:8px}body.side ::-webkit-scrollbar-thumb{background:rgba(127,127,127,.35);border-radius:4px}
 </style>
 </head>
 <body>
-<div id="tabs"></div>
+<div id="rsz"><i data-rsz="nw"></i><i data-rsz="n"></i><i data-rsz="ne"></i></div>
+<div id="top"><div id="tabs"></div><div class="caps"><button class="cap" data-cap="min" title="Réduire"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><button class="cap" data-cap="max" title="Agrandir"><svg class="i-max" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1"/></svg><svg class="i-res" viewBox="0 0 24 24"><rect x="6" y="9" width="9" height="9" rx="1"/><path d="M9 9V6.5a.5.5 0 0 1 .5-.5H17a1 1 0 0 1 1 1v7.5a.5.5 0 0 1-.5.5H15"/></svg></button><button class="cap close" data-cap="close" title="Fermer"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div></div>
 <div id="bar">
   <button class="ic" id="back" title="Précédent (Alt+←)"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
   <button class="ic" id="fwd" title="Suivant (Alt+→)"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
   <button class="ic" id="reload" title="Actualiser (F5)"></button>
   <button class="ic" id="home" title="Accueil"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg></button>
-  <div id="wrap"><span id="lock"></span><input id="addr" spellcheck="false" autocomplete="off" placeholder="Rechercher ou saisir une adresse"><button id="star" title="Ajouter aux favoris (Ctrl+D)"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z"/></svg></button></div>
+  <div id="wrap"><span id="lock"></span><input id="addr" spellcheck="false" autocomplete="off" placeholder="Rechercher ou saisir une adresse"><div id="rt"><button id="zoomb" title="Zoom retenu pour ce site : cliquer pour revenir à 100 %"></button><button id="readb" class="pill" title="Mode lecture (F9)"><svg viewBox="0 0 24 24"><path d="M3 5.5c3-1 6-1 9 1 3-2 6-2 9-1v13c-3-1-6-1-9 1-3-2-6-2-9-1z"/><path d="M12 6.5v13"/></svg></button><button id="follow" class="pill"></button><button id="star" title="Ajouter aux favoris (Ctrl+D)"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z"/></svg></button></div></div>
   <button class="ic" id="shield" title="Bloqueur de pubs et pisteurs"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.4-3 7.7-7 9-4-1.3-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="badge" id="nblock"></span></button>
+  <button class="ic" id="eco" title="Mode économie actif : les onglets en arrière-plan dorment plus tôt, les vidéos sont plus légères. Cliquer pour les réglages."><svg viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/></svg></button>
   <button class="ic" id="priv" title="Navigation privée dans cet onglet (Ctrl+Maj+N)"><svg viewBox="0 0 24 24"><path d="M3 10h18"/><path d="M6 10l2-5h8l2 5"/><circle cx="7.5" cy="15.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/><path d="M10 15.5h4"/></svg></button>
   <div id="sep"></div>
   <!-- icône d'avion : Lucide (licence ISC) -->
   <button class="ic" id="vols" title="Vols pas chers"><svg viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg></button>
   <button class="ic" id="scans" title="Traduire les scans (manhwa, manga, manhua)" aria-pressed="false"><span class="tx">文A</span></button>
+  <button class="ic" id="p-library" title="Bibliothèque de scans (Ctrl+Maj+B)"><svg viewBox="0 0 24 24"><path d="M4 4h4v16H4z"/><path d="M10 4h4v16h-4z"/><path d="M16.5 4.5l3.8 1 -3.6 15-3.8-1z"/></svg><span class="badge" id="nlib"></span></button>
   <button class="ic" id="p-bookmarks" title="Favoris et import Chrome (Ctrl+Maj+O)"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
   <button class="ic" id="p-downloads" title="Téléchargements (Ctrl+J)"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg><span class="badge" id="ndl"></span></button>
   <button class="ic" id="p-history" title="Historique (Ctrl+H)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
   <button class="ic" id="p-system" title="Nettoyage et optimisation du PC"><svg viewBox="0 0 24 24"><path d="M14 4l6 6"/><path d="M12.5 5.5l6 6-6.5 6.5a3 3 0 0 1-4.2 0l-1.8-1.8a3 3 0 0 1 0-4.2z"/><path d="M5 21h6"/></svg></button>
   <button class="ic" id="p-claude" title="Accès Claude"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg><span class="badge" id="nclaude"></span></button>
   <button class="ic" id="p-settings" title="Réglages"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  <span id="caps2"><div class="caps"><button class="cap" data-cap="min" title="Réduire"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><button class="cap" data-cap="max" title="Agrandir"><svg class="i-max" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1"/></svg><svg class="i-res" viewBox="0 0 24 24"><rect x="6" y="9" width="9" height="9" rx="1"/><path d="M9 9V6.5a.5.5 0 0 1 .5-.5H17a1 1 0 0 1 1 1v7.5a.5.5 0 0 1-.5.5H15"/></svg></button><button class="cap close" data-cap="close" title="Fermer"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div></span>
 </div>
+<div id="find"><input id="fq" spellcheck="false" autocomplete="off" placeholder="Rechercher dans la page"><span id="fcount"></span>
+  <button class="ic" id="fprev" title="Résultat précédent (Maj+Entrée)"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+  <button class="ic" id="fnext" title="Résultat suivant (Entrée)"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+  <button id="fcase" title="Respecter les majuscules">Aa</button>
+  <button class="ic" id="fclose" title="Fermer (Échap)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div id="info"><span class="txt" id="info-txt"></span><button id="i-deny">Refuser</button><button id="i-always">Toujours sur ce site</button><button class="primary" id="i-allow">Autoriser</button></div>
 <script>
 'use strict';
@@ -111,8 +190,18 @@ const ICON = {
   snd: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>',
   mute: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M17 9l4 6M21 9l-4 6"/></svg>',
 };
+function ACC(c) { if (c) document.documentElement.style.setProperty('--accent', c); else document.documentElement.style.removeProperty('--accent'); }
 let S = null;
 let tabsHtml = '';
+// cette page est-elle la barre d'onglets sur le côté ?
+const SIDE = location.search.includes('side=1') || !!window.__RNG_SIDE;
+if (SIDE) document.body.classList.add('side');
+// raccourcis : « ctrl+shift+84 » → action
+let KEYMAP = {};
+function KEYS(t) { KEYMAP = t || {}; }
+const GC = { grey: '#5f6368', blue: '#1a73e8', red: '#d93025', yellow: '#e37400', green: '#188038', pink: '#d01884', purple: '#9334e6', cyan: '#007b83', orange: '#e8710a' };
+// nom de groupe en cours de saisie
+let RENAMING = 0;
 // onglet en cours de déplacement à la souris
 let DRAG = null;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -123,21 +212,72 @@ function render() {
   $('scans').classList.toggle('on', !!S.scans);
   $('scans').setAttribute('aria-pressed', String(!!S.scans));
   $('scans').title = S.scans ? 'Arrêter la traduction des scans' : 'Traduire les scans (manhwa, manga, manhua)';
-  let h = '';
-  for (const t of S.tabs) {
+  document.body.classList.toggle('vtabs', !!S.vertical && !SIDE);
+  document.body.classList.toggle('maxi', !!S.maximized);
+  for (const b of document.querySelectorAll('[data-cap="max"]')) b.title = S.maximized ? 'Niveau inférieur' : 'Agrandir';
+  const groups = new Map((S.groups || []).map((g) => [g.id, g]));
+  const tabHtml = (t) => {
     let fav;
     if (t.loading) fav = '<div class="spin"></div>';
     else if (t.private) fav = ICON.mask;
     else if (t.favicon) fav = `<img src="${esc(t.favicon)}" onerror="this.replaceWith(document.createRange().createContextualFragment(ICON.globe))">`;
     else fav = ICON.globe;
     const snd = t.audio || t.muted ? `<span class="snd" data-mute="${t.id}" title="${t.muted ? 'Réactiver le son' : 'Couper le son'}">${t.muted ? ICON.mute : ICON.snd}</span>` : '';
-    h += `<div class="tab${t.id === S.active ? ' active' : ''}${t.private ? ' private' : ''}${t.sleeping ? ' sleep' : ''}" data-id="${t.id}" title="${esc(t.title || t.url)}">`
+    const g = t.group != null && groups.get(t.group);
+    const cls = 'tab' + (t.id === S.active ? ' active' : '') + (t.private ? ' private' : '') + (t.sleeping ? ' sleep' : '') + (t.pinned ? ' pin' : '') + (g ? ' ingrp' : '') + (t.floating ? ' float' : '');
+    return `<div class="${cls}" data-id="${t.id}" title="${esc(t.title || t.url)}"${g ? ` style="--gc:${GC[g.color] || GC.grey}"` : ''}>`
       + `<span class="fav">${fav}</span><span class="ttl">${esc(t.title || t.url || 'Nouvel onglet')}</span>${snd}`
       + `<span class="x" data-close="${t.id}" title="Fermer (Ctrl+W)">${ICON.x}</span></div>`;
+  };
+  let h = '';
+  const pins = S.tabs.filter((t) => t.pinned);
+  if (pins.length) h += SIDE ? `<div class="pins">${pins.map(tabHtml).join('')}</div>` : pins.map(tabHtml).join('');
+  let lastG = null;
+  for (const t of S.tabs) {
+    if (t.pinned) continue;
+    const g = t.group != null && groups.get(t.group);
+    if (g && g.id !== lastG) {
+      const n = S.tabs.filter((x) => x.group === g.id).length;
+      const label = g.id === RENAMING ? `<input id="gname" maxlength="40" value="${esc(g.name)}" placeholder="Nom du groupe">` : esc(g.name) + (g.collapsed ? `<span class="n">${n}</span>` : '');
+      const dot = !g.name && g.id !== RENAMING && !(SIDE || g.collapsed);
+      h += `<div class="grp${dot ? ' dot' : ''}${g.collapsed ? ' closed' : ''}" data-g="${g.id}" style="--gc:${GC[g.color] || GC.grey}" title="${esc(g.name || 'Groupe')} : ${n} onglet${n > 1 ? 's' : ''}. Clic : ${g.collapsed ? 'déplier' : 'replier'} ; clic droit : options">${label || (SIDE || g.collapsed ? (g.collapsed ? '' : 'Groupe') : '')}</div>`;
+    }
+    lastG = g ? g.id : null;
+    if (g && g.collapsed) continue;
+    h += tabHtml(t);
   }
   h += `<button id="new" title="Nouvel onglet (Ctrl+T)">${ICON.plus}</button>`;
   // pendant un glisser, la rangée ne bouge pas sous la souris ; sinon on ne la refait que si elle a changé
-  if (!DRAG && h !== tabsHtml) { $('tabs').innerHTML = h; tabsHtml = h; }
+  if (!DRAG && h !== tabsHtml && !(RENAMING && document.activeElement && document.activeElement.id === 'gname')) {
+    $('tabs').innerHTML = h;
+    tabsHtml = h;
+    const gi = $('gname');
+    if (gi) bindRename(gi);
+  }
+  if (SIDE) return;
+  const zb = $('zoomb');
+  zb.style.display = S.zoom ? 'block' : 'none';
+  zb.textContent = S.zoom ? S.zoom + ' %' : '';
+  // suivre la série du chapitre affiché ; mode lecture
+  const fb = $('follow');
+  fb.style.display = S.chapter ? 'flex' : 'none';
+  if (S.chapter) {
+    fb.classList.toggle('on', !!S.chapter.followed);
+    fb.textContent = S.chapter.followed ? '✓ Série suivie' : '+ Suivre la série';
+    fb.title = S.chapter.followed ? 'Tu suis « ' + S.chapter.name + ' » : clique pour ne plus la suivre' : 'Suivre « ' + S.chapter.name + ' » : RustNgo te prévient des nouveaux chapitres';
+  }
+  const rb = $('readb');
+  rb.style.display = S.chapter || S.article ? 'flex' : 'none';
+  rb.classList.toggle('on', !!S.reader);
+  $('addr').style.paddingRight = ($('rt').offsetWidth + 12) + 'px';
+  const f = $('find');
+  f.classList.toggle('show', !!S.find);
+  if (S.find) {
+    const fq = $('fq');
+    const n = S.find.n, i = S.find.i;
+    $('fcount').textContent = !fq.value ? '' : n === 0 ? 'Aucun résultat' : i > 0 ? `${i} sur ${n}` : `${n} résultat${n > 1 ? 's' : ''}`;
+    fq.classList.toggle('none', !!fq.value && n === 0 && S.find.q === fq.value);
+  }
   const addr = $('addr');
   if (document.activeElement !== addr) addr.value = S.url;
   $('lock').innerHTML = S.sec >= 2 ? ICON.warn : S.url.startsWith('https://') ? ICON.lock : (S.url.startsWith('http://') ? ICON.warn : ICON.search);
@@ -151,7 +291,9 @@ function render() {
   $('nblock').textContent = S.adblock && !S.siteAllowed && S.blocked > 0 ? (S.blocked > 99 ? '99+' : S.blocked) : '';
   $('ndl').textContent = S.downloads > 0 ? S.downloads : '';
   $('nclaude').textContent = S.claudePending > 0 ? '!' : '';
-  for (const p of ['bookmarks', 'downloads', 'history', 'system', 'claude', 'settings']) $('p-' + p).classList.toggle('on', S.panel === p);
+  for (const p of ['library', 'bookmarks', 'downloads', 'history', 'system', 'claude', 'settings']) $('p-' + p).classList.toggle('on', S.panel === p);
+  $('nlib').textContent = S.unread > 0 ? (S.unread > 99 ? '99+' : S.unread) : '';
+  $('eco').style.display = S.eco ? 'grid' : 'none';
   $('star').classList.toggle('on', !!S.bookmarked);
   $('star').style.display = S.url.startsWith('http') ? '' : 'none';
   $('star').title = S.bookmarked ? 'Retirer des favoris (Ctrl+D)' : 'Ajouter aux favoris (Ctrl+D)';
@@ -169,6 +311,16 @@ function render() {
     $('i-deny').textContent = restart ? 'Plus tard' : quit ? 'Continuer les téléchargements' : sec || vols || maj || dl ? 'Fermer' : 'Refuser';
     $('i-always').textContent = sec ? 'Ne plus avertir pour ce site' : dl ? 'Afficher dans le dossier' : 'Toujours sur ce site';
     $('i-allow').textContent = sec ? 'Voir le détail' : vols ? 'Voir les vols' : maj ? 'Voir les nouveautés' : restart ? 'Redémarrer' : dl ? 'Ouvrir' : quit ? 'Quitter quand même' : 'Autoriser';
+    // avis aux boutons choisis par RustNgo
+    const L = S.info.labels;
+    if (L) {
+      info.classList.toggle('good', !!L.good);
+      $('i-allow').textContent = L.allow || 'OK';
+      $('i-allow').style.display = L.allow ? '' : 'none';
+      $('i-always').textContent = L.always || '';
+      $('i-always').style.display = L.always ? '' : 'none';
+      $('i-deny').textContent = L.deny || 'Fermer';
+    } else $('i-allow').style.display = '';
   }
 }
 
@@ -215,20 +367,71 @@ function hideSug() {
 }
 
 document.addEventListener('mousedown', (e) => {
+  // fenêtre : bord du haut, boutons, zone libre de la barre pour la déplacer (double clic : agrandir)
+  const rz = e.target.closest('[data-rsz]');
+  if (rz && e.button === 0) { e.preventDefault(); send({ t: 'winResize', dir: rz.dataset.rsz }); return; }
+  const cap = e.target.closest('[data-cap]');
+  if (cap) { e.preventDefault(); return; }
+  if (!SIDE && e.button === 0 && ['tabs', 'top', 'bar', 'sep', 'caps2'].includes(e.target.id)) {
+    e.preventDefault();
+    send({ t: e.detail >= 2 ? 'winMax' : 'winDrag' });
+    return;
+  }
   const x = e.target.closest('[data-close]');
   const m = e.target.closest('[data-mute]');
   const t = e.target.closest('.tab');
+  const g = e.target.closest('.grp');
+  if (e.target.id === 'gname') return;
   if (e.button === 1 && t) { e.preventDefault(); send({ t: 'close', id: +t.dataset.id }); return; }
   if (e.button !== 0) return;
   if (x) { send({ t: 'close', id: +x.dataset.close }); return; }
   if (m) { send({ t: 'mute', id: +m.dataset.mute }); return; }
+  if (g) { send({ t: 'groupToggle', g: +g.dataset.g }); return; }
   if (t) {
-    send({ t: 'activate', id: +t.dataset.id });
-    DRAG = { el: t, id: +t.dataset.id, x0: e.clientX, on: false };
+    send({ t: 'activate', id: +t.dataset.id, hold: true, side: SIDE });
+    DRAG = { el: t, id: +t.dataset.id, x0: SIDE ? e.clientY : e.clientX, on: false };
     return;
   }
   if (e.target.closest('#new')) send({ t: 'action', a: 'newTab' });
 });
+// clic droit : menu de l'onglet ou du groupe
+document.addEventListener('contextmenu', (e) => {
+  const t = e.target.closest('.tab');
+  const g = e.target.closest('.grp');
+  if (t) send({ t: 'tabMenu', id: +t.dataset.id, x: e.clientX, y: e.clientY, side: SIDE });
+  else if (g && e.target.id !== 'gname') send({ t: 'groupMenu', g: +g.dataset.g, x: e.clientX, y: e.clientY, side: SIDE });
+});
+// nom d'un groupe : champ dans son étiquette, Entrée pour valider, Échap pour annuler
+function RENAME(g) {
+  RENAMING = g;
+  tabsHtml = '';
+  if (S) render();
+}
+function bindRename(inp) {
+  inp.focus();
+  inp.select();
+  let done = false;
+  const end = (ok) => {
+    if (done) return;
+    done = true;
+    const g = RENAMING;
+    RENAMING = 0;
+    tabsHtml = '';
+    if (ok) {
+      send({ t: 'groupName', g, name: inp.value });
+      // le nouveau nom s'affiche tout de suite
+      const gr = S && (S.groups || []).find((x) => x.id === g);
+      if (gr) gr.name = inp.value.trim();
+    }
+    if (S) render();
+  };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') end(true);
+    else if (e.key === 'Escape') end(false);
+  });
+  inp.addEventListener('blur', () => end(true));
+}
 
 // Déplacer un onglet : on le prend, on le glisse, les autres s'écartent, on le lâche à sa nouvelle place.
 function dragStart() {
@@ -241,35 +444,41 @@ function dragStart() {
   DRAG.el.classList.add('dragging');
   for (const x of tabs) if (x !== DRAG.el) x.classList.add('slide');
 }
+// sens de la rangée : de gauche à droite en haut, de haut en bas sur le côté
+const AX = SIDE ? { a: 'top', b: 'bottom', s: 'height', tr: 'translateY' } : { a: 'left', b: 'right', s: 'width', tr: 'translateX' };
 function dragMove(x) {
   const r = DRAG.rects, f = DRAG.from;
   // l'onglet reste dans la rangée
-  const dx = Math.max(r[0].left - r[f].left, Math.min(r[r.length - 1].right - r[f].right, x - DRAG.x0));
-  DRAG.el.style.transform = `translateX(${dx}px)`;
-  const mid = r[f].left + r[f].width / 2 + dx;
+  const dx = Math.max(r[0][AX.a] - r[f][AX.a], Math.min(r[r.length - 1][AX.b] - r[f][AX.b], x - DRAG.x0));
+  DRAG.el.style.transform = `${AX.tr}(${dx}px)`;
+  const mid = r[f][AX.a] + r[f][AX.s] / 2 + dx;
   let to = f;
-  while (to > 0 && mid < r[to - 1].left + r[to - 1].width / 2) to--;
-  while (to < r.length - 1 && mid > r[to + 1].left + r[to + 1].width / 2) to++;
+  // « ou égal » : tiré jusqu'au bout de la rangée, l'onglet prend bien la première ou la dernière place
+  while (to > 0 && mid <= r[to - 1][AX.a] + r[to - 1][AX.s] / 2) to--;
+  while (to < r.length - 1 && mid >= r[to + 1][AX.a] + r[to + 1][AX.s] / 2) to++;
   DRAG.to = to;
-  const w = r[f].width + 2;
+  const w = r[f][AX.s] + 2;
   DRAG.tabs.forEach((el, i) => {
     if (i === f) return;
     const shift = f < to && i > f && i <= to ? -w : f > to && i < f && i >= to ? w : 0;
-    el.style.transform = shift ? `translateX(${shift}px)` : '';
+    el.style.transform = shift ? `${AX.tr}(${shift}px)` : '';
   });
 }
 function dragEnd(drop) {
   const d = DRAG;
   DRAG = null;
+  // la page reprend le clavier une fois l'onglet lâché
+  if (d) send({ t: 'action', a: 'focusPage' });
   // simple clic : on applique l'état reçu entre-temps (onglet actif)
   if (!d || !d.on) { if (S) render(); return; }
   for (const el of d.tabs) { el.style.transform = ''; el.classList.remove('slide', 'dragging'); }
   if (drop && d.to !== d.from) {
     // place l'onglet tout de suite, sans attendre la réponse : pas de saut visuel
-    const ref = d.to > d.from ? d.tabs[d.to].nextSibling : d.tabs[d.to];
-    $('tabs').insertBefore(d.el, ref);
+    const target = d.tabs[d.to];
+    const ref = d.to > d.from ? target.nextSibling : target;
+    target.parentNode.insertBefore(d.el, ref);
     tabsHtml = '';
-    send({ t: 'moveTab', id: d.id, to: d.to });
+    send({ t: 'moveTab', id: d.id, target: +target.dataset.id, after: d.to > d.from });
   } else {
     tabsHtml = '';
     if (S) render();
@@ -278,24 +487,50 @@ function dragEnd(drop) {
 document.addEventListener('mousemove', (e) => {
   if (!DRAG) return;
   if (!(e.buttons & 1)) { dragEnd(true); return; }
+  const pos = SIDE ? e.clientY : e.clientX;
   if (!DRAG.on) {
-    if (Math.abs(e.clientX - DRAG.x0) < 6) return;
+    if (Math.abs(pos - DRAG.x0) < 6) return;
     dragStart();
   }
-  dragMove(e.clientX);
+  dragMove(pos);
 });
 document.addEventListener('mouseup', () => { if (DRAG) dragEnd(true); });
-window.addEventListener('blur', () => { if (DRAG) dragEnd(false); });
+// pas d'annulation quand la barre perd le clavier : le clic sur un onglet le donne un instant à la page ;
+// le glisser se termine au relâchement du bouton (vu au mouvement suivant si la fenêtre a été quittée)
+for (const b of document.querySelectorAll('[data-cap]')) b.onclick = () => send({ t: { min: 'winMin', max: 'winMax', close: 'winClose' }[b.dataset.cap] });
 $('back').onclick = () => send({ t: 'back' });
 $('fwd').onclick = () => send({ t: 'forward' });
 $('reload').onclick = () => send({ t: S && S.loading ? 'stop' : 'reload' });
 $('home').onclick = () => send({ t: 'home' });
 $('priv').onclick = () => send({ t: 'action', a: 'togglePrivate' });
 $('shield').onclick = () => send({ t: 'panel', name: 'shield' });
-for (const p of ['bookmarks', 'downloads', 'history', 'system', 'claude', 'settings']) $('p-' + p).onclick = () => send({ t: 'panel', name: p });
+for (const p of ['library', 'bookmarks', 'downloads', 'history', 'system', 'claude', 'settings']) $('p-' + p).onclick = () => send({ t: 'panel', name: p });
+$('follow').onclick = () => send({ t: 'action', a: 'follow' });
+$('eco').onclick = () => send({ t: 'panel', name: 'settings' });
+$('readb').onclick = () => send({ t: 'action', a: 'reader' });
 $('vols').onclick = () => send({ t: 'action', a: 'vols' });
 $('scans').onclick = () => send({ t: 'action', a: 'scans' });
 $('star').onclick = () => send({ t: 'star' });
+$('zoomb').onclick = () => send({ t: 'action', a: 'zoomReset' });
+// recherche dans la page
+let findT = 0, fcase = false;
+const fq = $('fq');
+const findSend = (dir) => send({ t: 'find', q: fq.value, dir, case: fcase });
+fq.addEventListener('input', () => { clearTimeout(findT); findT = setTimeout(() => findSend(0), 120); });
+fq.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); clearTimeout(findT); findSend(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); send({ t: 'findClose' }); }
+});
+$('fnext').onclick = () => findSend(1);
+$('fprev').onclick = () => findSend(-1);
+$('fcase').onclick = () => { fcase = !fcase; $('fcase').classList.toggle('on', fcase); findSend(0); };
+$('fclose').onclick = () => send({ t: 'findClose' });
+function FINDFOCUS() {
+  $('find').classList.add('show');
+  fq.focus();
+  fq.select();
+  if (fq.value) findSend(0);
+}
 $('i-allow').onclick = () => send({ t: 'info', answer: 'allow' });
 $('lock').onclick = () => { if ($('lock').className) send({ t: 'panel', name: 'shield' }); };
 $('i-always').onclick = () => send({ t: 'info', answer: 'always' });
@@ -314,7 +549,7 @@ addr.addEventListener('keydown', (e) => {
     const n = SG.items.length;
     SG.sel = (SG.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
     const it = SG.items[SG.sel];
-    addr.value = SG.sel === 0 && (it.kind === 'go' || it.kind === 'search') ? SG.v0 : it.kind === 'cmd' || it.kind === 'search' ? it.title : it.url || it.title;
+    addr.value = SG.sel === 0 && (it.kind === 'go' || it.kind === 'search' || it.kind === 'kw') ? SG.v0 : it.kind === 'cmd' || it.kind === 'search' ? it.title : it.kind === 'kw' ? SG.v0 : it.url || it.title;
     send({ t: 'suggSel', i: SG.sel });
   } else if (e.key === 'Enter') {
     const it = SG && SG.items[SG.sel];
@@ -335,32 +570,18 @@ addr.addEventListener('blur', () => setTimeout(() => { if (document.activeElemen
 
 document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
-  let a = null;
   if (DRAG && k === 'escape') { e.preventDefault(); dragEnd(false); return; }
-  if (e.ctrlKey && e.shiftKey && !e.altKey && k === 'a') { e.preventDefault(); TABSEARCH(); return; }
-  if (e.ctrlKey && !e.altKey) {
-    if (k === 't') a = 'newTab';
-    else if (k === 'n' && e.shiftKey) a = 'togglePrivate';
-    else if (k === 'n') a = 'newTab';
-    else if (k === 'w') a = 'closeTab';
-    else if (k === 'l') { FOCUS(); e.preventDefault(); return; }
-    else if (k === 'h') a = 'history';
-    else if (k === 'd') a = 'star';
-    else if (k === 'o' && e.shiftKey) a = 'bookmarks';
-    else if (k === 'j') a = 'downloads';
-    else if (k === 'tab') a = e.shiftKey ? 'prevTab' : 'nextTab';
-    else if (k === 'pageup' && e.shiftKey) a = 'moveTabLeft';
-    else if (k === 'pagedown' && e.shiftKey) a = 'moveTabRight';
-    else if (k === 'pageup') a = 'prevTab';
-    else if (k === 'pagedown') a = 'nextTab';
-    else if (k === 't' && e.shiftKey) a = 'reopenTab';
-    else if (k === 'r') a = 'reload';
-    else if (/^[1-9]$/.test(k)) a = 'tab' + k;
-  } else if (k === 'f5') a = 'reload';
-  else if (k === 'f6') { FOCUS(); e.preventDefault(); return; }
-  else if (k === 'escape' && document.activeElement !== addr) a = 'escape';
-  if (e.ctrlKey && e.shiftKey && k === 't') a = 'reopenTab';
-  if (a) { e.preventDefault(); send({ t: 'action', a }); }
+  if (['control', 'shift', 'alt'].includes(k)) return;
+  const combo = (e.ctrlKey ? 'ctrl+' : '') + (e.shiftKey ? 'shift+' : '') + (e.altKey ? 'alt+' : '') + e.keyCode;
+  const a = KEYMAP[combo];
+  if (a) {
+    e.preventDefault();
+    if (a === 'focusAddress' && !SIDE) FOCUS();
+    else if (a === 'tabSearch' && !SIDE) TABSEARCH();
+    else send({ t: 'action', a });
+    return;
+  }
+  if (k === 'escape' && document.activeElement !== addr) { e.preventDefault(); send({ t: 'action', a: 'escape' }); }
 });
 document.addEventListener('contextmenu', (e) => { if (e.target !== addr) e.preventDefault(); });
 send({ t: 'ready' });

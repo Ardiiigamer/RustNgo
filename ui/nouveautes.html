@@ -53,6 +53,57 @@ footer{margin:10px 0 0 58px;color:var(--muted);font-size:12.5px}
 const CURRENT = '__VERSION__';
 // sujets : scans (traduction des scans), trad (sous-titres, pages, traducteur), pubs (bloqueur, pop-ups), vols, secu, nav (navigateur, confort)
 const V = [
+  { v: '0.3.7', d: '9 décembre 2026', t: 'Choisir sa version', s: ['nav'], i: [
+    'Réglages > Système > « Voir les versions disponibles » : la liste des versions publiées sur GitHub, avec leur date et un résumé. Tu peux passer à une plus récente ou revenir à une plus ancienne si une nouveauté ne te plaît pas.',
+    'Chaque version est vérifiée avant d\'installation (empreinte publiée sur GitHub), puis RustNgo propose de redémarrer : tes onglets sont rouverts.',
+    'Après un retour à une version plus ancienne, les mises à jour automatiques se mettent en pause pour qu\'elle ne soit pas remplacée. « Revenir aux mises à jour automatiques » les relance.',
+  ] },
+  { v: '0.3.6', d: '9 décembre 2026', t: 'Déplacer les onglets à la souris', s: ['nav'], i: [
+    'Glisser un onglet pour changer sa place marche vraiment : le clic donnait aussitôt le clavier à la page, et la barre d\'onglets croyait que le bouton de la souris était relâché. La page reprend le clavier quand tu lâches l\'onglet.',
+  ] },
+  { v: '0.3.5', d: '9 décembre 2026', t: 'Corrections', s: ['nav'], i: [
+    'Vidéo flottante, gestes de souris, « Suivre la série » et capture d\'une zone ne marchaient pas quand le mode sombre des sites était actif : l\'aide de RustNgo dans les pages s\'arrêtait avant même que la page existe. Corrigé.',
+    'YouTube : l\'avis « Passage sponsorisé passé » s\'affiche bien (YouTube refusait la façon dont il était construit).',
+    '« Redémarrer » après une mise à jour lançait la nouvelle version plusieurs fois au lieu d\'une. Corrigé.',
+  ] },
+  { v: '0.3.4', d: '9 décembre 2026', t: 'Plus de barre de titre Windows', s: ['nav'], i: [
+    'Comme dans Chrome : la barre blanche de Windows en haut a disparu, les onglets montent tout en haut et les boutons Réduire, Agrandir et Fermer sont au bout de la rangée d\'onglets. Plus de place pour les pages, et la barre suit le thème clair ou sombre.',
+    'Pour déplacer la fenêtre, attrape la zone libre à droite des onglets ; double-clic pour l\'agrandir ou la remettre à sa taille. Les bords redimensionnent la fenêtre comme avant, et la glisser contre un bord de l\'écran la range toujours sur une moitié.',
+    'Onglets sur le côté : les trois boutons sont au bout de la barre d\'adresse.',
+  ] },
+  { v: '0.3.3', d: '9 décembre 2026', t: 'Sauvegarde, mises à jour automatiques, mode économie et thème', s: ['nav', 'secu'], i: [
+    'Sauvegarde complète (Réglages > Système) : un fichier dans Téléchargements avec tes réglages, favoris, séries suivies, lectures en cours, onglets et, si tu veux, l\'historique. « Restaurer une sauvegarde… » le relit, sur ce PC ou un autre, sans rien effacer de ce qui y est déjà. Les clés secrètes n\'y sont jamais.',
+    'Mises à jour automatiques : RustNgo regarde de temps en temps si une nouvelle version est publiée sur la page GitHub du projet, la télécharge, vérifie son empreinte, puis te propose de redémarrer. « Vérifier les mises à jour » le fait tout de suite.',
+    'Mode économie (Réglages > Système : sur batterie seulement, toujours ou jamais) : les onglets en arrière-plan sont mis en veille au bout d\'une minute et libérés au bout de dix, les vidéos prennent un format léger et les pages ne sont plus préparées à l\'avance. Une feuille verte dans la barre le signale.',
+    'Thème personnalisable (Réglages > Apparence) : couleur de l\'interface au choix, et fond de la page Nouvel onglet (dégradés proposés, ou une image de ton PC).',
+  ] },
+  { v: '0.3.2', d: '9 décembre 2026', t: 'Vidéo flottante, mode sombre, capture et lecture', s: ['nav'], i: [
+    'Vidéo flottante (Alt+P, ou clic droit sur l\'onglet) : la vidéo passe dans une petite fenêtre toujours au premier plan, que tu peux déplacer et agrandir, pendant que tu navigues ailleurs. Fermer la petite fenêtre (ou cliquer sur l\'onglet ⧉) remet la vidéo dans son onglet, sans l\'arrêter. Marche aussi avec les lecteurs intégrés des sites de streaming.',
+    'Mode sombre des sites (Réglages > Apparence : non, comme Windows, toujours) : les sites qui ont un thème sombre le prennent, les autres sont assombris en gardant les couleurs des images et des vidéos. Site par site : panneau du bouclier ou Alt+Maj+D.',
+    'Capture de page (Ctrl+Maj+S, ou clic droit sur l\'onglet > Capturer) : toute la page, la partie visible ou une zone tracée à la souris. L\'image est enregistrée dans Téléchargements ; l\'avis propose de l\'ouvrir ou de la copier pour la coller ailleurs.',
+    'Mode lecture des articles (F9 ou le bouton livre) : seulement le texte et les images de l\'article, sans pubs ni menus. Taille du texte, police, thème clair, sépia ou sombre et largeur réglables, gardés pour la fois suivante.',
+    'Lecture à voix haute (Ctrl+Maj+U, ou « Écouter » dans le mode lecture) avec la voix de Windows : le paragraphe lu est surligné, pause et reprise. Sur n\'importe quelle page, un passage sélectionné est lu à voix haute.',
+    'YouTube : les passages sponsorisés et les rappels « abonne-toi » signalés par la communauté SponsorBlock sont passés tout seuls, avec un bouton « Revenir ». Seule une empreinte partielle de la vidéo est envoyée, pas la vidéo regardée.',
+  ] },
+  { v: '0.3.1', d: '9 décembre 2026', t: 'Bibliothèque de scans et mode lecture', s: ['scans'], i: [
+    'Sur la page d\'un chapitre, « + Suivre la série » dans la barre d\'adresse : la série entre dans ta bibliothèque (bouton à côté des favoris, Ctrl+Maj+B).',
+    'RustNgo vérifie toutes les 6 heures, discrètement, si de nouveaux chapitres sont sortis, et te prévient : « Nouveau chapitre de … : chapitre 47 », avec « Lire » pour l\'ouvrir directement.',
+    'La bibliothèque montre pour chaque série le dernier chapitre lu, le dernier paru, le nombre de nouveaux, et « Lire la suite » ouvre le premier chapitre pas encore lu. Le nombre de chapitres non lus s\'affiche aussi sur son bouton.',
+    'Mode lecture (F9 ou le bouton livre dans la barre d\'adresse) : plein écran, seulement les pages du chapitre, centrées sur fond sombre, sans pubs ni menus. ← et → passent au chapitre précédent ou suivant, Échap quitte. Le mode reste actif d\'un chapitre à l\'autre et la traduction des bulles continue de s\'afficher.',
+    'La reprise de lecture marche maintenant sur tous les chapitres, même sans la traduction des scans. Sur la page Nouvel onglet, une série suivie avec des chapitres parus affiche « 2 nouveaux » et mène directement au suivant.',
+  ] },
+  { v: '0.3.0', d: '9 décembre 2026', t: 'Onglets et confort', s: ['nav'], i: [
+    'Clic droit sur un onglet : nouvel onglet à droite, actualiser, dupliquer, épingler, couper le son, copier l\'adresse, ajouter aux favoris, ouvrir en privé, fermer les autres ou ceux de droite, rouvrir l\'onglet fermé.',
+    'Onglets épinglés : réduits à leur icône, toujours à gauche, gardés d\'une session à l\'autre.',
+    'Groupes d\'onglets, comme dans Chrome : un nom, une couleur, un clic sur l\'étiquette pour replier ou déplier le groupe, clic droit pour le renommer, changer sa couleur, le dégrouper ou le fermer. Glisser un onglet entre deux onglets d\'un groupe l\'y fait entrer.',
+    'Onglets sur le côté (Réglages > Onglets et navigation) : la barre d\'adresse reste en haut, les onglets passent dans une colonne à gauche.',
+    'Rechercher dans la page (Ctrl+F) : une barre sous la barre d\'adresse, avec le nombre de résultats, suivant et précédent (Entrée, Maj+Entrée) et le respect des majuscules.',
+    'Le zoom (Ctrl+molette, Ctrl+plus ou moins) est retenu pour chaque site ; un bouton « 125 % » dans la barre d\'adresse le remet à 100 %.',
+    'Gestes de souris : clic droit maintenu et glisser. ← retour, → avancer, ↓ nouvel onglet, ↓→ fermer l\'onglet, ↑↓ actualiser, ↑ haut de la page, ↓↑ bas de la page. Un simple clic droit ouvre toujours le menu.',
+    'Mots-clés de recherche : « yt chat » cherche sur YouTube, « w Mâcon » sur Wikipédia, « m » sur Google Maps, « a » sur Amazon, « lbc » sur Leboncoin… Liste modifiable dans les réglages.',
+    'Raccourcis clavier modifiables dans les réglages : « + » puis les touches voulues.',
+    'Recherche dans l\'historique par le texte des pages : un mot lu sur une page suffit pour la retrouver, dans le panneau Historique et dans la barre d\'adresse. Le texte reste sur le PC, et n\'est jamais gardé en navigation privée, sur les messageries, banques, sites administratifs ni pages de connexion.',
+  ] },
   { v: '0.2.24', d: '9 décembre 2026', t: 'Processus WebView2 rangés sous RustNgo', s: ['nav'], i: [
     'Dans le Gestionnaire des tâches de Windows, les processus WebView2 de RustNgo restent groupés sous « RustNgo », avec le nom de chaque page (« WebView2 : YouTube »…). Après un redémarrage, ils apparaissaient parfois seuls dans les processus en arrière-plan sous le nom « Microsoft Edge WebView2 », sans qu\'on sache qu\'ils venaient de RustNgo : la nouvelle fenêtre se raccrochait à ceux de l\'ancienne, encore en train de se fermer.',
   ] },

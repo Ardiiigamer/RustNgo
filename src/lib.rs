@@ -1,13 +1,18 @@
 //! Parties de RustNgo indépendantes de Windows (testables sur n'importe quelle plateforme).
 
+pub mod backup;
 pub mod cleaner;
 pub mod filters;
 pub mod flights;
+pub mod fulltext;
 pub mod import;
+pub mod library;
 pub mod mcp;
 pub mod players;
 pub mod scans;
 pub mod security;
+pub mod sponsor;
 pub mod store;
 pub mod translate;
+pub mod update;
 pub mod util;

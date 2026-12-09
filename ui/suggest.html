@@ -24,11 +24,14 @@ b{font-weight:600}
 <body>
 <div id="list"></div>
 <script>
+function ACC(c) { if (c) document.documentElement.style.setProperty('--accent', c); else document.documentElement.style.removeProperty('--accent'); }
+
 'use strict';
 const send = (m) => window.ipc.postMessage(JSON.stringify(m));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const IC = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  kw: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   go: '<path d="M5 12h13M13 6l6 6-6 6"/>',
   tab: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17"/>',
   fav: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z"/>',
@@ -48,6 +51,7 @@ function R(q, items, sel) {
   Q = q || '';
   document.getElementById('list').innerHTML = items.map((it, i) => {
     const title = it.kind === 'search' ? `${mark(it.title)} <span class="u">— Rechercher</span>`
+      : it.kind === 'kw' ? `${esc(it.title)} <span class="u">— Rechercher sur ${esc(it.act || '')}</span>`
       : it.kind === 'go' ? `${mark(it.title)} <span class="u">— Ouvrir l’adresse</span>`
       : `<span class="t">${mark(it.title || it.url)}</span>${it.url && it.kind !== 'go' ? `<span class="u">${mark(it.url.replace(/^https?:\/\/(www\.)?/, ''))}</span>` : ''}`;
     return `<div class="row${i === sel ? ' sel' : ''}" data-i="${i}"><span class="ic"><svg viewBox="0 0 24 24">${IC[it.kind] || IC.go}</svg></span>`

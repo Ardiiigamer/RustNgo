@@ -2073,6 +2073,20 @@ pub fn typo(s: &str) -> String {
     out.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// Encode en base64 (pour une image glissée dans une page).
+pub fn b64_encode(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
 /// Décode une image envoyée par la page (base64, avec ou sans préfixe « data:…;base64, »).
 pub fn b64(s: &str) -> Option<Vec<u8>> {
     let s = s.split_once("base64,").map(|(_, d)| d).unwrap_or(s);
@@ -2522,5 +2536,16 @@ mod tests {
     #[test]
     fn typographie() {
         assert_eq!(typo("Quoi?! \"Non\"... Attends : là"), "Quoi\u{202F}?! «\u{00A0}Non\u{00A0}»… Attends\u{00A0}: là");
+    }
+}
+
+#[cfg(test)]
+mod b64_tests {
+    #[test]
+    fn aller_retour_base64() {
+        for s in [&b"a"[..], b"ab", b"abc", b"RustNgo \xff\x00\x10"] {
+            assert_eq!(super::b64(&super::b64_encode(s)).unwrap(), s);
+        }
+        assert_eq!(super::b64_encode(b"Man"), "TWFu");
     }
 }
