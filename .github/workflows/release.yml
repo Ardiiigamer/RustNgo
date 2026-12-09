@@ -13,6 +13,10 @@ on:
 permissions:
   contents: write
 
+# une version créée sur la page « Releases » déclenche aussi l'envoi de son étiquette : les deux passent l'une après l'autre
+concurrency:
+  group: publication-${{ github.ref_name }}
+
 jobs:
   windows:
     runs-on: ubuntu-latest
