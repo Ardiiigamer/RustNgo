@@ -1,4 +1,8 @@
-# RustNgo
+<p align="center">
+  <img src="docs/icon-256.png" width="128" height="128" alt="Icône de RustNgo : deux chevrons blancs sur un carré arrondi bleu-violet">
+</p>
+
+<h1 align="center">RustNgo</h1>
 
 **Le navigateur léger qui fait le ménage.** RustNgo est un navigateur gratuit et open source pour Windows, écrit en Rust. Il bloque les pubs et les pisteurs, traduit les scans (manhwa, manga, manhua) et les sous-titres en français, passe un onglet en navigation privée d'un raccourci, nettoie le PC et prévient quand un site montre des signes de faille.
 
