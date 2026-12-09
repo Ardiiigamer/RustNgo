@@ -22,6 +22,9 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .tab .x:hover{background:rgba(127,127,127,.25);opacity:1}
 .tab .x svg{width:12px;height:12px}
 .tab.sleep .ttl{font-style:italic;opacity:.65}
+.tab.slide{transition:transform .15s ease}
+.tab.dragging{z-index:2;transition:none;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+@media (prefers-reduced-motion: reduce){.tab.slide{transition:none}}
 .tab .snd{width:16px;height:16px;flex:none;border-radius:4px;display:grid;place-items:center}
 .tab .snd:hover{background:rgba(127,127,127,.25)}
 .tab .snd svg{width:14px;height:14px}
@@ -109,6 +112,9 @@ const ICON = {
   mute: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M17 9l4 6M21 9l-4 6"/></svg>',
 };
 let S = null;
+let tabsHtml = '';
+// onglet en cours de déplacement à la souris
+let DRAG = null;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function U(state) { S = state; try { render(); } catch (e) { try { window.ipc.postMessage(JSON.stringify({ t: 'jsError', m: 'render: ' + e.message })); } catch (x) {} } }
@@ -130,7 +136,8 @@ function render() {
       + `<span class="x" data-close="${t.id}" title="Fermer (Ctrl+W)">${ICON.x}</span></div>`;
   }
   h += `<button id="new" title="Nouvel onglet (Ctrl+T)">${ICON.plus}</button>`;
-  $('tabs').innerHTML = h;
+  // pendant un glisser, la rangée ne bouge pas sous la souris ; sinon on ne la refait que si elle a changé
+  if (!DRAG && h !== tabsHtml) { $('tabs').innerHTML = h; tabsHtml = h; }
   const addr = $('addr');
   if (document.activeElement !== addr) addr.value = S.url;
   $('lock').innerHTML = S.sec >= 2 ? ICON.warn : S.url.startsWith('https://') ? ICON.lock : (S.url.startsWith('http://') ? ICON.warn : ICON.search);
@@ -153,14 +160,15 @@ function render() {
   const info = $('info');
   info.classList.toggle('show', !!S.info);
   if (S.info) {
-    const sec = S.info.kind === 'sec', vols = S.info.kind === 'vols', maj = S.info.kind === 'maj', restart = S.info.kind === 'restart';
-    info.classList.toggle('danger', sec);
-    info.classList.toggle('good', vols || maj || restart);
+    const k = S.info.kind;
+    const sec = k === 'sec', vols = k === 'vols', maj = k === 'maj', restart = k === 'restart', dl = k === 'dl', quit = k === 'quit';
+    info.classList.toggle('danger', sec || quit);
+    info.classList.toggle('good', vols || maj || restart || dl);
     $('info-txt').textContent = S.info.text;
     $('i-always').style.display = S.info.site ? '' : 'none';
-    $('i-deny').textContent = restart ? 'Plus tard' : sec || vols || maj ? 'Fermer' : 'Refuser';
-    $('i-always').textContent = sec ? 'Ne plus avertir pour ce site' : 'Toujours sur ce site';
-    $('i-allow').textContent = sec ? 'Voir le détail' : vols ? 'Voir les vols' : maj ? 'Voir les nouveautés' : restart ? 'Redémarrer' : 'Autoriser';
+    $('i-deny').textContent = restart ? 'Plus tard' : quit ? 'Continuer les téléchargements' : sec || vols || maj || dl ? 'Fermer' : 'Refuser';
+    $('i-always').textContent = sec ? 'Ne plus avertir pour ce site' : dl ? 'Afficher dans le dossier' : 'Toujours sur ce site';
+    $('i-allow').textContent = sec ? 'Voir le détail' : vols ? 'Voir les vols' : maj ? 'Voir les nouveautés' : restart ? 'Redémarrer' : dl ? 'Ouvrir' : quit ? 'Quitter quand même' : 'Autoriser';
   }
 }
 
@@ -214,9 +222,70 @@ document.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
   if (x) { send({ t: 'close', id: +x.dataset.close }); return; }
   if (m) { send({ t: 'mute', id: +m.dataset.mute }); return; }
-  if (t) { send({ t: 'activate', id: +t.dataset.id }); return; }
+  if (t) {
+    send({ t: 'activate', id: +t.dataset.id });
+    DRAG = { el: t, id: +t.dataset.id, x0: e.clientX, on: false };
+    return;
+  }
   if (e.target.closest('#new')) send({ t: 'action', a: 'newTab' });
 });
+
+// Déplacer un onglet : on le prend, on le glisse, les autres s'écartent, on le lâche à sa nouvelle place.
+function dragStart() {
+  const tabs = [...$('tabs').querySelectorAll('.tab')];
+  DRAG.tabs = tabs;
+  DRAG.from = tabs.indexOf(DRAG.el);
+  DRAG.rects = tabs.map((x) => x.getBoundingClientRect());
+  DRAG.to = DRAG.from;
+  DRAG.on = true;
+  DRAG.el.classList.add('dragging');
+  for (const x of tabs) if (x !== DRAG.el) x.classList.add('slide');
+}
+function dragMove(x) {
+  const r = DRAG.rects, f = DRAG.from;
+  // l'onglet reste dans la rangée
+  const dx = Math.max(r[0].left - r[f].left, Math.min(r[r.length - 1].right - r[f].right, x - DRAG.x0));
+  DRAG.el.style.transform = `translateX(${dx}px)`;
+  const mid = r[f].left + r[f].width / 2 + dx;
+  let to = f;
+  while (to > 0 && mid < r[to - 1].left + r[to - 1].width / 2) to--;
+  while (to < r.length - 1 && mid > r[to + 1].left + r[to + 1].width / 2) to++;
+  DRAG.to = to;
+  const w = r[f].width + 2;
+  DRAG.tabs.forEach((el, i) => {
+    if (i === f) return;
+    const shift = f < to && i > f && i <= to ? -w : f > to && i < f && i >= to ? w : 0;
+    el.style.transform = shift ? `translateX(${shift}px)` : '';
+  });
+}
+function dragEnd(drop) {
+  const d = DRAG;
+  DRAG = null;
+  // simple clic : on applique l'état reçu entre-temps (onglet actif)
+  if (!d || !d.on) { if (S) render(); return; }
+  for (const el of d.tabs) { el.style.transform = ''; el.classList.remove('slide', 'dragging'); }
+  if (drop && d.to !== d.from) {
+    // place l'onglet tout de suite, sans attendre la réponse : pas de saut visuel
+    const ref = d.to > d.from ? d.tabs[d.to].nextSibling : d.tabs[d.to];
+    $('tabs').insertBefore(d.el, ref);
+    tabsHtml = '';
+    send({ t: 'moveTab', id: d.id, to: d.to });
+  } else {
+    tabsHtml = '';
+    if (S) render();
+  }
+}
+document.addEventListener('mousemove', (e) => {
+  if (!DRAG) return;
+  if (!(e.buttons & 1)) { dragEnd(true); return; }
+  if (!DRAG.on) {
+    if (Math.abs(e.clientX - DRAG.x0) < 6) return;
+    dragStart();
+  }
+  dragMove(e.clientX);
+});
+document.addEventListener('mouseup', () => { if (DRAG) dragEnd(true); });
+window.addEventListener('blur', () => { if (DRAG) dragEnd(false); });
 $('back').onclick = () => send({ t: 'back' });
 $('fwd').onclick = () => send({ t: 'forward' });
 $('reload').onclick = () => send({ t: S && S.loading ? 'stop' : 'reload' });
@@ -267,6 +336,7 @@ addr.addEventListener('blur', () => setTimeout(() => { if (document.activeElemen
 document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   let a = null;
+  if (DRAG && k === 'escape') { e.preventDefault(); dragEnd(false); return; }
   if (e.ctrlKey && e.shiftKey && !e.altKey && k === 'a') { e.preventDefault(); TABSEARCH(); return; }
   if (e.ctrlKey && !e.altKey) {
     if (k === 't') a = 'newTab';
@@ -279,6 +349,10 @@ document.addEventListener('keydown', (e) => {
     else if (k === 'o' && e.shiftKey) a = 'bookmarks';
     else if (k === 'j') a = 'downloads';
     else if (k === 'tab') a = e.shiftKey ? 'prevTab' : 'nextTab';
+    else if (k === 'pageup' && e.shiftKey) a = 'moveTabLeft';
+    else if (k === 'pagedown' && e.shiftKey) a = 'moveTabRight';
+    else if (k === 'pageup') a = 'prevTab';
+    else if (k === 'pagedown') a = 'nextTab';
     else if (k === 't' && e.shiftKey) a = 'reopenTab';
     else if (k === 'r') a = 'reload';
     else if (/^[1-9]$/.test(k)) a = 'tab' + k;

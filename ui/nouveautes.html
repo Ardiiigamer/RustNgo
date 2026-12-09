@@ -53,6 +53,13 @@ footer{margin:10px 0 0 58px;color:var(--muted);font-size:12.5px}
 const CURRENT = '__VERSION__';
 // sujets : scans (traduction des scans), trad (sous-titres, pages, traducteur), pubs (bloqueur, pop-ups), vols, secu, nav (navigateur, confort)
 const V = [
+  { v: '0.2.23', d: '9 décembre 2026', t: 'Téléchargements suivis jusqu\'au bout et onglets déplaçables', s: ['nav'], i: [
+    'Un téléchargement continue d\'avancer et de s\'afficher quand tu changes d\'onglet, et même si tu fermes l\'onglet d\'où il vient. Avant, l\'onglet était mis en veille au bout de quelques minutes et la progression s\'arrêtait.',
+    'Panneau Téléchargements : vitesse et temps restant, boutons Pause et Reprendre. Un téléchargement coupé par la connexion reprend là où il s\'était arrêté quand c\'est possible, sinon « Relancer » le recommence.',
+    'Quand un téléchargement se termine et que le panneau est fermé, un avis propose « Ouvrir » ou « Afficher dans le dossier ».',
+    'Fermer RustNgo pendant un téléchargement demande d\'abord confirmation. Le PC ne se met plus en veille tout seul tant qu\'un téléchargement avance.',
+    'Les onglets se déplacent à la souris, comme dans Chrome : prends-en un et glisse-le à sa nouvelle place. Au clavier : Ctrl+Maj+Page précédente ou Page suivante. Ctrl+Page précédente ou suivante passe d\'un onglet à l\'autre.',
+  ] },
   { v: '0.2.22', d: '5 décembre 2026', t: 'Barre d\'adresse et reprise de lecture', s: ['nav', 'scans'], i: [
     'Suggestions sous la barre d\'adresse pendant la frappe : onglets ouverts, favoris, historique et recherche. Flèches pour choisir, Entrée pour ouvrir, Échap pour fermer la liste.',
     'Commandes depuis la barre : tape « téléch », « réglages », « vols » ou « nouveautés » pour y aller directement.',

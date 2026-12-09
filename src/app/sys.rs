@@ -139,6 +139,14 @@ fn fetch(url: &str, headers: &[(&str, &str)], max: usize, follow: bool) -> Resul
     }
 }
 
+/// Empêche la mise en veille automatique du PC pendant un téléchargement (l'écran peut s'éteindre).
+pub fn keep_awake(on: bool) {
+    use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    unsafe {
+        let _ = SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+    }
+}
+
 /// Chiffre un secret pour le compte Windows de l'utilisateur (DPAPI) : illisible depuis un autre
 /// compte ou un autre PC, même si le fichier est copié. Résultat en base64.
 pub fn protect(secret: &str) -> Option<String> {

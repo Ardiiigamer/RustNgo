@@ -418,8 +418,9 @@ pub type DlOp = ICoreWebView2DownloadOperation;
 pub enum DlEvent {
     Start { url: String, path: String, total: u64 },
     Progress { received: u64, total: u64 },
-    /// 0 = en cours, 1 = interrompu, 2 = terminé
-    State { state: i32, path: String },
+    /// 0 = en cours, 1 = interrompu, 2 = terminé ; `why` : 0 aucune raison, 1 annulé par
+    /// l'utilisateur, 2 mis en pause, 3 autre (réseau, serveur, disque…) ; `resumable` : reprise possible
+    State { state: i32, path: String, why: i32, resumable: bool },
 }
 
 fn op_numbers(op: &DlOp) -> (u64, u64) {
@@ -482,7 +483,20 @@ pub fn on_download(
                             } else {
                                 0
                             };
-                            ev(id, DlEvent::State { state, path: take_pwstr(p) });
+                            let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+                            let _ = op.InterruptReason(&mut reason);
+                            let why = if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE {
+                                0
+                            } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED || reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN {
+                                1
+                            } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED {
+                                2
+                            } else {
+                                3
+                            };
+                            let mut can = BOOL::default();
+                            let _ = op.CanResume(&mut can);
+                            ev(id, DlEvent::State { state, path: take_pwstr(p), why, resumable: can.as_bool() });
                         }
                         Ok(())
                     })),
@@ -499,6 +513,17 @@ pub fn cancel_download(op: &DlOp) {
     unsafe {
         let _ = op.Cancel();
     }
+}
+
+pub fn pause_download(op: &DlOp) {
+    unsafe {
+        let _ = op.Pause();
+    }
+}
+
+/// Reprend un téléchargement en pause ou coupé (réseau) là où il s'était arrêté.
+pub fn resume_download(op: &DlOp) -> bool {
+    unsafe { op.Resume().is_ok() }
 }
 
 /// Vrai plein écran : prévient quand la page (vidéo, jeu) passe en plein écran ou en sort.

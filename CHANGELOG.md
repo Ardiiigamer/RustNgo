@@ -2,6 +2,14 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.2.23 (9 décembre 2026) : Téléchargements suivis jusqu'au bout et onglets déplaçables
+
+- Un téléchargement continue d'avancer et de s'afficher quand tu changes d'onglet, et même si tu fermes l'onglet d'où il vient. Avant, l'onglet était mis en veille au bout de quelques minutes et la progression s'arrêtait.
+- Panneau Téléchargements : vitesse et temps restant, boutons Pause et Reprendre. Un téléchargement coupé par la connexion reprend là où il s'était arrêté quand c'est possible, sinon « Relancer » le recommence.
+- Quand un téléchargement se termine et que le panneau est fermé, un avis propose « Ouvrir » ou « Afficher dans le dossier ».
+- Fermer RustNgo pendant un téléchargement demande d'abord confirmation. Le PC ne se met plus en veille tout seul tant qu'un téléchargement avance.
+- Les onglets se déplacent à la souris, comme dans Chrome : prends-en un et glisse-le à sa nouvelle place. Au clavier : Ctrl+Maj+Page précédente ou Page suivante. Ctrl+Page précédente ou suivante passe d'un onglet à l'autre.
+
 ## 0.2.22 (5 décembre 2026) : Barre d'adresse et reprise de lecture
 
 - Suggestions sous la barre d'adresse pendant la frappe : onglets ouverts, favoris, historique et recherche. Flèches pour choisir, Entrée pour ouvrir, Échap pour fermer la liste.

@@ -461,6 +461,15 @@ pub struct Download {
     pub keep: bool,
     pub started: u64,
     pub finished: u64,
+    /// mis en pause par l'utilisateur
+    #[serde(default)]
+    pub paused: bool,
+    /// coupé (réseau, serveur) mais reprenable là où il s'est arrêté
+    #[serde(default)]
+    pub resumable: bool,
+    /// vitesse moyenne récente, en octets par seconde
+    #[serde(default)]
+    pub speed: u64,
 }
 
 #[derive(Default, Debug)]
@@ -767,6 +776,9 @@ mod tests {
             keep: false,
             started: 0,
             finished,
+            paused: false,
+            resumable: false,
+            speed: 0,
         };
         let d = Downloads {
             items: vec![

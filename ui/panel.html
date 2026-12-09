@@ -39,6 +39,7 @@ label.chk input{margin-top:2px;accent-color:var(--accent);width:16px;height:16px
 .tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:6px;background:#ede9fe;color:#5b21b6;margin-left:6px;vertical-align:1px}
 .bar{height:5px;border-radius:3px;background:var(--field);overflow:hidden;margin-top:6px}
 .bar > i{display:block;height:100%;background:var(--accent);width:0}
+.bar.paused > i{background:var(--muted)}
 .h-item{display:flex;align-items:center;gap:10px;padding:7px 6px;border-radius:8px;cursor:pointer}
 .h-item:hover{background:var(--field)}
 .h-item .time{color:var(--muted);font-size:12px;width:38px;flex:none}
@@ -119,28 +120,44 @@ function P(kind, data) {
 const R = {};
 
 // ------------------------------------------------------------ Téléchargements
-R.downloads = () => {
-  const st = { progress: 'En cours', done: 'Terminé', failed: 'Échec', cancelled: 'Annulé', deleted: 'Fichier supprimé' };
+R.downloads = (first) => {
+  if (first) R.downloads.last = '';
+  const st = { progress: 'En cours', done: 'Terminé', failed: 'Interrompu', cancelled: 'Annulé', deleted: 'Fichier supprimé' };
+  const dur = (s) => s < 60 ? Math.max(1, Math.round(s)) + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min';
   let h = `<div class="card"><div class="row"><button data-a="dlFolder">Ouvrir le dossier</button></div>
     <div class="row"><select id="cleanSel"><option value="7">Fichiers de plus de 7 jours</option><option value="30">Fichiers de plus de 30 jours</option><option value="0">Tous les fichiers terminés</option></select>
     <button class="danger" id="cleanBtn">Nettoyer</button></div>
-    <p class="note">Le nettoyage ne touche qu'aux fichiers téléchargés avec RustNgo${D.recycle ? ', qui partent dans la Corbeille' : ', supprimés définitivement'}. Les téléchargements faits en navigation privée sont effacés à la fin de la session privée, sauf si tu cliques sur « Garder ».</p></div>`;
+    <p class="note">Le nettoyage ne touche qu'aux fichiers téléchargés avec RustNgo${D.recycle ? ', qui partent dans la Corbeille' : ', supprimés définitivement'}. Les téléchargements faits en navigation privée sont effacés à la fin de la session privée, sauf si tu cliques sur « Garder ». Un téléchargement continue même si tu changes d'onglet ou fermes celui d'où il vient.</p></div>`;
   if (!D.items.length) h += '<div class="empty">Aucun téléchargement</div>';
   h += '<div class="card" style="padding:0 12px">';
   for (const d of D.items) {
     const pct = d.total ? Math.min(100, (d.received / d.total) * 100) : 0;
-    let sub = st[d.state] || d.state;
-    if (d.state === 'progress') sub += ' — ' + size(d.received) + (d.total ? ' / ' + size(d.total) : '');
-    else if (d.state === 'done') sub += ' — ' + size(d.total || d.received) + ' · ' + ago(d.finished || d.started);
+    const running = d.state === 'progress' && !d.paused;
+    let sub = d.state === 'progress' && d.paused ? 'En pause' : st[d.state] || d.state;
+    if (d.state === 'progress') {
+      sub += ' — ' + size(d.received) + (d.total ? ' / ' + size(d.total) : '');
+      if (running && d.speed > 0) {
+        sub += ' · ' + size(d.speed) + '/s';
+        if (d.total > d.received) sub += ' · encore ' + dur((d.total - d.received) / d.speed);
+      }
+    } else if (d.state === 'done') sub += ' — ' + size(d.total || d.received) + ' · ' + ago(d.finished || d.started);
+    else if (d.state === 'failed') sub += d.resumable ? ' — la connexion a coupé, tu peux reprendre' : ' — tu peux le relancer';
     let acts = '';
+    if (running) acts += `<button class="small" data-a="dlPause" data-id="${d.id}">Pause</button>`;
+    if (d.state === 'progress' && d.paused) acts += `<button class="small primary" data-a="dlResume" data-id="${d.id}">Reprendre</button>`;
     if (d.state === 'progress') acts += `<button class="small" data-a="dlCancel" data-id="${d.id}">Annuler</button>`;
+    if (d.state === 'failed') acts += d.resumable ? `<button class="small primary" data-a="dlResume" data-id="${d.id}">Reprendre</button>` : `<button class="small primary" data-a="dlRetry" data-id="${d.id}">Relancer</button>`;
+    if (d.state === 'cancelled') acts += `<button class="small" data-a="dlRetry" data-id="${d.id}">Relancer</button>`;
     if (d.state === 'done') acts += `<button class="small primary" data-a="dlOpen" data-id="${d.id}">Ouvrir</button><button class="small" data-a="dlShow" data-id="${d.id}">Afficher dans le dossier</button><button class="small danger" data-a="dlDelete" data-id="${d.id}">Supprimer le fichier</button>`;
     if (d.private && !d.keep && d.state !== 'deleted') acts += `<button class="small" data-a="dlKeep" data-id="${d.id}">Garder</button>`;
     if (d.state !== 'progress') acts += `<button class="small" data-a="dlForget" data-id="${d.id}">Retirer de la liste</button>`;
     h += `<div class="item"><div class="body"><div class="name" title="${esc(d.path)}">${esc(d.name)}${d.private ? '<span class="tag">privé</span>' : ''}</div>
-      <div class="sub">${esc(sub)}</div>${d.state === 'progress' ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}<div class="acts">${acts}</div></div></div>`;
+      <div class="sub">${esc(sub)}</div>${d.state === 'progress' ? `<div class="bar${d.paused ? ' paused' : ''}"><i style="width:${pct}%"></i></div>` : ''}<div class="acts">${acts}</div></div></div>`;
   }
   h += '</div>';
+  // même contenu : on ne touche pas à la page (évite le clignotement et les clics perdus pendant la progression)
+  if (h === R.downloads.last) return;
+  R.downloads.last = h;
   $('main').innerHTML = h;
   $('cleanBtn').onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => send({ t: 'dlClean', days: +$('cleanSel').value }));
 };

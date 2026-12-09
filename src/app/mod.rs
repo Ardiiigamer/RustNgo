@@ -47,9 +47,9 @@ const UI_THROTTLE: Duration = Duration::from_millis(120);
 // ------------------------------------------------------------------ Événements
 
 pub enum DlMsg {
-    Start { url: String, path: String, total: u64, private: bool },
+    Start { url: String, path: String, total: u64, private: bool, tab: u32 },
     Progress { received: u64, total: u64 },
-    State { state: i32, path: String },
+    State { state: i32, path: String, why: i32, resumable: bool },
 }
 
 pub enum Ev {
@@ -227,6 +227,8 @@ fn key_action(k: &wv2::Keys) -> Option<String> {
         (true, false, false, 0x4A) => "downloads",
         (true, false, false, 0x09) | (true, false, false, 0x22) => "nextTab",
         (true, true, false, 0x09) | (true, false, false, 0x21) => "prevTab",
+        (true, true, false, 0x21) => "moveTabLeft",
+        (true, true, false, 0x22) => "moveTabRight",
         (true, false, false, v @ 0x31..=0x39) => return Some(format!("tab{}", v - 0x30)),
         (false, false, false, 0x7A) => "fullscreen",
         _ => return None,
@@ -326,6 +328,21 @@ struct App {
     shared: Rc<Shared>,
     toolbar: WebView,
     panel: Option<WebView>,
+    /// onglet d'où vient chaque téléchargement : un onglet qui télécharge n'est jamais mis en veille
+    dl_owner: HashMap<u64, u32>,
+    /// dernière mesure de chaque téléchargement (moment, octets reçus) pour la vitesse
+    dl_rate: HashMap<u64, (Instant, u64)>,
+    dl_refresh: Instant,
+    /// onglets fermés pendant un téléchargement : gardés cachés jusqu'à la fin
+    parked: Vec<(u32, WebView)>,
+    /// onglets ouverts pour relancer un téléchargement : ils se ferment dès que le fichier arrive
+    dl_retry: std::collections::HashSet<u32>,
+    awake: bool,
+    /// « Téléchargement terminé : … » (texte, identifiant)
+    dl_notice: Option<(String, u64)>,
+    /// fermeture demandée pendant des téléchargements : confirmation dans la barre
+    quit_notice: Option<String>,
+    quit_requested: bool,
     /// liste des suggestions sous la barre d'adresse (créée à la première frappe)
     suggest: Option<WebView>,
     sugg: Vec<rustngo::store::Sugg>,
@@ -557,6 +574,15 @@ pub fn main() {
         shared,
         toolbar,
         panel: None,
+        dl_owner: HashMap::new(),
+        dl_rate: HashMap::new(),
+        dl_refresh: Instant::now(),
+        parked: Vec::new(),
+        dl_retry: Default::default(),
+        awake: false,
+        dl_notice: None,
+        quit_notice: None,
+        quit_requested: false,
         suggest: None,
         sugg: Vec::new(),
         sugg_q: String::new(),
@@ -713,6 +739,11 @@ impl App {
         for t in &mut self.tabs {
             t.wv = None;
         }
+        self.parked.clear();
+        if self.awake {
+            sys::keep_awake(false);
+            self.awake = false;
+        }
         self.panel = None;
     }
 
@@ -750,12 +781,30 @@ impl App {
                 }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                // téléchargements en cours : on demande d'abord (une fermeture les arrêterait)
+                let n = self.downloads.items.iter().filter(|d| d.state == DlState::Progress).count();
+                if n > 0 && self.quit_notice.is_none() {
+                    self.quit_notice = Some(if n == 1 {
+                        "Un téléchargement est en cours : fermer RustNgo l'arrêtera.".to_string()
+                    } else {
+                        format!("{n} téléchargements sont en cours : fermer RustNgo les arrêtera.")
+                    });
+                    self.layout();
+                    self.ui_dirty = true;
+                    let _ = self.window.set_focus();
+                    return;
+                }
                 self.shutdown();
                 *cf = ControlFlow::Exit;
                 return;
             }
             Event::UserEvent(ev) => self.on_event(ev),
             _ => {}
+        }
+        if self.quit_requested {
+            self.shutdown();
+            *cf = ControlFlow::Exit;
+            return;
         }
         if self.restart_requested {
             // « Redémarrer » : tout est enregistré, la nouvelle version rouvre les onglets
@@ -1261,7 +1310,13 @@ impl App {
     }
 
     fn info_visible(&self) -> bool {
-        !self.claude.pending.is_empty() || self.sec_warning().is_some() || self.vols_notice.is_some() || self.maj_notice.is_some() || self.restart_notice.is_some()
+        !self.claude.pending.is_empty()
+            || self.quit_notice.is_some()
+            || self.sec_warning().is_some()
+            || self.vols_notice.is_some()
+            || self.maj_notice.is_some()
+            || self.restart_notice.is_some()
+            || self.dl_notice.is_some()
     }
 
     fn client_size(&self) -> (f64, f64) {
@@ -1592,9 +1647,9 @@ impl App {
                 },
                 move |n, e| {
                     let msg = match e {
-                        wv2::DlEvent::Start { url, path, total } => DlMsg::Start { url, path, total, private },
+                        wv2::DlEvent::Start { url, path, total } => DlMsg::Start { url, path, total, private, tab: id },
                         wv2::DlEvent::Progress { received, total } => DlMsg::Progress { received, total },
-                        wv2::DlEvent::State { state, path } => DlMsg::State { state, path },
+                        wv2::DlEvent::State { state, path, why, resumable } => DlMsg::State { state, path, why, resumable },
                     };
                     let _ = p.send_event(Ev::Dl(n, msg));
                 },
@@ -1620,6 +1675,7 @@ impl App {
         if i >= self.tabs.len() {
             return;
         }
+        let busy = self.downloading_tabs();
         for (j, t) in self.tabs.iter_mut().enumerate() {
             if j != i {
                 if let Some(wv) = &t.wv {
@@ -1627,7 +1683,9 @@ impl App {
                         t.last_active = Instant::now();
                     }
                     let _ = wv.set_visible(false);
-                    wv2::memory_low(&wv.webview(), true);
+                    if !busy.contains(&t.id) {
+                        wv2::memory_low(&wv.webview(), true);
+                    }
                 }
             }
         }
@@ -1701,7 +1759,15 @@ impl App {
                 self.closed.remove(0);
             }
         }
-        drop(tab.wv);
+        // un téléchargement en cours continue : l'onglet disparaît mais sa page reste cachée jusqu'à la fin
+        if self.downloading_tabs().contains(&tab.id) {
+            if let Some(wv) = tab.wv {
+                let _ = wv.set_visible(false);
+                self.parked.push((tab.id, wv));
+            }
+        } else {
+            drop(tab.wv);
+        }
         if self.tabs.is_empty() {
             let id = self.alloc_id();
             self.tabs.push(Tab::new(id, NEWTAB, "", false));
@@ -1724,13 +1790,34 @@ impl App {
         self.session_dirty = true;
     }
 
+    /// Déplace un onglet à une autre place ; l'onglet actif reste le même.
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() {
+            return;
+        }
+        let to = to.min(self.tabs.len() - 1);
+        if from == to {
+            return;
+        }
+        let active = self.tabs.get(self.active).map(|t| t.id);
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+        if let Some(i) = active.and_then(|id| self.idx_of(id)) {
+            self.active = i;
+        }
+        self.session_dirty = true;
+        self.ui_dirty = true;
+    }
+
     /// Passe l'onglet courant en navigation privée (ou l'inverse) sans changer d'onglet.
     fn toggle_private(&mut self) {
         let i = self.active;
         let Some(t) = self.tabs.get_mut(i) else { return };
         let was_private = t.private;
         let url = if t.url.starts_with("http") { t.url.clone() } else { self.settings.homepage.clone() };
-        t.wv = None;
+        let old = t.wv.take();
+        self.retire_wv(i, old);
+        let t = &mut self.tabs[i];
         t.private = !was_private;
         t.ts = Rc::new(TabShared::default());
         t.favicon.clear();
@@ -1870,6 +1957,8 @@ impl App {
                 let n = (self.active + self.tabs.len() - 1) % self.tabs.len();
                 self.show_tab(n);
             }
+            "moveTabLeft" if self.active > 0 => self.move_tab(self.active, self.active - 1),
+            "moveTabRight" => self.move_tab(self.active, self.active + 1),
             "reload" => {
                 if let Some(wv) = self.active_wv() {
                     let _ = wv.reload();
@@ -2081,12 +2170,14 @@ impl App {
             "downloads": self.downloads.active_count(), "panel": if self.panel.is_some() { self.panel_kind.as_str() } else { "" },
             "info": match self.claude.pending.front() {
                 Some(p) => Some(json!({"text": p.text, "site": !p.host.is_empty(), "kind": "claude"})),
+                None if self.quit_notice.is_some() => self.quit_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "quit"})),
                 None => self
                     .sec_warning()
                     .map(|text| json!({"text": text, "site": true, "kind": "sec"}))
                     .or_else(|| self.vols_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "vols"})))
                     .or_else(|| self.maj_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "maj"})))
-                    .or_else(|| self.restart_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "restart"}))),
+                    .or_else(|| self.restart_notice.as_ref().map(|text| json!({"text": text, "site": false, "kind": "restart"})))
+                    .or_else(|| self.dl_notice.as_ref().map(|(text, _)| json!({"text": text, "site": true, "kind": "dl"}))),
             },
             "sec": self.tabs.get(self.active).filter(|t| t.sec_url == t.url).map(|t| t.security.iter().map(|f| f.level).max().unwrap_or(0)).unwrap_or(0),
             "secChecked": self.tabs.get(self.active).map(|t| t.sec_url == t.url && t.url.starts_with("http")).unwrap_or(false),
@@ -2114,6 +2205,14 @@ impl App {
                 if let Some(i) = self.idx_of(id) {
                     self.close_tab(i);
                 }
+            }
+            // onglet glissé à la souris vers une autre place
+            "moveTab" => {
+                if let Some(i) = self.idx_of(id) {
+                    let to = m["to"].as_u64().unwrap_or(i as u64) as usize;
+                    self.move_tab(i, to);
+                }
+                self.ui_dirty = true;
             }
             "mute" => {
                 if let Some(i) = self.idx_of(id) {
@@ -2180,6 +2279,27 @@ impl App {
                 let answer = m["answer"].as_str().unwrap_or("deny").to_string();
                 if !self.claude.pending.is_empty() {
                     self.claude_answer(&answer);
+                } else if self.quit_notice.is_some() {
+                    // « Quitter quand même » ou « Continuer les téléchargements »
+                    self.quit_notice = None;
+                    if answer == "allow" {
+                        self.quit_requested = true;
+                    }
+                    self.layout();
+                    self.ui_dirty = true;
+                } else if self.sec_warning().is_none() && self.vols_notice.is_none() && self.maj_notice.is_none() && self.restart_notice.is_none() && self.dl_notice.is_some() {
+                    // téléchargement terminé : « Ouvrir », « Afficher dans le dossier » ou « Fermer »
+                    if let Some((_, id)) = self.dl_notice.take() {
+                        if let Some(d) = self.downloads.items.iter().find(|d| d.id == id) {
+                            match answer.as_str() {
+                                "allow" => sys::open_path(&d.path),
+                                "always" => sys::show_in_folder(&d.path),
+                                _ => {}
+                            }
+                        }
+                    }
+                    self.layout();
+                    self.ui_dirty = true;
                 } else if self.sec_warning().is_none() && self.vols_notice.is_some() {
                     // baisse de prix : « Voir les vols » ou « Fermer »
                     self.vols_notice = None;
@@ -2395,6 +2515,25 @@ impl App {
                     wv2::cancel_download(op);
                 }
             }
+            "dlPause" => {
+                if let Some(op) = self.shared.dl_ops.borrow().get(&id) {
+                    wv2::pause_download(op);
+                }
+            }
+            "dlResume" => {
+                // reprise là où il s'était arrêté ; sinon on le relance depuis son adresse
+                let resumed = self.shared.dl_ops.borrow().get(&id).map(wv2::resume_download).unwrap_or(false);
+                if !resumed {
+                    if let Some(url) = self.downloads.items.iter().find(|d| d.id == id).map(|d| d.url.clone()) {
+                        self.download_again(&url);
+                    }
+                }
+            }
+            "dlRetry" => {
+                if let Some(url) = self.downloads.items.iter().find(|d| d.id == id).map(|d| d.url.clone()) {
+                    self.download_again(&url);
+                }
+            }
             "dlDelete" => {
                 let recycle = self.settings.use_recycle_bin;
                 if let Some(d) = self.downloads.get_mut(id) {
@@ -2580,8 +2719,9 @@ impl App {
             let i = self.active;
             if let Some(t) = self.tabs.get_mut(i) {
                 if t.url.starts_with("http") {
-                    t.wv = None;
+                    let old = t.wv.take();
                     t.ts = Rc::new(TabShared::default());
+                    self.retire_wv(i, old);
                     self.show_tab(i);
                 }
             }
@@ -2633,7 +2773,7 @@ impl App {
     fn on_download(&mut self, id: u64, msg: DlMsg) {
         let now = now_ms();
         match msg {
-            DlMsg::Start { url, path, total, private } => {
+            DlMsg::Start { url, path, total, private, tab } => {
                 let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "fichier".into());
                 self.downloads.items.push(Download {
                     id,
@@ -2647,22 +2787,50 @@ impl App {
                     keep: false,
                     started: now,
                     finished: 0,
+                    paused: false,
+                    resumable: false,
+                    speed: 0,
                 });
                 self.downloads.next_id = self.downloads.next_id.max(id + 1);
+                self.dl_owner.insert(id, tab);
+                // onglet de relance : il n'a plus rien à montrer, il se range jusqu'à la fin du téléchargement
+                if self.dl_retry.remove(&tab) {
+                    if let Some(i) = self.idx_of(tab) {
+                        self.tabs[i].url.clear();
+                        self.close_tab(i);
+                    }
+                }
                 // ouvre le panneau pour montrer la progression
                 if self.panel_kind != "downloads" {
                     self.toggle_panel("downloads");
                 }
             }
             DlMsg::Progress { received, total } => {
+                let at = Instant::now();
                 if let Some(d) = self.downloads.get_mut(id) {
+                    // vitesse lissée, mesurée sur au moins une seconde
+                    let e = self.dl_rate.entry(id).or_insert((at, received));
+                    let dt = at.duration_since(e.0).as_secs_f64();
+                    if dt >= 1.0 {
+                        let inst = received.saturating_sub(e.1) as f64 / dt;
+                        d.speed = if d.speed == 0 { inst as u64 } else { (d.speed as f64 * 0.6 + inst * 0.4) as u64 };
+                        *e = (at, received);
+                    }
                     d.received = received;
                     if total > 0 {
                         d.total = total;
                     }
+                    d.paused = false;
                 }
+                self.downloads.dirty = true;
+                // quatre rafraîchissements par seconde au plus : la progression arrive par centaines
+                if self.dl_refresh.elapsed() < Duration::from_millis(250) {
+                    return;
+                }
+                self.dl_refresh = at;
             }
-            DlMsg::State { state, path } => {
+            DlMsg::State { state, path, why, resumable } => {
+                let mut finished_ok = None;
                 if let Some(d) = self.downloads.get_mut(id) {
                     if !path.is_empty() {
                         d.path = path.clone();
@@ -2674,27 +2842,112 @@ impl App {
                         2 => {
                             d.state = DlState::Done;
                             d.finished = now;
+                            d.paused = false;
+                            d.speed = 0;
                             if d.total == 0 {
                                 d.total = d.received;
                             }
+                            finished_ok = Some(d.name.clone());
+                        }
+                        1 if why == 2 => {
+                            // mis en pause : rien n'est perdu
+                            d.paused = true;
+                            d.speed = 0;
+                        }
+                        1 if why == 1 => {
+                            d.state = DlState::Cancelled;
+                            d.finished = now;
+                            d.paused = false;
+                            d.speed = 0;
                         }
                         1 => {
-                            d.state = if d.state == DlState::Progress { DlState::Cancelled } else { d.state.clone() };
+                            // coupé par le réseau ou le serveur : reprenable si possible, sinon à relancer
+                            d.state = DlState::Failed;
+                            d.resumable = resumable;
                             d.finished = now;
+                            d.paused = false;
+                            d.speed = 0;
                         }
-                        _ => {}
+                        _ => {
+                            // reprise après une pause ou une coupure
+                            d.state = DlState::Progress;
+                            d.paused = false;
+                            d.resumable = false;
+                            self.dl_rate.remove(&id);
+                        }
                     }
                 }
-                if state != 0 {
+                let over = state == 2 || (state == 1 && why == 1) || (state == 1 && why == 3 && !resumable);
+                if over {
                     self.shared.dl_ops.borrow_mut().remove(&id);
+                    self.dl_rate.remove(&id);
                 }
+                if let Some(name) = finished_ok {
+                    // panneau fermé : un avis propose d'ouvrir le fichier
+                    if !(self.panel.is_some() && self.panel_kind == "downloads") {
+                        self.dl_notice = Some((format!("Téléchargement terminé : {name}"), id));
+                        self.layout();
+                    }
+                }
+                self.release_parked();
             }
         }
+        self.update_awake();
         self.downloads.dirty = true;
         self.ui_dirty = true;
         if self.panel_kind == "downloads" {
             self.panel_dirty = true;
         }
+    }
+
+    /// Onglets (ouverts ou fermés) qui ont encore un téléchargement en cours.
+    fn downloading_tabs(&self) -> std::collections::HashSet<u32> {
+        self.downloads
+            .items
+            .iter()
+            .filter(|d| d.state == DlState::Progress)
+            .filter_map(|d| self.dl_owner.get(&d.id).copied())
+            .collect()
+    }
+
+    /// Remplace la page d'un onglet : si elle télécharge encore, on la garde cachée jusqu'à la fin.
+    fn retire_wv(&mut self, i: usize, wv: Option<WebView>) {
+        let Some(wv) = wv else { return };
+        let id = self.tabs.get(i).map(|t| t.id).unwrap_or(0);
+        if self.downloading_tabs().contains(&id) {
+            let _ = wv.set_visible(false);
+            self.parked.push((id, wv));
+        }
+    }
+
+    /// Un onglet fermé pendant un téléchargement disparaît pour de bon quand ses téléchargements sont finis.
+    fn release_parked(&mut self) {
+        if self.parked.is_empty() {
+            return;
+        }
+        let busy = self.downloading_tabs();
+        self.parked.retain(|(tab, _)| busy.contains(tab));
+    }
+
+    /// Le PC ne se met pas en veille tout seul tant qu'un téléchargement avance.
+    fn update_awake(&mut self) {
+        let want = self.downloads.items.iter().any(|d| d.state == DlState::Progress && !d.paused);
+        if want != self.awake {
+            self.awake = want;
+            sys::keep_awake(want);
+        }
+    }
+
+    /// Relance un téléchargement depuis son adresse, dans un onglet en arrière-plan qui se ferme
+    /// tout seul une fois le fichier pris en charge.
+    fn download_again(&mut self, url: &str) {
+        if !url.starts_with("http") {
+            return;
+        }
+        let private = self.tabs.get(self.active).map(|t| t.private).unwrap_or(false);
+        let id = self.next_id;
+        self.open_tab(url, private, false, true);
+        self.dl_retry.insert(id);
     }
 
     fn clean_downloads(&mut self, days: u32) {
@@ -3122,13 +3375,17 @@ impl App {
         let discard = Duration::from_secs(self.settings.discard_after_min as u64 * 60);
         let active = self.active;
         let mut changed = false;
+        let busy = self.downloading_tabs();
         for (i, t) in self.tabs.iter_mut().enumerate() {
             if i == active || t.wv.is_none() || t.audio {
                 continue;
             }
             let idle = t.last_active.elapsed();
-            let downloading = false;
-            if self.settings.discard_after_min > 0 && idle >= discard && !t.private && !downloading {
+            // un onglet qui télécharge reste éveillé : sinon le téléchargement ne serait plus suivi
+            if busy.contains(&t.id) {
+                continue;
+            }
+            if self.settings.discard_after_min > 0 && idle >= discard && !t.private {
                 // Libère toute la mémoire : l'onglet sera rechargé quand on y reviendra.
                 t.wv = None;
                 t.suspended = false;
