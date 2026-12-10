@@ -23,9 +23,24 @@ fn main() {
         sizes.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let page = sizes[sizes.len() / 2];
         println!("== {f}");
+        let kept: Vec<scans::Block> = blocks.iter().filter(|b| !scans::noise(lang, b, page)).cloned().collect();
         for b in &blocks {
             let tag = if scans::noise(lang, b, page) { "BRUIT" } else { "     " };
             println!("{tag} {}", b.text.replace('\n', " "));
+        }
+        if std::env::var("RELIRE_DEBUG").is_ok() {
+            for w in kept.windows(2) {
+                let t = w[0].text.trim();
+                if !t.ends_with(['.', '!', '?', '…', '"', ')']) {
+                    println!("SUITE? {:?} [y={} h={} x={} w={} s={}]  ⟶  {:?} [y={} x={} w={} s={}]", t, w[0].y as i32, w[0].h as i32, w[0].x as i32, w[0].w as i32, w[0].size as i32, w[1].text.trim(), w[1].y as i32, w[1].x as i32, w[1].w as i32, w[1].size as i32);
+                }
+            }
+        }
+        for c in scans::chains(lang, &kept) {
+            if c.len() > 1 {
+                let parts: Vec<String> = c.iter().map(|i| format!("{} [y={} h={} s={}]", kept[*i].text.replace('\n', " "), kept[*i].y as i32, kept[*i].h as i32, kept[*i].size as i32)).collect();
+                println!("PHRASE {}", parts.join("  ⟶  "));
+            }
         }
     }
 }

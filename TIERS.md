@@ -22,7 +22,7 @@ RustNgo est sous [licence MIT](LICENSE). Il s'appuie sur les composants suivants
 | [tokenizers](https://github.com/huggingface/tokenizers) | Découpage du texte pour les modèles | Apache-2.0 |
 | [whatlang](https://github.com/greyblake/whatlang-rs) | Détection de la langue | MIT |
 | [sha2](https://github.com/RustCrypto/hashes) | Vérification des modèles téléchargés | MIT / Apache-2.0 |
-| Modèles [OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT) (Université d'Helsinki), version ONNX de [Xenova](https://huggingface.co/Xenova) | Traduction (téléchargés à la première utilisation, non inclus) | CC BY 4.0 |
+| Modèles [OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT) (Université d'Helsinki), version ONNX de [Xenova](https://huggingface.co/Xenova) | Traduction (téléchargés à la première utilisation, non inclus) | CC BY 4.0 (anglais → chinois : Apache 2.0) |
 
 Les modèles OPUS-MT sont l'œuvre de Jörg Tiedemann et de l'équipe Language Technology de l'Université d'Helsinki : Tiedemann, J. et Thottingal, S. (2020), *OPUS-MT — Building open translation services for the World*, EAMT 2020.
 

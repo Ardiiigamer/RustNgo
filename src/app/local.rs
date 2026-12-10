@@ -186,7 +186,7 @@ impl Local {
         });
     }
 
-    /// Prépare le modèle anglais → français (le plus utile) dès que la traduction sert.
+    /// Prépare le modèle le plus utile dès que la traduction sert : anglais → langue de l'interface.
     pub fn warm(self: &Arc<Self>) {
         if self.mode() == ONLINE_ONLY || !self.exe.is_file() {
             return;
@@ -194,18 +194,31 @@ impl Local {
         let me = self.clone();
         let _ = std::thread::Builder::new().name("traducteur-prep".into()).spawn(move || {
             if let Some(v) = me.request(json!({"op": "status"}), Duration::from_secs(60)) {
-                if v["models"]["en-fr"].as_bool() == Some(false) {
-                    me.fetch("en-fr");
+                let want = match rustngo::i18n::current() {
+                    rustngo::i18n::Lang::Fr => Some("en-fr"),
+                    rustngo::i18n::Lang::Zh => Some("en-zh"),
+                    rustngo::i18n::Lang::En => None,
+                };
+                if let Some(m) = want.filter(|m| v["models"][*m].as_bool() == Some(false)) {
+                    me.fetch(m);
                 }
             }
         });
     }
 
     /// Traduit sur le PC. `src` : "auto", "en", "ko", "ja", "zh"…
-    /// Renvoie pour chaque texte la traduction (None : déjà en français) et la langue détectée.
+    /// Renvoie pour chaque texte la traduction (None : déjà dans la langue de l'interface) et la langue détectée.
     pub fn translate(self: &Arc<Self>, src: &str, texts: &[&str]) -> Option<(Vec<Option<String>>, String)> {
-        let r = self.request(json!({"op": "translate", "src": src, "texts": texts}), Duration::from_secs(120))?;
+        // vers la langue de l'interface : français, anglais ou chinois
+        let tgt = rustngo::i18n::current().code();
+        let r = self.request(json!({"op": "translate", "src": src, "tgt": tgt, "texts": texts}), Duration::from_secs(120))?;
         if r["ok"].as_bool() == Some(true) {
+            // traducteur d'avant la 0.6.1 (mis à jour seulement avec l'archive complète) : il ignore la
+            // langue demandée et traduit en français ; sa réponse ne sert donc que pour le français
+            if r["tgt"].as_str().unwrap_or("fr") != tgt {
+                (self.log)(format!("traducteur local : version trop ancienne pour traduire vers « {tgt} » (installer l'archive complète de RustNgo)"));
+                return None;
+            }
             let out: Vec<Option<String>> = r["out"].as_array()?.iter().map(|x| x.as_str().map(|s| s.to_string())).collect();
             return (out.len() == texts.len()).then(|| (out, r["src"].as_str().unwrap_or("").to_string()));
         }

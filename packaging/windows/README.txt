@@ -40,8 +40,9 @@ It can be turned off in Settings.
 
 TRANSLATION (scans, subtitles, pages)
 The 文A button in the toolbar. Text is translated into the interface language. By default it's
-sent to Google (without cookies or account). The offline PC translator only translates into
-French for now: with the English or Chinese interface, Google is always used.
+sent to Google (without cookies or account). The offline PC translator (Settings > Translation
+service) keeps everything on the computer, into English, French or Chinese; its models are
+downloaded once.
 
 WHERE IS MY DATA?
 Settings, history, bookmarks, downloads: %APPDATA%\RustNgo

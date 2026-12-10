@@ -1,11 +1,14 @@
-//! RustNgo Traducteur : traduction vers le français sur l'ordinateur, sans service en ligne ni limite.
+//! RustNgo Traducteur : traduction sur l'ordinateur, sans service en ligne ni limite, vers le français,
+//! l'anglais ou le chinois (la langue de l'interface de RustNgo).
 //!
-//! Modèles OPUS-MT (université d'Helsinki, licence CC-BY 4.0), architecture Marian, exécutés sur le
-//! processeur par ONNX Runtime en 8 bits. Anglais → français directement ; coréen, japonais, chinois
-//! et les autres langues passent par l'anglais.
+//! Modèles OPUS-MT (université d'Helsinki), architecture Marian, exécutés sur le processeur par
+//! ONNX Runtime en 8 bits. Tout passe par l'anglais : coréen, japonais, chinois et les autres langues
+//! → anglais, puis anglais → français ou chinois.
 //!
 //! Dialogue avec RustNgo : une demande JSON par ligne sur l'entrée, une réponse JSON par ligne en sortie.
-//!   {"id":1,"op":"translate","src":"auto","texts":["…"]}  → {"id":1,"ok":true,"out":["…"],"src":"en","ms":120}
+//!   {"id":1,"op":"translate","src":"auto","tgt":"fr","texts":["…"]}  → {"id":1,"ok":true,"out":["…"],"src":"en","ms":120}
+//!   (« tgt » : "fr" par défaut, "en" ou "zh", rappelé dans la réponse ; un texte déjà dans la langue
+//!   voulue revient à null)
 //!   {"id":2,"op":"status"}                                → modèles présents et chargés
 //!   {"id":3,"op":"download","models":["en-fr"]}           → progression puis {"ok":true}
 //!   {"id":4,"op":"bench"}                                 → vitesse mesurée sur ce PC
@@ -31,6 +34,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("ja-en", "opus-mt-ja-en"),
     ("zh-en", "opus-mt-zh-en"),
     ("mul-en", "opus-mt-mul-en"),
+    ("en-zh", "opus-mt-en-zh"),
 ];
 /// Version figée de chaque dépôt et empreinte SHA-256 de chaque fichier (dans l'ordre de FILES) :
 /// un fichier modifié en route ou sur le serveur est refusé au lieu d'être chargé.
@@ -58,6 +62,12 @@ const PINNED: &[(&str, &str, [&str; 4])] = &[
         "b306d0301cf280bfd647d7067b5ade2a97b987e6d678df110703c002433643ff",
         "84d5e171b626bc8b6b220d022ac58696e9528c25deeacca62b5cbf4364547a99",
         "c6b7f04ff1ba0fbd1bf6852599b4c0cad6fe512d57cd887f44ef36cf705424cb",
+    ]),
+    ("opus-mt-en-zh", "046f55aec303cdee3e0318604406d4df20f1e8ea", [
+        "4727d1229a04f95bf6f39abf949d8080615433d99d6ebd85f81c09edd247d5fa",
+        "d0c7da27056e8f42adce9e76d8e792e5daa64e15f5acd2e7aabf0121877dd4c1",
+        "d3b7912bf6a9bd27e4c074c2df91d4ff3d5b4bc5f7f6c8d7cc9c805c98fbafee",
+        "023be4f841f4c47cd65fffcbaa81c0d99d7f7e0138f7ba0e03fa220a4e688aff",
     ]),
     ("opus-mt-mul-en", "72a05e47cee89c718a9db4dc70d02fef3bc39de8", [
         "115093532b9893a6e3ec64951db15bafbad200f34929304f9570c3cd7f1dff94",
@@ -317,15 +327,25 @@ fn detect(text: &str) -> &'static str {
     }
 }
 
-fn chain(src: &str) -> Vec<&'static str> {
-    match src {
-        "en" => vec!["en-fr"],
-        "ko" => vec!["ko-en", "en-fr"],
-        "ja" => vec!["ja-en", "en-fr"],
-        "zh" => vec!["zh-en", "en-fr"],
-        "fr" => vec![],
-        _ => vec!["mul-en", "en-fr"],
+/// Modèles à enchaîner de la langue `src` vers `tgt` ("fr", "en" ou "zh") ; vide : rien à traduire.
+fn chain(src: &str, tgt: &str) -> Vec<&'static str> {
+    if src == tgt {
+        return vec![];
     }
+    let to_en: Vec<&'static str> = match src {
+        "en" => vec![],
+        "ko" => vec!["ko-en"],
+        "ja" => vec!["ja-en"],
+        "zh" => vec!["zh-en"],
+        // le français vers une autre langue passe par le modèle multilingue
+        _ => vec!["mul-en"],
+    };
+    let from_en: Vec<&'static str> = match tgt {
+        "en" => vec![],
+        "zh" => vec!["en-zh"],
+        _ => vec!["en-fr"],
+    };
+    to_en.into_iter().chain(from_en).collect()
 }
 
 /// Texte long découpé en phrases (le modèle travaille phrase par phrase).
@@ -398,7 +418,7 @@ impl Engine {
         self.models.retain(|_, m| m.used.elapsed() < idle);
     }
 
-    fn translate(&mut self, src: &str, texts: &[String]) -> Res<(Vec<Option<String>>, String)> {
+    fn translate(&mut self, src: &str, tgt: &str, texts: &[String]) -> Res<(Vec<Option<String>>, String)> {
         let mut out: Vec<Option<String>> = vec![None; texts.len()];
         // langue de chaque texte, puis un passage par langue
         let langs: Vec<&'static str> = texts.iter().map(|t| if src == "auto" || src.is_empty() { detect(t) } else { lang_code(src) }).collect();
@@ -409,7 +429,7 @@ impl Engine {
         let top = main.iter().max_by_key(|(_, n)| **n).map(|(l, _)| l.to_string()).unwrap_or_default();
         for lang in ["en", "ko", "ja", "zh", "mul", "fr"] {
             let idx: Vec<usize> = (0..texts.len()).filter(|i| langs[*i] == lang && texts[*i].trim().chars().any(|c| c.is_alphabetic())).collect();
-            if idx.is_empty() || lang == "fr" {
+            if idx.is_empty() || chain(lang, tgt).is_empty() {
                 continue;
             }
             // découpe en phrases, en gardant de quoi recoller
@@ -421,8 +441,9 @@ impl Engine {
                     owner.push(*i);
                 }
             }
+            let sources = parts.clone();
             let mut cur = parts;
-            for pair in chain(lang) {
+            for pair in chain(lang, tgt) {
                 let m = self.get(pair)?;
                 // paquets de 16 phrases de longueurs voisines : le paquet s'arrête avec sa phrase la plus longue
                 let mut order: Vec<usize> = (0..cur.len()).collect();
@@ -436,10 +457,14 @@ impl Engine {
                 }
                 cur = next;
             }
+            if tgt == "zh" {
+                cur = cur.iter().zip(&sources).map(|(t, src)| zh_punct(src, t)).collect();
+            }
             let mut joined: HashMap<usize, String> = HashMap::new();
             for (k, s) in cur.into_iter().enumerate() {
                 let e = joined.entry(owner[k]).or_default();
-                if !e.is_empty() {
+                // le chinois s'écrit sans espace entre les phrases
+                if !e.is_empty() && tgt != "zh" {
                     e.push(' ');
                 }
                 e.push_str(&s);
@@ -450,6 +475,32 @@ impl Engine {
         }
         Ok((out, top))
     }
+}
+
+/// Ponctuation chinoise d'une phrase traduite : le modèle anglais → chinois sépare souvent les
+/// propositions par une espace et oublie le point final (« 更令人不安的是 我们落入了陷阱 »).
+fn zh_punct(src: &str, t: &str) -> String {
+    let cjk = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c);
+    let chars: Vec<char> = t.trim().chars().collect();
+    let mut out = String::new();
+    for (i, c) in chars.iter().enumerate() {
+        match c {
+            ' ' if i > 0 && i + 1 < chars.len() && cjk(chars[i - 1]) && cjk(chars[i + 1]) => out.push('，'),
+            ',' => out.push('，'),
+            '!' => out.push('！'),
+            '?' => out.push('？'),
+            ':' => out.push('：'),
+            ';' => out.push('；'),
+            _ => out.push(*c),
+        }
+    }
+    let out = out.trim_end_matches('.').trim_end().to_string();
+    if out.ends_with(['。', '！', '？', '…', '”', '」', '）']) || out.is_empty() {
+        return out;
+    }
+    let s = src.trim_end();
+    let end = if s.ends_with('?') { "？" } else if s.ends_with('!') { "！" } else if s.ends_with("...") || s.ends_with('…') { "……" } else { "。" };
+    out + end
 }
 
 fn lang_code(s: &str) -> &'static str {
@@ -612,8 +663,13 @@ fn main() {
             "translate" => {
                 let texts: Vec<String> = m["texts"].as_array().map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
                 let t0 = Instant::now();
-                match engine.translate(m["src"].as_str().unwrap_or("auto"), &texts) {
-                    Ok((out, src)) => send(json!({"id": id, "ok": true, "out": out, "src": src, "ms": t0.elapsed().as_millis() as u64})),
+                let tgt = match m["tgt"].as_str().unwrap_or("fr") {
+                    "en" => "en",
+                    "zh" => "zh",
+                    _ => "fr",
+                };
+                match engine.translate(m["src"].as_str().unwrap_or("auto"), tgt, &texts) {
+                    Ok((out, src)) => send(json!({"id": id, "ok": true, "out": out, "src": src, "tgt": tgt, "ms": t0.elapsed().as_millis() as u64})),
                     Err(err) => send(json!({"id": id, "ok": false, "error": err})),
                 }
             }
@@ -681,10 +737,10 @@ fn main() {
                 .map(|s| s.to_string())
                 .collect();
                 let t0 = Instant::now();
-                let warm = engine.translate("en", &sample[..1]);
+                let warm = engine.translate("en", "fr", &sample[..1]);
                 let load_ms = t0.elapsed().as_millis() as u64;
                 let t1 = Instant::now();
-                let r = engine.translate("en", &sample);
+                let r = engine.translate("en", "fr", &sample);
                 let ms = t1.elapsed().as_millis() as u64;
                 match (warm, r) {
                     (Ok(_), Ok((out, _))) => send(json!({"id": id, "ok": true, "load_ms": load_ms, "ms_8": ms, "sample": out})),
@@ -708,7 +764,15 @@ mod tests {
         assert_eq!(detect("Sorry to keep you waiting!"), "en");
         assert_eq!(detect("Ok"), "en");
         assert_eq!(detect("Je ne sais pas ce que tu veux dire par là."), "fr");
-        assert_eq!(chain("ko"), vec!["ko-en", "en-fr"]);
+        assert_eq!(chain("ko", "fr"), vec!["ko-en", "en-fr"]);
+        assert_eq!(chain("ko", "en"), vec!["ko-en"]);
+        assert_eq!(chain("ja", "zh"), vec!["ja-en", "en-zh"]);
+        assert_eq!(chain("en", "zh"), vec!["en-zh"]);
+        assert!(chain("en", "en").is_empty() && chain("zh", "zh").is_empty() && chain("fr", "fr").is_empty());
+        assert_eq!(chain("fr", "en"), vec!["mul-en"]);
+        assert_eq!(zh_punct("The more disturbing thing is that we fell into the trap.", "更令人不安的是 我们落入了陷阱"), "更令人不安的是，我们落入了陷阱。");
+        assert_eq!(zh_punct("Sorry to keep you waiting!", "抱歉让你久等了!"), "抱歉让你久等了！");
+        assert_eq!(zh_punct("What?", "什么"), "什么？");
     }
     #[test]
     fn phrases() {

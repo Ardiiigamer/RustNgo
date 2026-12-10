@@ -909,18 +909,10 @@ fn translate_auto(sh: &Shared, texts: &[String], spoken: bool) -> (Vec<Option<St
     (out, lang)
 }
 
-/// Service de traduction à utiliser. Le traducteur du PC (OPUS-MT) ne traduit que vers le
-/// français : dans une autre langue, Google est utilisé, sauf si l'utilisateur a choisi que rien ne
-/// sorte de l'ordinateur (alors rien n'est traduit plutôt que d'envoyer le texte à Google).
+/// Service de traduction à utiliser : celui choisi dans les réglages. Le traducteur du PC (OPUS-MT)
+/// traduit vers le français, l'anglais et le chinois, comme l'interface.
 fn effective_mode(sh: &Shared) -> Option<u8> {
-    let mode = sh.local.mode();
-    if rustngo::i18n::current() == rustngo::i18n::Lang::Fr {
-        return Some(mode);
-    }
-    if mode == super::local::LOCAL_ONLY {
-        return None;
-    }
-    Some(super::local::ONLINE_ONLY)
+    Some(sh.local.mode())
 }
 
 /// Un paquet de textes, langue détectée : premier service de Google, sinon le second.
@@ -930,7 +922,7 @@ fn translate_auto_batch(sh: &Shared, parts: &[&str]) -> Option<Vec<(String, Stri
         let (out, src) = sh.local.translate("auto", parts)?;
         Some(out.into_iter().zip(parts).map(|(o, p)| match o {
             Some(fr) => (fr, src.clone()),
-            None => (p.to_string(), "fr".to_string()),
+            None => (p.to_string(), rustngo::translate::target().to_string()),
         }).collect())
     };
     if mode == super::local::LOCAL_ONLY {
@@ -1389,6 +1381,48 @@ fn first_draft(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) 
     if lang.same_as_interface() {
         return vec![None; blocks.len()];
     }
+    // une phrase coupée entre plusieurs bulles est traduite d'un seul tenant, puis répartie entre elles
+    let chains = scans::chains(lang, blocks);
+    if chains.iter().all(|c| c.len() == 1) {
+        return draft_units(sh, lang, blocks, persist);
+    }
+    let units: Vec<scans::Block> = chains
+        .iter()
+        .map(|c| {
+            let mut u = blocks[c[0]].clone();
+            if c.len() > 1 {
+                u.text = c.iter().map(|i| blocks[*i].text.replace('\n', " ")).collect::<Vec<_>>().join(" ");
+            }
+            u
+        })
+        .collect();
+    let got = draft_units(sh, lang, &units, persist);
+    let mut raw: Vec<Option<String>> = vec![None; blocks.len()];
+    for (u, c) in chains.iter().enumerate() {
+        let Some(t) = &got[u] else { continue };
+        if c.len() == 1 {
+            raw[c[0]] = Some(t.clone());
+            continue;
+        }
+        let sources: Vec<&str> = c.iter().map(|i| blocks[*i].text.as_str()).collect();
+        let parts = scans::split_translation(t, &sources);
+        if parts.iter().any(|p| p.is_empty()) {
+            // trop court pour être réparti : chaque bulle sera traduite seule
+            let single = draft_units(sh, lang, &c.iter().map(|i| blocks[*i].clone()).collect::<Vec<_>>(), persist);
+            for (k, i) in c.iter().enumerate() {
+                raw[*i] = single[k].clone();
+            }
+        } else {
+            for (k, i) in c.iter().enumerate() {
+                raw[*i] = Some(parts[k].clone());
+            }
+        }
+    }
+    raw
+}
+
+/// Premier jet pour des bulles (ou des phrases déjà réunies) : reprises de la mémoire, sinon Google.
+fn draft_units(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) -> Vec<Option<String>> {
     // premier jet : bulles déjà vues reprises telles quelles, les autres en une requête par paquet
     let prepared: Vec<String> = blocks.iter().map(|b| scans::sentence_case(lang, &b.text)).collect();
     let mut raw: Vec<Option<String>> = vec![None; blocks.len()];
@@ -1434,7 +1468,7 @@ fn first_draft(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) 
 
 /// Traduit un paquet de bulles : premier service de Google, sinon le second.
 /// Si Google demande de ralentir, plus aucune demande pendant une minute (les bulles attendent).
-/// Traduction sur le PC d'un paquet de bulles (le texte reste tel quel s'il est déjà en français).
+/// Traduction sur le PC d'un paquet de bulles (le texte reste tel quel s'il est déjà dans la langue de l'interface).
 fn local_batch(sh: &Shared, src: &str, parts: &[&str]) -> Option<Vec<String>> {
     let t0 = std::time::Instant::now();
     let (out, _) = sh.local.translate(src, parts)?;
@@ -1454,7 +1488,7 @@ fn translate_batch(sh: &Shared, lang: Lang, parts: &[&str]) -> Option<Vec<String
     if parts.is_empty() {
         return Some(Vec::new());
     }
-    // le traducteur du PC (modèles OPUS-MT) traduit vers le français seulement
+    // le traducteur du PC (modèles OPUS-MT) traduit vers la langue de l'interface (français, anglais, chinois)
     let Some(mode) = effective_mode(sh) else { return None };
     let on_pc = |sh: &Shared| {
         let r = local_batch(sh, lang.code(), parts);

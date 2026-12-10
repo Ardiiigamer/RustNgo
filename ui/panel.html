@@ -476,7 +476,6 @@ const SCHEMA = [
     ['light_video', 'check', 'Vidéos légères : format que la carte graphique décode elle-même (nouveaux onglets)'],
     ['translator', 'select', 'Service de traduction (scans, sous-titres, pages)', [['auto', 'Google, puis le traducteur du PC si Google refuse (recommandé)'], ['local', 'Traducteur du PC uniquement : sans limite, rien ne sort de l’ordinateur'], ['online', 'Google uniquement']]],
     ['', 'note', 'Avec Google, les textes à traduire (bulles, sous-titres, textes de la page) lui sont envoyés, sans tes cookies ni ton compte. Le traducteur du PC garde tout sur l’ordinateur. En navigation privée, rien n’est gardé sur le disque.'],
-    ...(((window.__L || {}).lang || 'fr') !== 'fr' ? [['', 'note', 'Le traducteur du PC ne traduit que vers le français pour l’instant : avec l’interface dans une autre langue, Google est utilisé, et « Traducteur du PC uniquement » ne traduit rien (rien n’est envoyé à Google).']] : []),
     ['subs_fr', 'check', 'Sous-titres des vidéos traduits en français (dans toutes les vidéos qui en ont)'],
     ['preload_links', 'check', 'Préparer la page suivante quand la souris reste sur un lien (nouveaux onglets)'],
     ['cache_max_mb', 'select', 'Taille maximale du cache (au prochain démarrage)', [[100, '100 Mo'], [250, '250 Mo'], [500, '500 Mo'], [1000, '1 Go'], [0, 'Automatique']]],

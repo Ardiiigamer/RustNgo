@@ -1194,6 +1194,133 @@ pub fn parse_google_multi(body: &str, n: usize) -> Option<Vec<String>> {
     (out.len() == n && out.iter().all(|s| !s.trim().is_empty())).then_some(out)
 }
 
+// ------------------------------------------------------------------ phrases coupées entre deux bulles
+
+/// Mots qui ne terminent pas une phrase anglaise (« … FOR THE », « … THAT THE FACT WE FELL » + « INTO … »).
+/// (Pas les pronoms ni les verbes : « WHAT THE HELL DID YOU », « THAT'S WHAT IT WAS » se terminent bien ainsi.)
+const EN_OPEN_END: &[&str] = &[
+    "the", "a", "an", "of", "to", "in", "on", "for", "with", "and", "or", "but", "whose", "by", "from", "at", "my", "your",
+    "his", "her", "their", "our", "its", "than", "into", "onto", "about", "because", "very",
+];
+/// Mots qui commencent la suite d'une phrase (« INTO THE YELLOW MYSTERY CHURCH'S TRAP. »).
+const EN_OPEN_START: &[&str] = &[
+    "into", "onto", "to", "of", "and", "or", "but", "that", "who", "which", "whose", "where", "when", "because", "than", "as",
+    "with", "for", "from", "by", "in", "on", "at", "without", "until", "unless", "while", "then",
+];
+
+fn first_last_words(t: &str) -> (String, String) {
+    let words: Vec<String> = t
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    (words.first().cloned().unwrap_or_default(), words.last().cloned().unwrap_or_default())
+}
+
+/// Suites de bulles (déjà rangées dans l'ordre de lecture) qui forment une seule phrase anglaise :
+/// la première ne finit pas sa phrase (pas de ponctuation finale et un mot qui appelle une suite,
+/// ou une virgule suivie d'un mot de liaison) et la suivante est juste en dessous ou à côté.
+/// Traduites ensemble, puis la traduction est répartie entre les bulles.
+pub fn chains(lang: Lang, blocks: &[Block]) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut i = 0;
+    while i < blocks.len() {
+        let mut chain = vec![i];
+        while lang == Lang::En && chain.len() < 3 {
+            let (a, j) = (&blocks[*chain.last().unwrap()], chain.last().unwrap() + 1);
+            let Some(b) = blocks.get(j) else { break };
+            if continues(a, b) {
+                chain.push(j);
+            } else {
+                break;
+            }
+        }
+        i = chain.last().unwrap() + 1;
+        out.push(chain);
+    }
+    out
+}
+
+fn continues(a: &Block, b: &Block) -> bool {
+    let (ta, tb) = (a.text.trim(), b.text.trim());
+    let words = |t: &str| t.split_whitespace().filter(|w| w.chars().any(|c| c.is_alphabetic())).count();
+    if words(ta) < 3 || words(tb) < 2 || known_short(Lang::En, ta) || known_short(Lang::En, tb) || a.vertical || b.vertical {
+        return false;
+    }
+    if a.size <= 0.0 || b.size <= 0.0 || garbled(ta) || garbled(tb) {
+        return false;
+    }
+    // la première bulle finit sa phrase : pas de suite
+    if ta.ends_with(['.', '!', '?', '…', '"', '”', ')', ']', ':', ';']) {
+        return false;
+    }
+    // tailles de texte comparables (pas un titre suivi d'une bulle)
+    if a.size / b.size > 1.4 || b.size / a.size > 1.4 {
+        return false;
+    }
+    // la suivante vient juste après dans l'ordre de lecture ; dans un webtoon, la suite d'une phrase
+    // peut être loin plus bas (relevé : jusqu'à 80 lignes de texte d'écart)
+    let s = (a.size + b.size) / 2.0;
+    if gap(a.y, a.y + a.h, b.y, b.y + b.h) > 120.0 * s {
+        return false;
+    }
+    // un tiret final est une parole coupée (« … TOO FAR- »), pas une phrase qui continue
+    if ta.ends_with(['-', '—', '–']) {
+        return false;
+    }
+    let (_, last) = first_last_words(ta);
+    let (first, _) = first_last_words(tb);
+    // virgule finale, mot qui appelle une suite, ou suite qui commence par un mot de liaison
+    ta.ends_with(',') || EN_OPEN_END.contains(&last.as_str()) || EN_OPEN_START.contains(&first.as_str())
+}
+
+/// Répartit la traduction d'une phrase entre ses bulles, en proportion de la longueur du texte d'origine.
+/// Coupe sur une espace (de préférence juste après une virgule) ; sans espaces (chinois), entre deux
+/// caractères, de préférence après une virgule « ，、 ». Chaque bulle reçoit au moins un mot.
+pub fn split_translation(tr: &str, sources: &[&str]) -> Vec<String> {
+    let n = sources.len();
+    let chars: Vec<char> = tr.trim().chars().collect();
+    let len = chars.len();
+    if n <= 1 || len == 0 {
+        let mut v = vec![tr.trim().to_string()];
+        v.resize(n.max(1), String::new());
+        return v;
+    }
+    let spaced = chars.iter().filter(|c| **c == ' ').count() >= n - 1;
+    // positions de coupe possibles : la bulle suivante commence en p (l'espace en p est sautée)
+    let cands: Vec<usize> = (1..len).filter(|p| if spaced { chars[*p] == ' ' } else { !chars[*p].is_whitespace() && !"，。、！？…,.!?".contains(chars[*p]) }).collect();
+    let total: usize = sources.iter().map(|s| s.chars().count().max(1)).sum();
+    // une coupe après une virgule est bien plus naturelle : préférée jusqu'à 40 % de la phrase d'écart
+    let window = (len * 2 / 5).max(3);
+    let mut cuts: Vec<usize> = Vec::new();
+    let mut acc = 0usize;
+    for (k, s) in sources[..n - 1].iter().enumerate() {
+        acc += s.chars().count().max(1);
+        let target = acc * len / total;
+        let after_punct = |p: usize| p > 0 && matches!(chars[p - 1], ',' | ';' | ':' | '—' | '，' | '、' | '；' | '：');
+        let lo = cuts.last().copied().unwrap_or(0);
+        // il doit rester assez de positions pour les bulles suivantes
+        let left = n - 2 - k;
+        let ok: Vec<usize> = cands.iter().copied().filter(|p| *p > lo && cands.iter().filter(|q| **q > *p).count() >= left).collect();
+        let Some(best) = ok.into_iter().min_by_key(|p| {
+            let d = (*p as isize - target as isize).unsigned_abs();
+            if after_punct(*p) && d <= window { d } else { d + window }
+        }) else {
+            break;
+        };
+        cuts.push(best);
+    }
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for c in &cuts {
+        out.push(chars[start..*c].iter().collect::<String>().trim().to_string());
+        start = *c;
+    }
+    out.push(chars[start..].iter().collect::<String>().trim().to_string());
+    out.resize(n, String::new());
+    out
+}
+
 /// Paquets de bulles à traduire ensemble (une bulle par ligne, adresse de taille raisonnable).
 pub fn batches(texts: &[String]) -> Vec<Vec<usize>> {
     let mut out = Vec::new();
@@ -2528,6 +2655,24 @@ mod tests {
         assert_eq!(fix_ocr_en("YOV MVST GO NOW"), "YOU MUST GO NOW");
         assert_eq!(fix_ocr_en("I HAVE NEVER SEEN"), "I HAVE NEVER SEEN");
         assert_eq!(fix_ocr_en("G0LD"), "GOLD");
+        // phrase coupée en deux bulles : traduite ensemble, puis répartie
+        let b = |y: f32, t: &str| Block { x: 100.0, y, w: 300.0, h: 60.0, text: t.into(), vertical: false, size: 20.0 };
+        let page = [
+            b(0.0, "THE EVEN DISTURBING ONE IS THAT THE FACT WE FELL"),
+            b(700.0, "INTO THE YELLOW MYSTERY CHURCH'S TRAP."),
+            b(1400.0, "WHAT THE HELL DID YOU"),
+            b(2000.0, "I REMEMBER IT EXACTLY, AS IT WAS THE FIRST TIME."),
+            b(2600.0, "BUT THERE'S STILL SUCH A THING AS GOING TOO FAR-"),
+            b(3200.0, "ANOTHER SWORDSMAN..."),
+        ];
+        assert_eq!(chains(Lang::En, &page), vec![vec![0, 1], vec![2], vec![3], vec![4], vec![5]]);
+        let p = split_translation("Ce qui est encore plus inquiétant, c'est que nous soyons tombés dans le piège de l'église.", &[&page[0].text, &page[1].text]);
+        assert_eq!(p.len(), 2);
+        assert!(p.iter().all(|x| !x.is_empty()), "{p:?}");
+        assert_eq!(p.join(" "), "Ce qui est encore plus inquiétant, c'est que nous soyons tombés dans le piège de l'église.");
+        let z = split_translation("更令人不安的是，我们竟然掉进了黄色神秘教会的陷阱。", &["THE EVEN DISTURBING ONE IS THAT", "INTO THE TRAP."]);
+        assert!(z.iter().all(|x| !x.is_empty()) && z.concat() == "更令人不安的是，我们竟然掉进了黄色神秘教会的陷阱。", "{z:?}");
+        assert!(z[0].ends_with('，'), "{z:?}");
         // relevés sur les pages gardées pour l'étude
         assert_eq!(fix_ocr_en("WHAT TAUGHT MG IN THE PAST WAS AN OLD BOOK THAT I ACCIDENTALLY STUMGLEP UPON."), "WHAT TAUGHT ME IN THE PAST WAS AN OLD BOOK THAT I ACCIDENTALLY STUMBLED UPON.");
         assert_eq!(fix_ocr_en("THE OLD 800K"), "THE OLD BOOK");

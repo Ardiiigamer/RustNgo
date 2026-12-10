@@ -2,8 +2,10 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
-## 0.6.1 (10 décembre 2026) : Vols sans compte, copie du texte, scans mieux lus
+## 0.6.1 (10 décembre 2026) : Vols sans compte, copie du texte, scans mieux traduits
 
+- Traduction des scans : une phrase coupée entre deux bulles (« … THAT THE FACT WE FELL » puis « INTO THE TRAP. ») est traduite d’un seul tenant, puis répartie entre les bulles.
+- Traducteur du PC : il traduit aussi vers l’anglais et le chinois, comme l’interface de RustNgo (modèle anglais → chinois téléchargé une seule fois). Il arrive avec l’archive complète de la 0.6.1 : la mise à jour automatique ne remplace que RustNgo.exe.
 - Traduction des scans : les lettres mal lues dans les polices de BD anglaises sont mieux corrigées (« STUMGLEP » → STUMBLED, « 800K » → BOOK, « MV » → MY, « T SENSE » → I SENSE…), d’après les pages gardées pour l’étude.
 - Traduction des scans avec RustNgo en anglais ou en chinois : les répliques courtes ne sortent plus en français, les scans déjà dans la langue de RustNgo ne sont plus « traduits », et les corrections gardent la ponctuation de la langue.
 - Sur les sites qui empêchent de sélectionner ou de copier leur texte, l’interrupteur « Sélection et copie » du bouclier les débloque pour ce site (ou Alt+Maj+C).
