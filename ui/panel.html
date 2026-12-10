@@ -367,6 +367,7 @@ R.shield = () => {
   h += `<div class="card"><div class="big"><div class="num">${s.blockedPage}</div><div>éléments bloqués sur cette page<br><span class="note">${s.blockedTotal.toLocaleString(LOC)} depuis le lancement</span></div></div>`;
   if (s.host) h += sw('siteOn', `Bloqueur actif sur <b>${esc(s.host)}</b>`, s.adblock ? 'Désactive-le ici si le site ne fonctionne pas bien.' : 'Le bloqueur est coupé partout.', s.adblock && !s.siteAllowed, !s.adblock);
   if (s.host) h += sw('siteDark', `Mode sombre sur ${esc(s.host)}`, 'Assombrit le site s’il n’a pas de thème sombre (Alt+Maj+D).', s.dark);
+  if (s.host) h += sw('siteCopy', `Sélection et copie sur ${esc(s.host)}`, 'Pour les sites qui empêchent de sélectionner ou de copier leur texte (Alt+Maj+C).', s.copy);
   if (s.host && !s.private) h += sw('trust', `Site de confiance`, 'Ses cookies sont conservés quand on efface les cookies à la fermeture (tu restes connecté).', s.trusted);
   h += `</div><div class="card">`;
   h += sw('adblock_enabled', 'Bloquer les pubs et les pisteurs', 'Partout, sauf sur les sites que tu exclus.', s.adblock);
@@ -436,6 +437,7 @@ R.shield = () => {
   on('siteOn', (e) => send({ t: 'siteAllow', allow: !e.target.checked }));
   on('trust', (e) => send({ t: 'siteTrust', trust: e.target.checked }));
   on('siteDark', (e) => send({ t: 'siteDark', on: e.target.checked }));
+  on('siteCopy', (e) => send({ t: 'siteCopy', on: e.target.checked }));
   for (const k of ['adblock_enabled', 'adblock_youtube', 'hide_cookie_banners', 'clear_cookies_on_exit']) on(k, (e) => send({ t: 'set', key: k, value: e.target.checked }));
   on('tracking', (e) => send({ t: 'set', key: 'tracking_prevention', value: e.target.value }));
   $('upd').onclick = (e) => { e.target.disabled = true; e.target.textContent = 'Mise à jour…'; send({ t: 'updateLists' }); };

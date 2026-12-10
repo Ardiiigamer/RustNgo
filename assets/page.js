@@ -77,6 +77,26 @@
   }, true);
   addEventListener('blur', () => { G = null; hideHint(); });
 
+  /* ---------- sélection et copie débloquées (sites qui les empêchent, au choix de l'utilisateur) ---------- */
+  // Le texte redevient sélectionnable, et les blocages du site (sélection, copie, clic droit, Ctrl+C / Ctrl+A)
+  // sont arrêtés avant d'atteindre ses scripts. Seulement sur les sites choisis : ailleurs, rien ne change.
+  let copyEl = null;
+  const copyOn = () => !!copyEl;
+  const stopCopyBlock = (e) => { if (copyOn()) e.stopImmediatePropagation(); };
+  for (const t of ['selectstart', 'copy', 'cut', 'contextmenu']) addEventListener(t, stopCopyBlock, true);
+  addEventListener('keydown', (e) => {
+    if (copyOn() && (e.ctrlKey || e.metaKey) && !e.altKey && ['c', 'a', 'x'].includes((e.key || '').toLowerCase())) e.stopImmediatePropagation();
+  }, true);
+  const copyApply = () => {
+    const want = location.protocol.startsWith('http') && onList(CFG.copy);
+    if (want && !copyEl) {
+      copyEl = document.createElement('style');
+      copyEl.id = 'rng-copy';
+      copyEl.textContent = '*,*::before,*::after{-webkit-user-select:text!important;user-select:text!important}';
+      whenRoot(() => { if (copyEl) (document.head || document.documentElement).appendChild(copyEl); });
+    } else if (!want && copyEl) { copyEl.remove(); copyEl = null; }
+  };
+
   /* ---------- mode sombre des sites qui n'en ont pas ---------- */
   // Sous Windows, c'est le mode sombre de Chromium (réglé par RustNgo pour l'onglet, images intactes).
   // Ailleurs : couleurs inversées, puis images et vidéos remises à l'endroit ; rien si la page est déjà sombre.
@@ -153,6 +173,7 @@
     }
   };
   if (location.protocol.startsWith('http')) whenRoot(darkApply);
+  copyApply();
 
   /* ---------- texte de la page (recherche dans l'historique) ---------- */
   // RustNgo le demande une fois la page chargée ; une page avec un mot de passe ne le donne jamais.
@@ -476,7 +497,7 @@ html,body{overflow:hidden!important}`;
     zone,
     pip: (on) => { if (on) return !!PIP || pipOn(); pipOff(); return false; },
     sb: (id, segs) => { if (id === SB.id) SB.segs = Array.isArray(segs) ? segs : []; },
-    cfg: (c) => { CFG = Object.assign(CFG, c || {}); if (location.protocol.startsWith('http')) { if (darkEl) { darkEl.remove(); darkEl = null; } darkApply(); } },
+    cfg: (c) => { CFG = Object.assign(CFG, c || {}); if (location.protocol.startsWith('http')) { if (darkEl) { darkEl.remove(); darkEl = null; } darkApply(); copyApply(); } },
     dark: () => !!darkEl,
     text: () => ({ url: location.href, title: document.title, text: pageText() }),
     chapter: () => chap,

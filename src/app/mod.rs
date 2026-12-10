@@ -2304,7 +2304,7 @@ impl App {
     fn page_cfg(&self) -> Value {
         let s = &self.settings;
         // sous Windows, le mode sombre est celui de Chromium (images intactes) : la page n'inverse plus ses couleurs
-        json!({"gestures": s.mouse_gestures, "dark": {"mode": s.dark_mode, "on": s.dark_on, "off": s.dark_off, "native": cfg!(windows)}, "sb": s.sponsorblock})
+        json!({"gestures": s.mouse_gestures, "dark": {"mode": s.dark_mode, "on": s.dark_on, "off": s.dark_off, "native": cfg!(windows)}, "copy": s.copy_sites, "sb": s.sponsorblock})
     }
 
     fn page_script(&self) -> String {
@@ -2561,6 +2561,23 @@ impl App {
                 let host = host_of(&t.url);
                 wv2::set_auto_dark(&wv.webview(), t.url.starts_with("http") && !host.is_empty() && self.dark_for(&host));
             }
+        }
+    }
+
+    /// Sélection et copie du texte débloquées sur ce site ?
+    fn copy_for(&self, host: &str) -> bool {
+        self.settings.copy_sites.iter().any(|p| host_matches(host, p))
+    }
+
+    fn set_copy_site(&mut self, host: &str, on: bool) {
+        let mut l = self.settings.copy_sites.clone();
+        l.retain(|p| !host_matches(host, p));
+        if on {
+            l.push(host.to_string());
+        }
+        self.set_setting("copy_sites", json!(l));
+        if self.panel_kind == "shield" {
+            self.panel_dirty = true;
         }
     }
 
@@ -4232,6 +4249,15 @@ impl App {
                     self.set_dark_site(&host, on);
                 }
             }
+            "copySite" => {
+                let host = self.tabs.get(self.active).map(|t| host_of(&t.url)).unwrap_or_default();
+                if !host.is_empty() {
+                    let on = !self.copy_for(&host);
+                    self.set_copy_site(&host, on);
+                    let msg = if on { format!("Sélection et copie du texte débloquées sur {host}.") } else { format!("Sélection et copie du texte : {host} décide à nouveau.") };
+                    self.info("copy", &msg);
+                }
+            }
             "reader" => self.toggle_reader(),
             "library" => self.toggle_panel("library"),
             "follow" => self.toggle_follow(),
@@ -5044,6 +5070,7 @@ impl App {
                     "security": self.tabs.get(self.active).filter(|t| t.sec_url == t.url).map(|t| t.security.iter().map(|f| json!({"level": f.level, "name": rustngo::security::level_name(f.level), "title": f.title, "detail": f.detail})).collect::<Vec<_>>()).unwrap_or_default(),
                     "youtube": s.adblock_youtube, "cookieBanners": s.hide_cookie_banners,
                     "dark": !host.is_empty() && self.dark_for(&host),
+                    "copy": !host.is_empty() && self.copy_for(&host),
                     "tracking": s.tracking_prevention, "clearCookies": s.clear_cookies_on_exit,
                     "lists": self.lists_status,
                     "stats": self.shared.stats.borrow().summary(&today()),
@@ -5322,6 +5349,12 @@ impl App {
                 let host = self.tabs.get(self.active).map(|t| host_of(&t.url)).unwrap_or_default();
                 if !host.is_empty() {
                     self.set_dark_site(&host, m["on"].as_bool().unwrap_or(false));
+                }
+            }
+            "siteCopy" => {
+                let host = self.tabs.get(self.active).map(|t| host_of(&t.url)).unwrap_or_default();
+                if !host.is_empty() {
+                    self.set_copy_site(&host, m["on"].as_bool().unwrap_or(false));
                 }
             }
             "siteTrust" => {

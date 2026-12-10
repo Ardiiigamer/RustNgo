@@ -99,6 +99,8 @@ pub struct Settings {
     /// sites toujours assombris / jamais assombris
     pub dark_on: Vec<String>,
     pub dark_off: Vec<String>,
+    /// sites où la sélection et la copie du texte sont débloquées (sites qui les empêchent)
+    pub copy_sites: Vec<String>,
     /// passer les passages sponsorisés des vidéos YouTube (SponsorBlock)
     pub sponsorblock: bool,
     /// installer tout seul les nouvelles versions publiées sur GitHub (vérifiées)
@@ -225,6 +227,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { action: "pip", label: "Vidéo flottante", keys: &["alt+80"] },
     Shortcut { action: "screenshot", label: "Capture de la page", keys: &["ctrl+shift+83"] },
     Shortcut { action: "darkSite", label: "Mode sombre pour ce site", keys: &["alt+shift+68"] },
+    Shortcut { action: "copySite", label: "Débloquer la copie sur ce site", keys: &["alt+shift+67"] },
     Shortcut { action: "fullscreen", label: "Plein écran", keys: &["122"] },
 ];
 
@@ -345,6 +348,7 @@ impl Default for Settings {
             dark_mode: "off".into(),
             dark_on: Vec::new(),
             dark_off: Vec::new(),
+            copy_sites: Vec::new(),
             sponsorblock: true,
             auto_update: true,
             update_pin: String::new(),
@@ -552,6 +556,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("Lire à voix haute", "speak"),
     ("Capture de la page", "screenshot"),
     ("Mode sombre pour ce site", "darkSite"),
+    ("Débloquer la copie sur ce site", "copySite"),
     ("Vidéo flottante", "pip"),
     ("Épingler ou détacher l'onglet", "pinTab"),
     ("Dupliquer l'onglet", "duplicateTab"),
