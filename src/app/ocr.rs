@@ -1098,6 +1098,13 @@ fn process(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrEngine>
     // 2. bulles restées sans traduction (Google indisponible la dernière fois) : nouvel essai
     let lang = analysis["lang"].as_str().and_then(Lang::from_code).unwrap_or(Lang::En);
     let mut analysis = analysis;
+    // scans déjà dans la langue de l'interface (anglais avec RustNgo en anglais…) : rien à traduire
+    if lang.same_as_interface() {
+        analysis["blocks"] = json!([]);
+        analysis["pending"] = json!(0);
+        analysis["same"] = json!(true);
+        return Ok(analysis);
+    }
     let empty: Vec<usize> = analysis["blocks"]
         .as_array()
         .map(|a| a.iter().enumerate().filter(|(_, b)| b["raw"].as_str().unwrap_or("").is_empty() && scans::short(lang, b["src"].as_str().unwrap_or("")).is_none()).map(|(i, _)| i).collect())
@@ -1378,6 +1385,10 @@ fn analyze_image(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrE
 /// Premier jet de traduction : phrases déjà vues reprises telles quelles, les autres envoyées
 /// à Google par paquets (noms et termes protégés).
 fn first_draft(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) -> Vec<Option<String>> {
+    // déjà dans la langue de l'interface : rien à demander à Google
+    if lang.same_as_interface() {
+        return vec![None; blocks.len()];
+    }
     // premier jet : bulles déjà vues reprises telles quelles, les autres en une requête par paquet
     let prepared: Vec<String> = blocks.iter().map(|b| scans::sentence_case(lang, &b.text)).collect();
     let mut raw: Vec<Option<String>> = vec![None; blocks.len()];

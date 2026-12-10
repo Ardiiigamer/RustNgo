@@ -23,6 +23,10 @@ pub enum Lang {
 
 impl Lang {
     pub const ALL: [Lang; 4] = [Lang::Ko, Lang::Ja, Lang::Zh, Lang::En];
+    /// Les scans sont-ils déjà dans la langue de l'interface ? (anglais lu en anglais, chinois en chinois)
+    pub fn same_as_interface(self) -> bool {
+        matches!((self, crate::i18n::current()), (Lang::En, crate::i18n::Lang::En) | (Lang::Zh, crate::i18n::Lang::Zh))
+    }
     /// Code pour la page et le traducteur
     pub fn code(self) -> &'static str {
         match self {
@@ -279,9 +283,12 @@ fn en_words() -> &'static HashMap<&'static str, u32> {
 }
 
 /// Lettres que Windows confond dans les polices de bande dessinée : D lu P, G lu &, U lu LI…
+/// Relevé sur les pages gardées pour l'étude : G lu pour B ou E (« GUILT », « CAMG »), M pour H (« SMUT UP »),
+/// K, A ou G pour H (« ENOUGK », « ANOTAER », « WGO »), V pour Y (« MV »), T pour I (« TS »), C pour E (« BECOMC »).
 const OCR_SWAPS: &[(&str, &str)] = &[
     ("p", "d"), ("&", "g"), ("li", "u"), ("3", "b"), ("0", "o"), ("1", "i"), ("1", "l"), ("5", "s"), ("6", "g"),
     ("8", "b"), ("7", "t"), ("|", "i"), ("$", "s"), ("rn", "m"), ("cl", "d"),
+    ("g", "b"), ("g", "e"), ("g", "h"), ("m", "h"), ("k", "h"), ("a", "h"), ("v", "y"), ("t", "i"), ("c", "e"),
 ];
 
 /// Mot (en minuscules) mal lu : la version corrigée si elle est un mot anglais nettement plus courant
@@ -300,7 +307,7 @@ pub fn dict_fix(low: &str) -> Option<String> {
             start += p + from.len();
         }
     }
-    if opts.is_empty() || opts.len() > 8 {
+    if opts.is_empty() || opts.len() > 10 {
         return None;
     }
     let mut best: Option<(u32, u32, String)> = None;
@@ -318,9 +325,11 @@ pub fn dict_fix(low: &str) -> Option<String> {
             at = o.0 + o.1;
         }
         cand.push_str(&low[at..]);
-        if let Some(&r) = words.get(cand.as_str()) {
+        // le moins de lettres changées d'abord (« MG » → ME plutôt que HE), puis le mot le plus courant ;
+        // les mots rares (sigles, abréviations : « HRH », « WYO ») ne servent pas de correction
+        if let Some(&r) = words.get(cand.as_str()).filter(|r| **r < 20_000 || cand.len() >= 6) {
             let n = mask.count_ones();
-            if best.as_ref().map(|b| (r, n) < (b.0, b.1)).unwrap_or(true) {
+            if best.as_ref().map(|b| (n, r) < (b.1, b.0)).unwrap_or(true) {
                 best = Some((r, n, cand));
             }
         }
@@ -357,6 +366,14 @@ pub fn fix_ocr_en(s: &str) -> String {
     for w in s.split(' ') {
         let letters: String = w.chars().filter(|c| c.is_alphabetic()).collect();
         let mut nw = w.to_string();
+        // une seule lettre au milieu de chiffres (« 800K ») : corrigé seulement si ça donne un vrai mot
+        if letters.len() == 1 && letters.chars().all(|c| c.is_uppercase()) && w.chars().filter(|c| c.is_ascii_digit()).count() >= 2 {
+            let core: String = w.chars().filter(|c| c.is_alphanumeric()).collect();
+            let mapped: String = core.chars().map(|c| match c { '0' => 'o', '1' => 'i', '5' => 's', '6' => 'g', '8' => 'b', c => c.to_ascii_lowercase() }).collect();
+            if mapped.chars().all(|c| c.is_ascii_alphabetic()) && mapped.len() >= 3 && en_words().get(mapped.as_str()).map(|r| *r < 20_000).unwrap_or(false) {
+                nw = w.replacen(core.as_str(), &mapped.to_uppercase(), 1);
+            }
+        }
         if letters.len() >= 2 && letters.chars().all(|c| c.is_uppercase()) {
             // chiffres lus à la place de lettres (« G0LD », « VSIN6 »), sauf les ordinaux (« 1ST », « 3RD »)
             let core: String = nw.chars().filter(|c| c.is_alphanumeric()).collect();
@@ -393,7 +410,8 @@ pub fn fix_ocr_en(s: &str) -> String {
     const AFTER_I: &[&str] = &["AM", "WILL", "CAN", "WAS", "HAVE", "HAD", "DON'T", "DIDN'T", "CAN'T", "WON'T", "DID", "KNOW", "THINK", "WANT", "MUST",
         "SHOULD", "COULD", "WOULD", "NEED", "SEE", "SAW", "SAID", "JUST", "ALSO", "NEVER", "ALWAYS", "REALLY", "FEEL", "FELT", "THOUGHT", "GUESS", "MEAN", "LOVE", "HATE"];
     for i in 0..out.len() {
-        if out[i] == "1" {
+        // « T SENSE NO MANA » : un T isolé lu à la place du pronom I (même règle que pour le 1)
+        if out[i] == "1" || (out[i] == "T" && out.len() > 1) {
             let next = out.get(i + 1).map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')).unwrap_or("");
             let prev_word = i == 0 || out[i - 1].chars().any(|c| c.is_alphabetic()) || out[i - 1].ends_with([',', '.', '!', '?', '…']);
             const UNITS: &[&str] = &["HOUR", "DAY", "WEEK", "MONTH", "YEAR", "MINUTE", "SECOND", "TIME", "MORE", "OF", "ON", "OR", "AND", "PERSON", "MAN", "WOMAN", "STEP", "SHOT", "HIT", "MOVE"];
@@ -452,7 +470,7 @@ pub fn ocr_quality(lang: Lang, text: &str) -> f32 {
 
 /// Bloc à ignorer : bruit de lecture (« QQ », « ee4/Q ») ou onomatopée dessinée en grand (« Owns. »).
 pub fn noise(lang: Lang, b: &Block, page_size: f32) -> bool {
-    if short(lang, &b.text).is_some() || lang != Lang::En {
+    if known_short(lang, &b.text) || lang != Lang::En {
         return false;
     }
     const SMALL: &[&str] = &[
@@ -1853,7 +1871,20 @@ fn shorts(lang: Lang) -> &'static [(&'static str, &'static str)] {
 }
 
 /// Traduction maison d'une bulle courte, avec sa ponctuation.
+/// Réplique courte connue (« WHAT?! », « 뭐야?! »), quelle que soit la langue de l'interface.
+pub fn known_short(lang: Lang, src: &str) -> bool {
+    short_fr(lang, src).is_some()
+}
+
+/// Traduction maison d'une réplique courte : en français seulement (sinon c'est Google qui traduit).
 pub fn short(lang: Lang, src: &str) -> Option<String> {
+    if crate::i18n::current() != crate::i18n::Lang::Fr {
+        return None;
+    }
+    short_fr(lang, src)
+}
+
+fn short_fr(lang: Lang, src: &str) -> Option<String> {
     let k = key(src);
     if k.is_empty() || k.chars().count() > 14 {
         return None;
@@ -2497,6 +2528,16 @@ mod tests {
         assert_eq!(fix_ocr_en("YOV MVST GO NOW"), "YOU MUST GO NOW");
         assert_eq!(fix_ocr_en("I HAVE NEVER SEEN"), "I HAVE NEVER SEEN");
         assert_eq!(fix_ocr_en("G0LD"), "GOLD");
+        // relevés sur les pages gardées pour l'étude
+        assert_eq!(fix_ocr_en("WHAT TAUGHT MG IN THE PAST WAS AN OLD BOOK THAT I ACCIDENTALLY STUMGLEP UPON."), "WHAT TAUGHT ME IN THE PAST WAS AN OLD BOOK THAT I ACCIDENTALLY STUMBLED UPON.");
+        assert_eq!(fix_ocr_en("THE OLD 800K"), "THE OLD BOOK");
+        assert_eq!(fix_ocr_en("BUT THERE'S STILL SUCG A THING"), "BUT THERE'S STILL SUCH A THING");
+        assert_eq!(fix_ocr_en("T SENSE NO MANA FROM YOU."), "I SENSE NO MANA FROM YOU.");
+        assert_eq!(fix_ocr_en("STRENGTH ALONE TS JUSTICE"), "STRENGTH ALONE IS JUSTICE");
+        assert_eq!(fix_ocr_en("BEFORE MV FLAME"), "BEFORE MY FLAME");
+        assert_eq!(fix_ocr_en("YOU MEAN TME"), "YOU MEAN THE");
+        assert_eq!(fix_ocr_en("A WEAKLING MRG NO MANA"), "A WEAKLING MRG NO MANA");
+        assert_eq!(fix_ocr_en("\"SEVERIN& SLAVE.\""), "\"SEVERING SLAVE.\"");
         assert_eq!(fix_ocr_en("WHAT IF WE CAN'T GET OVT EVEN VSIN6 THAT"), "WHAT IF WE CAN'T GET OUT EVEN USING THAT");
         assert_eq!(fix_ocr_en("THE 1ST TIME, LEVEL 5"), "THE 1ST TIME, LEVEL 5");
         assert_eq!(fix_ocr_en("I'M SVRE... OVER"), "I'M SURE... OVER");

@@ -2,8 +2,10 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
-## 0.6.1 (10 décembre 2026) : Vols sans compte Travelpayouts, copie du texte débloquée
+## 0.6.1 (10 décembre 2026) : Vols sans compte, copie du texte, scans mieux lus
 
+- Traduction des scans : les lettres mal lues dans les polices de BD anglaises sont mieux corrigées (« STUMGLEP » → STUMBLED, « 800K » → BOOK, « MV » → MY, « T SENSE » → I SENSE…), d’après les pages gardées pour l’étude.
+- Traduction des scans avec RustNgo en anglais ou en chinois : les répliques courtes ne sortent plus en français, les scans déjà dans la langue de RustNgo ne sont plus « traduits », et les corrections gardent la ponctuation de la langue.
 - Sur les sites qui empêchent de sélectionner ou de copier leur texte, l’interrupteur « Sélection et copie » du bouclier les débloque pour ce site (ou Alt+Maj+C).
 - La page Vols marche sans compte Travelpayouts : la recherche « Un trajet » à dates précises s’ouvre sur Aviasales, avec les prix en direct. Avec une clé, les prix s’affichent toujours dans RustNgo.
 - Liens partenaires officiels de Travelpayouts quand l’identifiant partenaire et le numéro du projet sont renseignés (nouveau champ « Numéro du projet »).

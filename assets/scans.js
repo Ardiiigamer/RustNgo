@@ -312,6 +312,11 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     done++;
     render(img, st);
     setStatus();
+    // scans déjà dans la langue de RustNgo : on le dit une fois, sans rien poser sur les images
+    if (r.same && !sameSaid) {
+      sameSaid = true;
+      say(_t('Ces scans sont déjà dans la langue de RustNgo : rien à traduire. Choisis la langue des scans dans le menu si elle est mal reconnue.'));
+    }
     // Google n'a pas répondu pour certaines bulles : nouvel essai un peu plus tard
     if (r.pending > 0 && (st.retries || 0) < 6) {
       st.retries = (st.retries || 0) + 1;
@@ -423,10 +428,10 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     $('page').textContent = _t('Traduire le texte de la page');
   }
   $('page').onclick = () => (PT.on ? stopPage() : startPage());
-  // page dans une autre langue que le français : son texte est traduit d'office
+  // page dans une autre langue que celle de RustNgo : son texte est traduit d'office
   try {
     const hl = (document.documentElement.getAttribute('lang') || '').toLowerCase();
-    if (hl && !hl.startsWith('fr')) setTimeout(startPage, 400);
+    if (hl && !hl.startsWith(FRENCH ? 'fr' : LANG)) setTimeout(startPage, 400);
   } catch (e) {}
 
   /* ---------- bulle oubliée : entourée à la main ---------- */
@@ -707,8 +712,9 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       el.removeEventListener('blur', onBlur);
       el.contentEditable = 'false';
       // tel que tapé (sans les capitales d'affichage), avec la typographie française
-      const fr = el.textContent.replace(/\s+/g, ' ').trim()
-        .replace(/\.\.\./g, '…').replace(/\s*([?!;]+)/g, '\u202F$1').replace(/\s*:/g, '\u00A0:')
+      const typed = el.textContent.replace(/\s+/g, ' ').trim().replace(/\.\.\./g, '…');
+      const fr = !FRENCH ? typed : typed
+        .replace(/\s*([?!;]+)/g, '\u202F$1').replace(/\s*:/g, '\u00A0:')
         .replace(/[“"]\s*([^”"]+?)\s*[”"]/g, '«\u00A0$1\u00A0»').replace(/^\u202F/, '');
       if (!save || !fr || fr === before) { el.firstChild && (el.firstChild.textContent = before); return; }
       // même bulle ailleurs dans la page : corrigée aussi
@@ -731,6 +737,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
   }
 
   /* ---------- lecture du texte à installer dans Windows ---------- */
+  let sameSaid = false;
   const names = { ko: _t('le coréen'), ja: _t('le japonais'), zh: _t('le chinois'), en: _t('l’anglais') };
   let HINT = '';
   function needInstall(miss, want) {
