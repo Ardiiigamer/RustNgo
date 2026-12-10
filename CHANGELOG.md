@@ -2,6 +2,12 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.5.2 (10 décembre 2026) : RustNgo dans la barre des tâches de Windows
+
+- Clic droit sur RustNgo dans la barre des tâches (ou le menu Démarrer) : Nouvel onglet, Nouvel onglet privé, Vols pas chers, Bibliothèque de scans et À lire plus tard, en un clic.
+- La progression des téléchargements s’affiche sur le bouton de RustNgo dans la barre des tâches (vert pendant le téléchargement, jaune en pause).
+- Un téléchargement fini pendant que tu es dans une autre fenêtre : le bouton de RustNgo clignote dans la barre des tâches.
+
 ## 0.5.1 (10 décembre 2026) : Statistiques, lecture à voix haute et articles hors ligne
 
 - Statistiques du bloqueur : ce qui a été bloqué aujourd’hui, sur 7 et 30 jours, les domaines les plus bloqués et une estimation des téléchargements évités (panneau Bloqueur sur le PC, Réglages sur le téléphone). Tout reste sur l’appareil ; en navigation privée, les domaines ne sont pas notés.

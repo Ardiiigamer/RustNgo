@@ -131,7 +131,7 @@ pub fn cli_target(arg: &str) -> Option<String> {
 }
 
 pub fn cli_targets() -> Vec<String> {
-    std::env::args().skip(1).filter_map(|a| cli_target(&a)).collect()
+    std::env::args().skip(1).filter_map(|a| super::task_arg(&a).or_else(|| cli_target(&a))).collect()
 }
 
 /// Deuxième lancement (lien cliqué ailleurs) : on transmet les adresses à la fenêtre déjà ouverte.

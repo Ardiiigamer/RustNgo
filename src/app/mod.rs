@@ -594,6 +594,14 @@ const VOLS: &str = "rustngo:vols";
 const NOUVEAUTES: &str = "rustngo:nouveautes";
 
 /// Pages intégrées à RustNgo (chargées en HTML, sans adresse web)
+/// Raccourci de la barre des tâches (« --tache=vols ») : transmis comme « rustngo:tache:vols ».
+const TASK: &str = "rustngo:tache:";
+
+pub(crate) fn task_arg(a: &str) -> Option<String> {
+    let t = a.trim().strip_prefix("--tache=")?;
+    ["nouvel-onglet", "prive", "vols", "bibliotheque", "plus-tard"].contains(&t).then(|| format!("{TASK}{t}"))
+}
+
 /// Article gardé pour plus tard, lu hors ligne : « rustngo:plustard:<identifiant> »
 const LATER: &str = "rustngo:plustard:";
 
@@ -745,6 +753,8 @@ struct App {
     phone: phone::Phone,
     /// articles gardés pour plus tard (liste ; le texte est dans un fichier par article)
     later: rustngo::later::Later,
+    /// progression affichée sur le bouton de la barre des tâches
+    taskbar_state: sys::Progress,
     /// voix de l'appareil (Linux) pour la lecture à voix haute
     speaker: speech::Speaker,
     tts_native: bool,
@@ -1083,6 +1093,7 @@ pub fn main() {
         phone: Default::default(),
         speaker: Default::default(),
         later: Default::default(),
+        taskbar_state: sys::Progress::None,
         tts_native: speech::available(),
         diag_pages: 0,
         reload_on_engine: false,
@@ -1180,6 +1191,7 @@ impl App {
             self.active = session.active.min(self.tabs.len() - 1);
             self.normalize_tabs();
         }
+        let (tasks, urls): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| u.starts_with(TASK));
         for u in &urls {
             let id = self.alloc_id();
             let target = if u.starts_with("file:") { u.clone() } else { to_url(u, &self.settings.search_engine) };
@@ -1196,6 +1208,55 @@ impl App {
         let a = self.active;
         self.show_tab(a);
         self.layout();
+        for t in &tasks {
+            self.run_task(t);
+        }
+        #[cfg(windows)]
+        if let Err(e) = sys::set_jump_list() {
+            debug_log(&self.paths, &format!("liste de raccourcis de la barre des tâches : {e}"));
+        }
+    }
+
+    /// Raccourci choisi dans la barre des tâches (clic droit sur RustNgo).
+    fn run_task(&mut self, t: &str) {
+        match t.strip_prefix(TASK).unwrap_or("") {
+            "nouvel-onglet" => {
+                self.open_tab(NEWTAB, false, true, false);
+                self.focus_address();
+            }
+            "prive" => {
+                self.open_tab(NEWTAB, true, true, false);
+                self.focus_address();
+            }
+            "vols" => self.action("vols"),
+            "bibliotheque" if self.panel_kind != "library" => self.toggle_panel("library"),
+            "plus-tard" if self.panel_kind != "bookmarks" => self.toggle_panel("bookmarks"),
+            _ => {}
+        }
+    }
+
+    /// Progression des téléchargements sur le bouton de RustNgo dans la barre des tâches.
+    fn taskbar_downloads(&mut self) {
+        #[cfg(windows)]
+        use tao::platform::windows::WindowExtWindows;
+        let active: Vec<&Download> = self.downloads.items.iter().filter(|d| d.state == DlState::Progress).collect();
+        let p = if active.is_empty() {
+            sys::Progress::None
+        } else if active.iter().any(|d| d.total == 0) {
+            sys::Progress::Indeterminate
+        } else {
+            let done: u64 = active.iter().map(|d| d.received.min(d.total)).sum();
+            let total: u64 = active.iter().map(|d| d.total).sum();
+            if active.iter().all(|d| d.paused) {
+                sys::Progress::Paused(done, total)
+            } else {
+                sys::Progress::Normal(done, total)
+            }
+        };
+        if p != self.taskbar_state {
+            self.taskbar_state = p;
+            sys::taskbar_progress(self.window.hwnd(), p);
+        }
     }
 
     fn alloc_id(&mut self) -> u32 {
@@ -1697,6 +1758,10 @@ impl App {
             }
             Ev::FilterWake => {}
             Ev::OpenUrls(urls) => {
+                let (tasks, urls): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| u.starts_with(TASK));
+                for t in &tasks {
+                    self.run_task(t);
+                }
                 let n = urls.len();
                 for (i, u) in urls.iter().enumerate() {
                     let target = if u.starts_with("file:") { u.clone() } else { to_url(u, &self.settings.search_engine) };
@@ -5541,6 +5606,11 @@ impl App {
                     self.shared.dl_ops.borrow_mut().remove(&id);
                     self.dl_rate.remove(&id);
                 }
+                if finished_ok.is_some() && !self.window.is_focused() {
+                    #[cfg(windows)]
+                    use tao::platform::windows::WindowExtWindows;
+                    sys::flash_taskbar(self.window.hwnd());
+                }
                 if let Some(name) = finished_ok {
                     // panneau fermé : un avis propose d'ouvrir le fichier
                     if !(self.panel.is_some() && self.panel_kind == "downloads") {
@@ -5552,6 +5622,7 @@ impl App {
             }
         }
         self.update_awake();
+        self.taskbar_downloads();
         self.downloads.dirty = true;
         self.ui_dirty = true;
         if self.panel_kind == "downloads" {
@@ -6189,3 +6260,16 @@ fn pump_until<T>(rx: &std::sync::mpsc::Receiver<T>, timeout: Duration) -> Option
 
 #[allow(dead_code)]
 fn _unused(_: PathBuf) {}
+
+#[cfg(test)]
+mod essais_taches {
+    use super::task_arg;
+
+    #[test]
+    fn raccourcis_de_la_barre_des_taches() {
+        assert_eq!(task_arg("--tache=vols").as_deref(), Some("rustngo:tache:vols"));
+        assert_eq!(task_arg("--tache=prive").as_deref(), Some("rustngo:tache:prive"));
+        assert_eq!(task_arg("--tache=effacer-tout"), None);
+        assert_eq!(task_arg("https://exemple.fr"), None);
+    }
+}

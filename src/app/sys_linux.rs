@@ -514,3 +514,17 @@ pub fn decode_bgra(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     }
     Some((w, h, out))
 }
+
+// ------------------------------------------------------------------ barre des tâches (Windows seulement)
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Progress {
+    None,
+    Indeterminate,
+    Normal(u64, u64),
+    Paused(u64, u64),
+}
+
+pub fn taskbar_progress(_hwnd: isize, _p: Progress) {}
+
+pub fn flash_taskbar(_hwnd: isize) {}

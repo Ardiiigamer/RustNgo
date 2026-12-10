@@ -821,3 +821,98 @@ pub fn reencode_jpeg(bytes: &[u8], max_w: u32, max_h: u32) -> Option<Vec<u8>> {
     r.ReadBytes(&mut buf).ok()?;
     Some(buf)
 }
+
+// ------------------------------------------------------------------ barre des tâches
+
+/// Raccourcis du clic droit sur RustNgo dans la barre des tâches (et le menu Démarrer).
+pub const TASKS: &[(&str, &str, &str)] = &[
+    ("nouvel-onglet", "Nouvel onglet", "Ouvrir un nouvel onglet"),
+    ("prive", "Nouvel onglet privé", "Navigation privée : rien n'est gardé"),
+    ("vols", "Vols pas chers", "Chercher des vols pas chers"),
+    ("bibliotheque", "Bibliothèque de scans", "Séries suivies et nouveaux chapitres"),
+    ("plus-tard", "À lire plus tard", "Articles gardés, lisibles sans connexion"),
+];
+
+/// Pose la liste des raccourcis (« liste de raccourcis » de Windows). Erreur : rien n'est changé.
+pub fn set_jump_list() -> windows::core::Result<()> {
+    use windows::core::Interface;
+    use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+    use windows::Win32::UI::Shell::{DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink};
+    let exe = std::env::current_exe().map_err(|_| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
+    let exe = HSTRING::from(exe.as_os_str());
+    unsafe {
+        let list: ICustomDestinationList = CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)?;
+        let mut slots = 0u32;
+        let _removed: IObjectArray = list.BeginList(&mut slots)?;
+        let tasks: IObjectCollection = CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
+        for (arg, title, tip) in TASKS {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&exe)?;
+            link.SetArguments(&HSTRING::from(format!("--tache={arg}")))?;
+            link.SetIconLocation(&exe, 0)?;
+            link.SetDescription(&HSTRING::from(*tip))?;
+            let ps: IPropertyStore = link.cast()?;
+            ps.SetValue(&PKEY_Title, &PROPVARIANT::from(*title))?;
+            ps.Commit()?;
+            tasks.AddObject(&link)?;
+        }
+        let arr: IObjectArray = tasks.cast()?;
+        list.AddUserTasks(&arr)?;
+        list.CommitList()?;
+    }
+    Ok(())
+}
+
+/// État de la barre de progression sur le bouton de RustNgo dans la barre des tâches.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Progress {
+    None,
+    Indeterminate,
+    Normal(u64, u64),
+    Paused(u64, u64),
+}
+
+thread_local! {
+    static TASKBAR: std::cell::RefCell<Option<windows::Win32::UI::Shell::ITaskbarList3>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn taskbar_progress(hwnd: isize, p: Progress) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList, TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED};
+    TASKBAR.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.is_none() {
+            let created: windows::core::Result<ITaskbarList3> = unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) };
+            if let Ok(tb) = created {
+                if unsafe { tb.HrInit() }.is_ok() {
+                    *t = Some(tb);
+                }
+            }
+        }
+        let Some(tb) = t.as_ref() else { return };
+        let w = HWND(hwnd as *mut _);
+        unsafe {
+            let _ = match p {
+                Progress::None => tb.SetProgressState(w, TBPF_NOPROGRESS),
+                Progress::Indeterminate => tb.SetProgressState(w, TBPF_INDETERMINATE),
+                Progress::Normal(done, total) => tb.SetProgressState(w, TBPF_NORMAL).and_then(|_| tb.SetProgressValue(w, done, total.max(1))),
+                Progress::Paused(done, total) => tb.SetProgressState(w, TBPF_PAUSED).and_then(|_| tb.SetProgressValue(w, done, total.max(1))),
+            };
+        }
+    });
+}
+
+/// Fait clignoter le bouton de RustNgo dans la barre des tâches (jusqu'à ce que la fenêtre revienne au premier plan).
+pub fn flash_taskbar(hwnd: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{FlashWindowEx, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY};
+    let info = FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd: HWND(hwnd as *mut _), dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 3, dwTimeout: 0 };
+    unsafe {
+        let _ = FlashWindowEx(&info);
+    }
+}
