@@ -13,8 +13,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-gnu
-      - name: Outils de compilation Windows (mingw-w64)
-        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      # mingw-w64 pour la version Windows ; WebKitGTK et GTK pour la version Linux (depuis 0.4.0)
+      - name: Outils de compilation (Windows et Linux)
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev
       - uses: Swatinem/rust-cache@v2
       - name: Tests
         run: |
