@@ -11,6 +11,7 @@ mod default_browser;
 mod local;
 mod ocr;
 mod phone;
+mod speech;
 #[cfg(windows)]
 mod sys;
 #[cfg(target_os = "linux")]
@@ -305,6 +306,8 @@ pub enum Ev {
     VersionReady(String, bool, Result<String, String>),
     /// synchronisation avec le téléphone (association, échange)
     Phone(phone::PhoneEv),
+    /// la voix de l'appareil a fini un paragraphe (onglet, n° du paragraphe, réussi ?)
+    Said(u32, u64, bool),
     /// Linux : règles de blocage WebKit prêtes (identifiant, JSON, nombre de règles)
     #[cfg(target_os = "linux")]
     CbRules(String, String, usize),
@@ -321,6 +324,8 @@ pub struct Shared {
     allow: RefCell<Vec<String>>,
     blocked_total: Cell<u64>,
     popups_blocked: Cell<u64>,
+    /// statistiques du bloqueur (jour par jour, domaines)
+    stats: RefCell<rustngo::stats::BlockStats>,
     dl_ops: RefCell<HashMap<u64, wv2::DlOp>>,
     dl_next: Cell<u64>,
     /// raccourcis clavier : « ctrl+shift+84 » → action
@@ -566,6 +571,11 @@ fn ui_origin_ok(uri: &wry::http::Uri) -> bool {
 }
 
 /// Journal d'erreurs (%LOCALAPPDATA%\RustNgo\debug.log), limité en taille.
+/// Date du jour (AAAA-MM-JJ, heure locale).
+fn today() -> String {
+    sys::local_stamp().get(..10).unwrap_or_default().to_string()
+}
+
 pub fn debug_log(paths: &Paths, line: &str) {
     use std::io::Write;
     let path = paths.data.join("debug.log");
@@ -584,8 +594,11 @@ const VOLS: &str = "rustngo:vols";
 const NOUVEAUTES: &str = "rustngo:nouveautes";
 
 /// Pages intégrées à RustNgo (chargées en HTML, sans adresse web)
+/// Article gardé pour plus tard, lu hors ligne : « rustngo:plustard:<identifiant> »
+const LATER: &str = "rustngo:plustard:";
+
 fn is_internal(url: &str) -> bool {
-    url == NEWTAB || url == VOLS || url == NOUVEAUTES
+    url == NEWTAB || url == VOLS || url == NOUVEAUTES || url.starts_with(LATER)
 }
 
 const SCANS_JS: &str = include_str!("../../assets/scans.js");
@@ -730,6 +743,11 @@ struct App {
     claude: features::ClaudeState,
     /// synchronisation avec le téléphone
     phone: phone::Phone,
+    /// articles gardés pour plus tard (liste ; le texte est dans un fichier par article)
+    later: rustngo::later::Later,
+    /// voix de l'appareil (Linux) pour la lecture à voix haute
+    speaker: speech::Speaker,
+    tts_native: bool,
     diag_pages: u32,
     reload_on_engine: bool,
     own_env: bool,
@@ -1063,6 +1081,9 @@ pub fn main() {
         sys: Default::default(),
         claude: Default::default(),
         phone: Default::default(),
+        speaker: Default::default(),
+        later: Default::default(),
+        tts_native: speech::available(),
         diag_pages: 0,
         reload_on_engine: false,
         own_env: false,
@@ -1134,6 +1155,8 @@ impl App {
         self.start_filters(false);
         self.claude_sync();
         self.phone_init();
+        *self.shared.stats.borrow_mut() = load_json(&self.paths.config.join("stats-bloqueur.json"));
+        self.later = load_json(&self.later_dir().join("liste.json"));
         self.auto_clean_downloads();
         let session: Session = load_json(&self.paths.session());
         let urls = default_browser::cli_targets();
@@ -1181,11 +1204,40 @@ impl App {
         id
     }
 
+    fn later_dir(&self) -> PathBuf {
+        self.paths.data.join("plus-tard")
+    }
+
+    fn save_later(&self) {
+        let _ = save_json(&self.later_dir().join("liste.json"), &self.later);
+    }
+
+    /// Page de lecture hors ligne d'un article gardé.
+    fn later_html(&self, id: &str) -> String {
+        match rustngo::later::Later::get(&self.later_dir(), id) {
+            Some(a) => {
+                let d = rustngo::stats::day_string((a.ts / 86_400_000) as i64);
+                rustngo::later::render_html(&a, &format!("{}/{}/{}", &d[8..10], &d[5..7], &d[0..4]))
+            }
+            None => "<!doctype html><meta charset=utf-8><title>Article introuvable</title><p style=\"font:16px system-ui;margin:40px\">Cet article n'est plus gardé sur ce PC.</p>".to_string(),
+        }
+    }
+
+    fn save_stats(&self) {
+        let mut st = self.shared.stats.borrow_mut();
+        if st.dirty {
+            st.dirty = false;
+            let _ = save_json(&self.paths.config.join("stats-bloqueur.json"), &*st);
+        }
+    }
+
     fn shutdown(&mut self) {
         if self.exiting {
             return;
         }
         self.exiting = true;
+        self.save_stats();
+        self.speaker.stop();
         self.record_webview_pids();
         let _ = std::fs::remove_file(self.paths.claude_token());
         self.save_session();
@@ -1354,6 +1406,7 @@ impl App {
                 t.ts.blocked.set(t.ts.blocked.get() + d as u32);
             }
             self.shared.blocked_total.set(self.shared.blocked_total.get() + d);
+            self.shared.stats.borrow_mut().add(&today(), rustngo::stats::Kind::Net, d, None);
             self.ui_dirty = true;
             if self.panel_kind == "shield" {
                 self.panel_dirty = true;
@@ -1522,6 +1575,11 @@ impl App {
                             } else if real == NOUVEAUTES {
                                 if let Some(wv) = &self.tabs[i].wv {
                                     let _ = wv.load_html(&NOUVEAUTES_HTML.replace("__VERSION__", env!("CARGO_PKG_VERSION")));
+                                }
+                            } else if let Some(lid) = real.strip_prefix(LATER) {
+                                let html = self.later_html(lid);
+                                if let Some(wv) = &self.tabs[i].wv {
+                                    let _ = wv.load_html(&html);
                                 }
                             } else if let Some(wv) = &self.tabs[i].wv {
                                 let _ = wv.load_url(&real);
@@ -1808,6 +1866,15 @@ impl App {
             }
             Ev::Claude(req, reply) => self.on_claude(req, reply),
             Ev::Phone(ev) => self.on_phone(ev),
+            Ev::Said(id, n, ok) => {
+                if let Some(wv) = self.idx_of(id).and_then(|i| self.tabs[i].wv.as_ref()) {
+                    let js = if ok { format!("window.__rngArticle&&window.__rngArticle.said({n})") } else { "window.__rngArticle&&window.__rngArticle.stop()".to_string() };
+                    wv2::exec_quiet(&wv.webview(), &js);
+                }
+                if !ok {
+                    self.info("reader", "La voix de l'appareil n'a pas pu parler : vérifie la sortie audio (son coupé, casque débranché ?).");
+                }
+            }
             Ev::ClaudeLabels(tab, labels) => {
                 self.claude.labels.insert(tab, labels.into_iter().collect());
             }
@@ -2272,7 +2339,41 @@ impl App {
                     let _ = save_json(&self.paths.settings(), &self.settings);
                 }
             }
-            "speakFail" => self.info("reader", "La lecture à voix haute n'est pas disponible : aucune voix de synthèse n'est installée dans Windows."),
+            "speakFail" => {
+                let msg = if cfg!(target_os = "linux") {
+                    "La lecture à voix haute a besoin d'une voix : installe-la avec « sudo apt install espeak-ng », puis réessaie."
+                } else {
+                    "La lecture à voix haute n'est pas disponible : aucune voix de synthèse n'est installée dans Windows."
+                };
+                self.info("reader", msg);
+                self.tts_native = speech::available();
+            }
+            "say" => {
+                // voix de l'appareil (la page n'en a pas pour cette langue)
+                let n = m["i"].as_u64().unwrap_or(0);
+                let p = self.proxy.clone();
+                self.speaker.say(m["text"].as_str().unwrap_or(""), m["lang"].as_str().unwrap_or("fr"), m["rate"].as_f64().unwrap_or(1.0), move |ok| {
+                    let _ = p.send_event(Ev::Said(id, n, ok));
+                });
+            }
+            "sayStop" => self.speaker.stop(),
+            "laterSave" => {
+                if self.tabs[i].private {
+                    self.info("later", "En navigation privée, rien n'est gardé sur le PC.");
+                    return;
+                }
+                match rustngo::later::from_page(&m["article"], now_ms()) {
+                    Some(a) if self.later.add(&self.later_dir(), &a) => {
+                        self.save_later();
+                        self.info("later", "Article gardé : il se lit même sans connexion, depuis Favoris › À lire plus tard.");
+                        if self.panel_kind == "bookmarks" {
+                            self.panel_dirty = true;
+                        }
+                    }
+                    Some(_) => self.info("later", "L'article n'a pas pu être enregistré sur le disque."),
+                    None => self.info("later", "Pas d'article à garder sur cette page."),
+                }
+            }
             _ => {}
         }
     }
@@ -2368,7 +2469,7 @@ impl App {
 
     /// Script du mode lecture des articles (Readability compris), avec ses réglages.
     fn article_script(&self, mode: &str) -> String {
-        let cfg = json!({"n": self.page_nonce, "prefs": self.settings.reader_prefs, "mode": mode});
+        let cfg = json!({"n": self.page_nonce, "prefs": self.settings.reader_prefs, "mode": mode, "native": self.tts_native});
         bridge(ARTICLE_JS.replace("// __READABILITY__", READABILITY_JS).replace("__ARTCFG__", &cfg.to_string()))
     }
 
@@ -2386,13 +2487,18 @@ impl App {
         let p = self.proxy.clone();
         let id = t.id;
         let speak = mode == "speak";
+        let mode_keep = mode == "keep";
         wv2::exec(&wv.webview(), &self.article_script(mode), move |res| {
             let a = match res.as_deref() {
+                Some("true") if mode_keep => String::new(),
+                _ if mode_keep => "keepNothing".to_string(),
                 Some("true") => format!("articleOn{id}"),
                 _ if speak => "speakNothing".to_string(),
                 _ => "articleNothing".to_string(),
             };
-            let _ = p.send_event(Ev::Action(a));
+            if !a.is_empty() {
+                let _ = p.send_event(Ev::Action(a));
+            }
         });
     }
 
@@ -3066,6 +3172,8 @@ impl App {
             .with_new_window_req_handler(move |url, features| {
                 let opener = ts_nw.top.borrow().clone();
                 if sh.is_ad_popup(&url, &opener) {
+                    let site = proxy::site_of(&host_of(&url));
+                    sh.stats.borrow_mut().add(&today(), rustngo::stats::Kind::Popup, 1, (!private).then_some(site.as_str()));
                     sh.popups_blocked.set(sh.popups_blocked.get() + 1);
                     sh.blocked_total.set(sh.blocked_total.get() + 1);
                     ts_nw.blocked.set(ts_nw.blocked.get() + 1);
@@ -3237,6 +3345,8 @@ impl App {
                     }
                 }
                 sh.blocked_total.set(sh.blocked_total.get() + 1);
+                let site = proxy::site_of(&host);
+                sh.stats.borrow_mut().add(&today(), rustngo::stats::Kind::Ad, 1, (!private).then_some(site.as_str()));
                 let _ = p.send_event(Ev::Blocked);
                 verdict
             });
@@ -4059,7 +4169,12 @@ impl App {
                 let a = self.active;
                 self.run_article(a, "speak");
             }
+            "later" => {
+                let a = self.active;
+                self.run_article(a, "keep");
+            }
             "articleNothing" => self.info("reader", "Pas d'article à mettre en page sur cette page."),
+            "keepNothing" => self.info("later", "Pas d'article à garder sur cette page."),
             "screenshot" => self.screenshot_menu(),
             "pip" => {
                 if self.pip.is_some() {
@@ -4805,6 +4920,7 @@ impl App {
                     "dark": !host.is_empty() && self.dark_for(&host),
                     "tracking": s.tracking_prevention, "clearCookies": s.clear_cookies_on_exit,
                     "lists": self.lists_status,
+                    "stats": self.shared.stats.borrow().summary(&today()),
                     "seen": active.map(|t| t.ts.seen.get()).unwrap_or(0),
                     "page": active.map(|t| t.url.clone()).unwrap_or_default(),
                     "version": env!("CARGO_PKG_VERSION"),
@@ -4843,7 +4959,7 @@ impl App {
                     .filter(|(_, rel)| !rustngo::import::profiles(&local.join(rel)).is_empty())
                     .map(|(n, _)| *n)
                     .collect();
-                json!({"items": self.bookmarks.items, "browsers": browsers, "message": self.import_msg, "busy": self.import_busy})
+                json!({"items": self.bookmarks.items, "browsers": browsers, "message": self.import_msg, "busy": self.import_busy, "later": self.later.items})
             }
             "library" => {
                 let now = now_ms();
@@ -5042,6 +5158,28 @@ impl App {
                 }
             }
             "phonePair" | "phonePairStop" | "phoneAnswer" | "phoneRemove" => self.phone_panel_msg(t, &m),
+            "laterOpen" => {
+                let lid = m["v"].as_str().unwrap_or("").to_string();
+                if self.later.items.iter().any(|x| x.id == lid) {
+                    self.open_tab(&format!("{LATER}{lid}"), false, true, true);
+                    if self.later.mark_read(&lid) {
+                        self.save_later();
+                        self.panel_dirty = true;
+                    }
+                }
+            }
+            "laterDel" => {
+                let lid = m["v"].as_str().unwrap_or("").to_string();
+                let dir = self.later_dir();
+                self.later.remove(&dir, &lid);
+                self.save_later();
+                self.panel_dirty = true;
+            }
+            "statsReset" => {
+                self.shared.stats.borrow_mut().reset();
+                self.save_stats();
+                self.panel_dirty = true;
+            }
             "siteAllow" => {
                 let host = self.tabs.get(self.active).map(|t| host_of(&t.url)).unwrap_or_default();
                 if !host.is_empty() {
@@ -5987,6 +6125,7 @@ impl App {
             self.last_save = Instant::now();
             self.history.save(&self.paths.history(), self.settings.history_days);
             self.downloads.save(&self.paths.downloads());
+            self.save_stats();
             if self.session_dirty {
                 self.save_session();
             }

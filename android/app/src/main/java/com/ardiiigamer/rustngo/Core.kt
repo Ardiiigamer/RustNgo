@@ -44,6 +44,9 @@ object Core {
     @JvmStatic external fun nPageScript(nonce: String, cfg: String): String
     @JvmStatic external fun nSubsScript(nonce: String): String
     @JvmStatic external fun nPageTrScript(): String
+    @JvmStatic external fun nArticleScript(nonce: String, mode: String, prefs: String): String
+    @JvmStatic external fun nLaterClean(json: String, now: Long): String
+    @JvmStatic external fun nLaterHtml(json: String, savedOn: String): String
 
     // synchronisation avec le PC (réseau local, chiffrée)
     @JvmStatic external fun nSyncNewId(): String

@@ -27,6 +27,7 @@ Site : <https://ardiiigamer.github.io/RustNgo/> · Téléchargement : [Windows](
 - **Page Nouvel onglet** avec « Reprendre la lecture » (dernier chapitre de chaque série et où la lecture s'est arrêtée), favoris et sites les plus visités ; **plein écran** (`F11`).
 - **Page des nouveautés** et **mises à jour sans fermer à la main** : quand une nouvelle version est prête, RustNgo propose de redémarrer et rouvre les onglets.
 - **Navigateur par défaut** : un bouton dans les Réglages inscrit RustNgo auprès de Windows ; les liens cliqués dans les autres applications s'ouvrent dans un nouvel onglet.
+- **Statistiques du bloqueur** (jour par jour, domaines les plus bloqués) et **« Lire plus tard »** : le texte d'un article gardé sur l'appareil, lisible sans connexion.
 - **Synchronisation PC ↔ téléphone (désactivée par défaut)** : favoris, historique, lectures de scans et onglets ouverts, échangés directement par le Wi-Fi de la maison. Association avec un code à 6 chiffres comparé sur les deux écrans (échange de clés X25519), puis chaque échange est chiffré (ChaCha20-Poly1305). Aucun serveur, rien ne passe par Internet.
 - **Assistant Claude (optionnel, désactivé par défaut)** : accès local uniquement (canal nommé Windows + jeton aléatoire), confirmation à chaque action, onglets privés et sites sensibles exclus.
 

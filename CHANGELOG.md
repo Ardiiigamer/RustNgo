@@ -2,6 +2,15 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.5.1 (10 décembre 2026) : Statistiques, lecture à voix haute et articles hors ligne
+
+- Statistiques du bloqueur : ce qui a été bloqué aujourd’hui, sur 7 et 30 jours, les domaines les plus bloqués et une estimation des téléchargements évités (panneau Bloqueur sur le PC, Réglages sur le téléphone). Tout reste sur l’appareil ; en navigation privée, les domaines ne sont pas notés.
+- « Lire plus tard » : dans le mode lecture (ou Alt+L), le texte de l’article est gardé sur l’appareil et se lit même sans connexion. La liste est dans Favoris › À lire plus tard (menu ⋮ sur le téléphone).
+- Android : mode lecture des articles et « Écouter la page », avec la voix du téléphone.
+- Linux : la lecture à voix haute utilise espeak-ng quand la page n’a pas de voix française (sudo apt install espeak-ng), et le compteur du bloqueur compte aussi ce que bloquent les règles du moteur des pages.
+- Lecture d’une sélection à voix haute : la petite barre Pause / Arrêter reste affichée pendant la lecture.
+- Barre d’adresse : la liste des suggestions ne se rouvre plus quand on appuie sur Entrée juste après avoir tapé.
+
 ## 0.5.0 (10 décembre 2026) : Le téléphone et le PC synchronisés
 
 - Synchronisation entre le PC et le téléphone : favoris, historique, lectures de scans (chapitre et endroit où tu t’es arrêté) et onglets ouverts. Tout passe directement par ton Wi-Fi, chiffré : rien ne passe par Internet ni par un serveur.

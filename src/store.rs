@@ -219,6 +219,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { action: "scans", label: "Traduire les scans", keys: &["alt+84"] },
     Shortcut { action: "reader", label: "Mode lecture", keys: &["120"] },
     Shortcut { action: "speak", label: "Lire à voix haute", keys: &["ctrl+shift+85"] },
+    Shortcut { action: "later", label: "Lire plus tard (garder l'article hors ligne)", keys: &["alt+76"] },
     Shortcut { action: "pip", label: "Vidéo flottante", keys: &["alt+80"] },
     Shortcut { action: "screenshot", label: "Capture de la page", keys: &["ctrl+shift+83"] },
     Shortcut { action: "darkSite", label: "Mode sombre pour ce site", keys: &["alt+shift+68"] },

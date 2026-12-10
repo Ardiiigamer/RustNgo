@@ -558,6 +558,7 @@ addr.addEventListener('keydown', (e) => {
     addr.value = SG.sel === 0 && (it.kind === 'go' || it.kind === 'search' || it.kind === 'kw') ? SG.v0 : it.kind === 'cmd' || it.kind === 'search' ? it.title : it.kind === 'kw' ? SG.v0 : it.url || it.title;
     send({ t: 'suggSel', i: SG.sel });
   } else if (e.key === 'Enter') {
+    clearTimeout(sugT); // une demande de suggestions encore en attente rouvrirait la liste après l'ouverture
     const it = SG && SG.items[SG.sel];
     if (it && (SG.sel > 0 || it.kind === 'tab' || it.kind === 'cmd')) send({ t: 'pick', i: SG.sel, newTab: e.altKey });
     else send({ t: 'go', text: addr.value, newTab: e.altKey });

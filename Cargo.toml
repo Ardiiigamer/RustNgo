@@ -1,6 +1,6 @@
 [package]
 name = "rustngo"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 description = "RustNgo - navigateur léger pour Windows (WebView2) et Linux (WebKitGTK) avec bloqueur et accès Claude sécurisé"
 license = "MIT"

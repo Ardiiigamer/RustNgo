@@ -1,7 +1,8 @@
 // RustNgo : mode lecture des articles et lecture à voix haute.
 // Injecté seulement à la demande (bouton livre, F9, Ctrl+Maj+U). Le texte de l'article est extrait
 // par Readability (Mozilla) d'une copie de la page, puis affiché par-dessus, dans un calque isolé.
-// La voix est celle de Windows (synthèse vocale du système), rien ne sort du PC.
+// La voix est celle du système (synthèse vocale de Windows, de la page, ou de l'appareil quand la page n'en a pas :
+// espeak-ng sous Linux, synthèse d'Android sur le téléphone). Rien ne sort de l'appareil.
 (() => {
   'use strict';
   const CFG = __ARTCFG__;
@@ -61,11 +62,48 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     for (const b of root.querySelectorAll('[data-font]')) b.classList.toggle('on', b.dataset.font === prefs.font);
   };
 
-  function open() {
-    if (host) return true;
+  const parse = () => {
     let r = null;
     try { r = new Readability(document.cloneNode(true), { charThreshold: 300 }).parse(); } catch (e) { r = null; }
-    if (!r || !r.content || (r.textContent || '').trim().length < 300) return false;
+    return r && r.content && (r.textContent || '').trim().length >= 300 ? r : null;
+  };
+  let lastR = null;
+
+  // « Lire plus tard » : le texte de l'article en blocs simples (titres, paragraphes, listes, images),
+  // lu dans un document inerte (rien ne s'y charge ni ne s'y exécute)
+  function extract(r) {
+    r = r || parse();
+    if (!r) return null;
+    const doc = new DOMParser().parseFromString(r.content, 'text/html');
+    const SEL = 'h1,h2,h3,h4,h5,p,li,blockquote,pre,img,figcaption';
+    const kind = { H1: 'h', H2: 'h', H3: 'h', H4: 'h', H5: 'h', P: 'p', LI: 'li', BLOCKQUOTE: 'q', PRE: 'pre', IMG: 'img', FIGCAPTION: 'cap' };
+    const blocks = [];
+    for (const el of doc.querySelectorAll(SEL)) {
+      // texte déjà pris par un bloc parent (paragraphe dans une citation, etc.)
+      if (el.tagName !== 'IMG' && el.parentElement && el.parentElement.closest(SEL)) continue;
+      if (el.tagName === 'IMG') {
+        let src = el.getAttribute('src') || el.getAttribute('data-src') || '';
+        try { src = new URL(src, location.href).href; } catch (e) { continue; }
+        if (/^https?:/.test(src)) blocks.push({ k: 'img', t: src });
+        continue;
+      }
+      const t = (el.textContent || '').replace(/[ \t\r\n]+/g, ' ').trim();
+      if (t) blocks.push({ k: kind[el.tagName] || 'p', t: el.tagName === 'PRE' ? el.textContent : t });
+    }
+    return { url: location.href, title: r.title || document.title, site: r.siteName || location.hostname.replace(/^www\./, ''), byline: r.byline || '', blocks };
+  }
+  function keep() {
+    const d = extract(lastR);
+    if (!d) return false;
+    post('laterSave', { article: d });
+    return true;
+  }
+
+  function open() {
+    if (host) return true;
+    const r = parse();
+    if (!r) return false;
+    lastR = r;
     host = document.createElement('div');
     host.id = 'rng-article';
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647';
@@ -76,9 +114,9 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
       <span class="site"></span>
       <div class="grp"><button data-size="-1" title="Texte plus petit">A−</button><button data-size="1" title="Texte plus grand">A+</button></div>
       <div class="grp"><button data-font="serif">Serif</button><button data-font="sans">Sans</button></div>
-      <div class="grp"><button data-theme="light" title="Clair">Clair</button><button data-theme="sepia" title="Sépia">Sépia</button><button data-theme="dark" title="Sombre">Sombre</button><button data-theme="auto" title="Comme Windows">Auto</button></div>
+      <div class="grp"><button data-theme="light" title="Clair">Clair</button><button data-theme="sepia" title="Sépia">Sépia</button><button data-theme="dark" title="Sombre">Sombre</button><button data-theme="auto" title="Comme le système">Auto</button></div>
       <div class="grp"><button data-width="-80" title="Colonne plus étroite">⟩⟨</button><button data-width="80" title="Colonne plus large">⟨⟩</button></div>
-      <button id="say">▶ Écouter</button><button id="quit" title="Échap">Quitter</button></div>
+      <button id="keep" title="Garder le texte de cet article sur l'appareil, pour le lire même sans connexion">Lire plus tard</button><button id="say">▶ Écouter</button><button id="quit" title="Échap">Quitter</button></div>
       <article lang="${lang.replace(/[^a-z-]/g, '')}"><div class="meta"></div><h1></h1><div class="content"></div></article></div>`;
     root.querySelector('.site').textContent = site;
     root.querySelector('.meta').textContent = [r.byline, minutes + ' min de lecture'].filter(Boolean).join(' · ');
@@ -90,6 +128,7 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     for (const b of root.querySelectorAll('[data-theme]')) b.onclick = () => { prefs.theme = b.dataset.theme; applyPrefs(); savePrefs(); };
     for (const b of root.querySelectorAll('[data-width]')) b.onclick = () => { prefs.width = Math.max(480, Math.min(1100, prefs.width + +b.dataset.width)); applyPrefs(); savePrefs(); };
     root.getElementById('quit').onclick = () => post('reader', { on: false });
+    root.getElementById('keep').onclick = (e) => { if (keep()) { e.target.textContent = 'Gardé ✓'; e.target.disabled = true; } };
     root.getElementById('say').onclick = () => (TTS ? (TTS.paused ? resume() : pause()) : speakArticle());
     bodyOverflow = document.documentElement.style.overflow;
     document.documentElement.style.setProperty('overflow', 'hidden', 'important');
@@ -116,16 +155,37 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     return vs.find((v) => v.lang.toLowerCase().startsWith(base) && v.localService) || vs.find((v) => v.lang.toLowerCase().startsWith(base)) || null;
   };
   const sayBtn = () => { if (root) root.getElementById('say').textContent = !TTS ? '▶ Écouter' : TTS.paused ? '▶ Reprendre' : '❚❚ Pause'; if (mini) mini.querySelector('#mp').textContent = TTS && TTS.paused ? '▶ Reprendre' : '❚❚ Pause'; };
+  // moteur : la synthèse de la page (« web ») si elle a une voix pour la langue, sinon celle de l'appareil (« native »)
+  function pickEngine(l, cb) {
+    if (CFG.native === 'always') return cb('native');
+    const has = 'speechSynthesis' in window;
+    const choose = () => (has && voiceFor(l) ? 'web' : CFG.native ? 'native' : has && speechSynthesis.getVoices().length ? 'web' : null);
+    if (!has || speechSynthesis.getVoices().length) return cb(choose());
+    let done = false;
+    const fin = () => { if (!done) { done = true; speechSynthesis.onvoiceschanged = null; cb(choose()); } };
+    speechSynthesis.onvoiceschanged = fin;
+    setTimeout(fin, 700);
+  }
   function speakList(items, l) {
-    stop();
-    if (!('speechSynthesis' in window)) { post('speakFail', { why: 'nosynth' }); return; }
-    TTS = { items, i: 0, paused: false, l };
-    const go = () => {
-      if (!TTS) return;
+    halt();
+    const me = TTS = { items, i: 0, paused: false, l, engine: null };
+    sayBtn();
+    pickEngine(l, (engine) => {
+      if (TTS !== me) return;
+      if (!engine) { stop(); post('speakFail', { why: 'novoice' }); return; }
+      me.engine = engine;
+      go();
+    });
+  }
+  // élément suivant (appelé aussi par l'appli quand la voix de l'appareil a fini)
+  function go() {
+      if (!TTS || TTS.paused || !TTS.engine) return;
       if (TTS.i >= TTS.items.length) { stop(); return; }
       const it = TTS.items[TTS.i];
       if (TTS.mark) TTS.mark.classList.remove('speaking');
       if (it.el) { it.el.classList.add('speaking'); TTS.mark = it.el; it.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      const l = TTS.l;
+      if (TTS.engine === 'native') { post('say', { i: TTS.i, text: it.text.slice(0, 20000), lang: l.slice(0, 2), rate: prefs.rate || 1 }); return; }
       const u = new SpeechSynthesisUtterance(it.text);
       u.lang = l.length === 2 ? (l === 'fr' ? 'fr-FR' : l) : l;
       const v = voiceFor(l);
@@ -134,18 +194,15 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
       u.onend = () => { if (TTS && !TTS.stopped) { TTS.i++; go(); } };
       u.onerror = (e) => { if (TTS && e.error !== 'interrupted' && e.error !== 'canceled') { TTS.i++; go(); } };
       speechSynthesis.speak(u);
-    };
-    // les voix arrivent parfois juste après le premier appel
-    if (!speechSynthesis.getVoices().length) { speechSynthesis.onvoiceschanged = () => { speechSynthesis.onvoiceschanged = null; go(); }; setTimeout(() => { if (TTS && TTS.i === 0 && !speechSynthesis.speaking) go(); }, 600); }
-    else go();
-    sayBtn();
   }
+  function said(i) { if (TTS && TTS.engine === 'native' && !TTS.paused && i === TTS.i) { TTS.i++; go(); } }
   function speakArticle() {
     if (!root) return;
     const els = [...root.querySelectorAll('h1, .content h2, .content h3, .content p, .content li, .content blockquote')].filter((e) => (e.innerText || '').trim().length > 1);
     speakList(els.map((el) => ({ el, text: el.innerText.trim() })), lang);
   }
   function speakSelection(text) {
+    stop();
     const parts = text.split(/(?<=[.!?…])\s+/).reduce((a, s) => { if (a.length && a[a.length - 1].length + s.length < 400) a[a.length - 1] += ' ' + s; else a.push(s); return a; }, []);
     mini = document.createElement('div');
     mini.style.cssText = 'all:initial;position:fixed;right:18px;bottom:18px;z-index:2147483647';
@@ -157,12 +214,29 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     document.documentElement.appendChild(mini);
     speakList(parts.map((t) => ({ el: null, text: t })), lang);
   }
-  function pause() { if (TTS) { speechSynthesis.pause(); TTS.paused = true; sayBtn(); } }
-  function resume() { if (TTS) { speechSynthesis.resume(); TTS.paused = false; sayBtn(); } }
-  function stop() {
+  function pause() {
+    if (!TTS) return;
+    TTS.paused = true;
+    if (TTS.engine === 'native') post('sayStop'); else speechSynthesis.pause();
+    sayBtn();
+  }
+  function resume() {
+    if (!TTS) return;
+    TTS.paused = false;
+    // la voix de l'appareil reprend au début du paragraphe en cours
+    if (TTS.engine === 'native') go(); else speechSynthesis.resume();
+    sayBtn();
+  }
+  // arrête la voix (la petite barre de la lecture d'une sélection reste)
+  function halt() {
+    const native = TTS && TTS.engine === 'native';
     if (TTS) { TTS.stopped = true; if (TTS.mark) TTS.mark.classList.remove('speaking'); }
     TTS = null;
-    try { speechSynthesis.cancel(); } catch (e) {}
+    if (native) post('sayStop');
+    try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {}
+  }
+  function stop() {
+    halt();
     if (mini) { mini.remove(); mini = null; }
     sayBtn();
   }
@@ -171,6 +245,7 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
   function run(cfg) {
     if (cfg && cfg.prefs) prefs = Object.assign(prefs, cfg.prefs);
     const mode = (cfg && cfg.mode) || 'read';
+    if (mode === 'keep') return keep();
     if (mode === 'speak') {
       const sel = String(getSelection() || '').trim();
       if (sel.length > 1 && !host) { speakSelection(sel); return true; }
@@ -180,6 +255,6 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     }
     return open();
   }
-  window.__rngArticle = { run, close, stop, isOpen: () => !!host };
+  window.__rngArticle = { run, close, stop, said, isOpen: () => !!host };
   return run(CFG);
 })()

@@ -52,6 +52,10 @@ class Settings(ctx: Context) {
     var subsFr: Boolean
         get() = p.getBoolean("subs_fr", false)
         set(v) = p.edit().putBoolean("subs_fr", v).apply()
+    /** Réglages du mode lecture (taille, police, thème, vitesse de la voix), en JSON */
+    var readerPrefs: String
+        get() = p.getString("reader_prefs", "{}") ?: "{}"
+        set(v) = p.edit().putString("reader_prefs", v).apply()
     var skippedVersion: String
         get() = p.getString("skipped_version", "") ?: ""
         set(v) = p.edit().putString("skipped_version", v).apply()

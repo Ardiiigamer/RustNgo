@@ -129,6 +129,11 @@ pre{background:var(--field);padding:10px;border-radius:8px;white-space:pre-wrap;
   .vcur { font-size: 12px; opacity: .7; flex: none; }
   .vpre { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #f59e0b33; }
   .note.warn { color: #b45309; } @media (prefers-color-scheme: dark) { .note.warn { color: #fbbf24; } }
+  .stats3 { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; gap: 6px; }
+  .stats3 b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; } .stats3 span { font-size: 12px; opacity: .7; }
+  .bars { display: flex; align-items: flex-end; gap: 3px; height: 56px; margin: 12px 0 4px; }
+  .bars i { flex: 1; background: var(--accent, #2563eb); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .85; }
+  .bars i:last-child { opacity: 1; }
   .pair { border: 2px solid var(--accent, #2563eb); }
   .pair .code { font: 600 32px/1.2 ui-monospace, Consolas, monospace; letter-spacing: 5px; text-align: center; margin: 12px 0 6px; }
   .dev { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line, #8883); }
@@ -281,7 +286,16 @@ R.bookmarks = (first) => {
     }
   }
   if (!items.length) h = `<div class="empty">${D.items.length ? 'Aucun résultat' : 'Aucun favori pour le moment. Clique sur l\'étoile ☆ dans la barre d\'adresse (ou Ctrl+D).'}</div>`;
-  $('bl').innerHTML = h;
+  // articles gardés pour plus tard (lisibles sans connexion)
+  const later = (D.later || []).filter((x) => !BMQ || (x.title + ' ' + x.site).toLowerCase().includes(BMQ));
+  let lh = `<div class="day">À lire plus tard (${later.length})</div>`;
+  if (!later.length) lh += `<p class="note" style="padding:0 4px">${(D.later || []).length ? 'Aucun résultat' : 'Dans le mode lecture (F9), « Lire plus tard » garde le texte de l\'article sur ce PC, pour le lire même sans connexion. Raccourci : Alt+L.'}</p>`;
+  for (const x of later) {
+    const min = Math.max(1, Math.round((x.words || 0) / 230));
+    lh += `<div class="h-item" data-a="laterOpen" data-v="${esc(x.id)}" title="${esc(x.url)}"><span class="t"><div>${x.read ? '' : '<b>• </b>'}${esc(x.title || x.url)}</div><div class="u">${esc(x.site)} · ${min} min · gardé ${ago(x.ts)}</div></span>
+      <button class="del danger" data-a="laterDel" data-v="${esc(x.id)}" data-confirm="no" title="Retirer de la liste (le texte gardé est effacé)">✕</button></div>`;
+  }
+  $('bl').innerHTML = lh + h;
 };
 
 // ------------------------------------------------------------ Historique
@@ -383,6 +397,17 @@ R.shield = () => {
         <span class="sz">${all ? '<span class="ok">bloqué ✓</span>' : `<button class="small ${d.user ? '' : 'danger'}" data-block="${esc(d.host)}" data-on="${d.user ? 0 : 1}">${d.user ? 'Débloquer' : 'Bloquer'}</button>`}</span></div>`;
     }
     h += '</div>';
+  }
+  const st = s.stats;
+  if (st) {
+    const n = (x) => Number(x || 0).toLocaleString('fr-FR');
+    const frd = (d) => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '';
+    const max = Math.max(1, ...st.chart.map((c) => c.n));
+    h += `<h2>Statistiques du bloqueur</h2><div class="card"><div class="stats3"><div><b>${n(st.today)}</b><span>aujourd'hui</span></div><div><b>${n(st.week)}</b><span>7 derniers jours</span></div><div><b>${n(st.month)}</b><span>30 derniers jours</span></div></div>
+      <div class="bars" role="img" aria-label="Éléments bloqués par jour, 14 derniers jours">${st.chart.map((c) => `<i style="height:${Math.max(3, Math.round(c.n / max * 100))}%" title="${c.day.slice(8, 10)}/${c.day.slice(5, 7)} : ${n(c.n)}"></i>`).join('')}</div>`;
+    h += st.total ? `<p class="note">${n(st.total)} élément${st.total > 1 ? 's' : ''} bloqué${st.total > 1 ? 's' : ''} depuis le ${frd(st.since)}, dont ${n(st.popups)} fenêtre${st.popups > 1 ? 's' : ''} surgissante${st.popups > 1 ? 's' : ''}. Environ ${size(st.bytes)} de téléchargements évités (estimation : 30 Ko par élément).</p>` : '<p class="note">Rien de bloqué pour le moment.</p>';
+    if (st.top.length) h += `<p class="note"><b>Les plus bloqués :</b> ${st.top.map(([d, c]) => esc(d) + ' (' + n(c) + ')').join(', ')}</p>`;
+    h += `<p class="note">Compté sur ce PC seulement. En navigation privée, les domaines ne sont pas notés.</p><div class="row"><button class="small danger" data-a="statsReset">Remettre à zéro</button></div></div>`;
   }
   $('main').innerHTML = h;
   for (const b of document.querySelectorAll('[data-block]')) b.onclick = () => { b.disabled = true; send({ t: 'blockDomain', host: b.dataset.block, on: b.dataset.on === '1' }); };

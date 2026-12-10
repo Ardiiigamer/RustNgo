@@ -44,6 +44,8 @@ const BRIDGE_JS: &str = r#"(() => {
 
 /// Page construite (équivalent de DOMContentLoaded côté WebView2).
 const DOM_JS: &str = r#"(() => { try { window.webkit.messageHandlers.rngdom.postMessage(1); } catch (e) {} })();"#;
+/// Éléments qui n'ont pas pu se charger (les règles de blocage WebKit ne préviennent pas) : 300 par page au plus.
+const BLK_JS: &str = r#"(() => { let n = 0; addEventListener('error', (e) => { const t = e.target; if (!t || t === window || n >= 300) return; const u = String(t.currentSrc || t.src || t.href || ''); if (!/^https?:/.test(u)) return; n++; try { window.webkit.messageHandlers.rngblk.postMessage(u); } catch (x) {} }, true); })();"#;
 
 type MsgFn = Rc<dyn Fn(String, String)>;
 type DomFn = Rc<RefCell<dyn FnMut(&Wv)>>;
@@ -65,6 +67,8 @@ struct St {
     find: RefCell<Option<FindFn>>,
     find_idx: Cell<i32>,
     find_n: Cell<i32>,
+    /// élément de la page qui n'a pas pu se charger (peut-être bloqué) : compté par le bloqueur
+    blk: RefCell<Option<Rc<dyn Fn(&str)>>>,
 }
 
 thread_local! {
@@ -100,6 +104,21 @@ fn state(wv: &Wv) -> Rc<St> {
     if let Some(ucm) = wv.user_content_manager() {
         ucm.register_script_message_handler("rngmsg");
         ucm.register_script_message_handler("rngdom");
+        ucm.register_script_message_handler("rngblk");
+        let weak = Rc::downgrade(&st);
+        ucm.connect_script_message_received(Some("rngblk"), move |_, res| {
+            let Some(st) = weak.upgrade() else { return };
+            let Some(v) = res.js_value() else { return };
+            let Some(json) = javascriptcore::ValueExt::to_json(&v, 0) else { return };
+            let Ok(u) = serde_json::from_str::<String>(&json) else { return };
+            if u.len() > 4000 || !u.starts_with("http") {
+                return;
+            }
+            let cb = st.blk.borrow().clone();
+            if let Some(cb) = cb {
+                cb(&u);
+            }
+        });
         let weak = Rc::downgrade(&st);
         ucm.connect_script_message_received(Some("rngmsg"), move |_, res| {
             let Some(st) = weak.upgrade() else { return };
@@ -124,6 +143,7 @@ fn state(wv: &Wv) -> Rc<St> {
         });
         ucm.add_script(&UserScript::new(BRIDGE_JS, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]));
         ucm.add_script(&UserScript::new(DOM_JS, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::End, &[], &[]));
+        ucm.add_script(&UserScript::new(BLK_JS, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]));
     }
     st
 }
@@ -499,13 +519,33 @@ pub enum Verdict {
 /// WebKitGTK ne laisse pas l'application juger chaque requête : sous Linux, le blocage passe par
 /// le filtre réseau local (mandataire sur 127.0.0.1) et par les scripts de masquage.
 /// Les requêtes vues sont tout de même comptées, sans décision.
-pub fn on_resource(wv: &Wv, _env: Env, _images: bool, _f: impl Fn(&str, &'static str, Option<&str>) -> Verdict + 'static) -> String {
+/// Type de requête deviné d'après l'adresse (WebKitGTK ne le donne pas).
+fn guess_type(u: &str) -> &'static str {
+    let path = u.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    let ext = path.rsplit('/').next().and_then(|f| f.rsplit_once('.')).map(|(_, e)| e).unwrap_or("");
+    match ext {
+        "js" | "mjs" => "script",
+        "css" => "stylesheet",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "svg" | "ico" => "image",
+        "woff" | "woff2" | "ttf" | "otf" => "font",
+        "mp4" | "webm" | "m3u8" | "mp3" | "ts" => "media",
+        _ => "other",
+    }
+}
+
+/// Les requêtes sont bloquées par les règles WebKit avant même de partir, sans que WebKit le signale :
+/// les éléments de la page qui n'ont pas pu se charger (images, scripts, cadres) sont remontés par la
+/// page, et `f` les compte s'ils correspondent à une règle de blocage (statistiques, compteur de l'onglet).
+pub fn on_resource(wv: &Wv, _env: Env, _images: bool, f: impl Fn(&str, &'static str, Option<&str>) -> Verdict + 'static) -> String {
     wv.connect_resource_load_started(|_, _, req| {
         if req.uri().map(|u| u.starts_with("http")).unwrap_or(false) {
             RAW_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     });
-    "WebKitGTK : filtre réseau local".into()
+    *state(wv).blk.borrow_mut() = Some(Rc::new(move |u: &str| {
+        let _ = f(u, guess_type(u), None);
+    }));
+    "WebKitGTK : règles de blocage WebKit et filtre réseau local".into()
 }
 
 /// Exécute un script dans la page principale ; `cb` reçoit le résultat en JSON.

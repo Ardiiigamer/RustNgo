@@ -33,6 +33,10 @@ pub struct ProxyState {
 /// Domaine principal approximatif (exemple.co.uk → exemple.co.uk, www.exemple.fr → exemple.fr).
 pub fn site_of(host: &str) -> String {
     let h = host.trim_end_matches('.').to_ascii_lowercase();
+    // adresse IP : gardée entière
+    if h.parse::<std::net::IpAddr>().is_ok() || h.contains(':') {
+        return h;
+    }
     let labels: Vec<&str> = h.split('.').collect();
     if labels.len() <= 2 {
         return h;
@@ -329,5 +333,7 @@ mod tests {
         assert_eq!(site_of("www.exemple.fr"), "exemple.fr");
         assert_eq!(site_of("a.b.exemple.co.uk"), "exemple.co.uk");
         assert_eq!(site_of("v2.streaming.example"), "streaming.example");
+        assert_eq!(site_of("127.0.0.1"), "127.0.0.1");
+        assert_eq!(site_of("[::1]"), "[::1]");
     }
 }

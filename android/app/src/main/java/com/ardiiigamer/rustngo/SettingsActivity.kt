@@ -68,6 +68,17 @@ class SettingsActivity : Activity() {
                     build()
                 }.setNegativeButton("Fermer", null).show()
         }
+        action("Statistiques du bloqueur", "Ce qui a été bloqué, jour par jour") {
+            BlockStats.init(this)
+            BlockStats.save()
+            AlertDialog.Builder(this).setTitle("Statistiques du bloqueur").setMessage(BlockStats.summary())
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Remettre à zéro") { _, _ ->
+                    AlertDialog.Builder(this).setTitle("Remettre les statistiques à zéro ?")
+                        .setPositiveButton("Remettre à zéro") { _, _ -> BlockStats.reset(); toast("Statistiques remises à zéro") }
+                        .setNegativeButton("Annuler", null).show()
+                }.show()
+        }
         action("Mettre à jour les listes de filtres", settings.listsStatus.ifBlank { "Mise à jour automatique tous les 4 jours" }) {
             toast("Mise à jour des listes…")
             Filters.updateAsync(settings) { toast("Listes à jour"); build() }

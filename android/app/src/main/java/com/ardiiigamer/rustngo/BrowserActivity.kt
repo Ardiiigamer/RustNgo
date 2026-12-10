@@ -70,6 +70,9 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import android.provider.Settings as SysSettings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 
 /** Un onglet : l'adresse et le titre restent connus même quand sa vue est libérée pour économiser la mémoire. */
 class Tab(val id: Int, var url: String, var private: Boolean) {
@@ -100,6 +103,8 @@ class Tab(val id: Int, var url: String, var private: Boolean) {
     /** reprise de lecture : position à retrouver une fois la page chargée */
     var resumeUrl = ""
     var resumeFrac = -1.0
+    /** mode lecture affiché */
+    var reader = false
 }
 
 class BrowserActivity : Activity() {
@@ -122,6 +127,12 @@ class BrowserActivity : Activity() {
     private var suggestPopup: ListPopupWindow? = null
     private lateinit var reading: Reading
     private lateinit var sync: SyncStore
+    private lateinit var later: LaterStore
+    /** voix d'Android pour la lecture à voix haute (créée à la première lecture) */
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var ttsTab: Tab? = null
+    private var ttsPending: (() -> Unit)? = null
     @Volatile private var syncBusy = false
     /** jetons de session des scripts de page (aides, sous-titres) */
     private val pageNonce = randomHex()
@@ -164,6 +175,8 @@ class BrowserActivity : Activity() {
         vols = VolsStore(this)
         reading = Reading(this)
         sync = SyncStore(this)
+        later = LaterStore(this)
+        BlockStats.init(this)
         setContentView(R.layout.activity_browser)
         root = findViewById(R.id.root)
         mainBox = findViewById(R.id.main)
@@ -230,6 +243,7 @@ class BrowserActivity : Activity() {
     override fun onPause() {
         super.onPause()
         saveSession()
+        BlockStats.save()
         try {
             CookieManager.getInstance().flush()
         } catch (_: Exception) {
@@ -237,6 +251,8 @@ class BrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        tts?.shutdown()
+        tts = null
         if (isFinishing) {
             for (t in tabs) destroyWebView(t)
             deletePrivateProfile()
@@ -490,6 +506,7 @@ class BrowserActivity : Activity() {
             val source = t.top.ifEmpty { url }
             val verdict = Core.nCheck(url, source, requestType(req)) ?: return null
             t.blocked.incrementAndGet()
+            BlockStats.add(false, if (t.private) "" else req.url.host ?: "")
             if (badgePending.compareAndSet(false, true)) ui.postDelayed({ badgePending.set(false); refreshUi() }, 250)
             return if (verdict.startsWith("data:")) dataResponse(verdict) else blockedResponse()
         }
@@ -502,6 +519,7 @@ class BrowserActivity : Activity() {
                         // redirection forcée vers une régie (sans clic de ta part)
                         if (t.adblockOn && Filters.ready && !req.hasGesture() && Core.nIsAdPopup(url, t.top)) {
                             t.blocked.incrementAndGet()
+                            BlockStats.add(true, if (t.private) "" else req.url.host ?: "")
                             refreshUi()
                             return true
                         }
@@ -572,6 +590,8 @@ class BrowserActivity : Activity() {
 
     private fun pageStarted(t: Tab, url: String) {
         if (url != "about:blank") stopVolsListener(t)
+        t.reader = false
+        if (ttsTab === t) stopVoice()
         if (t.translated) {
             t.translated = false
             t.trGen++
@@ -639,6 +659,7 @@ class BrowserActivity : Activity() {
             if (!isUserGesture) {
                 // fenêtre ouverte sans clic : bloquée
                 t.blocked.incrementAndGet()
+                BlockStats.add(true, "")
                 refreshUi()
                 return false
             }
@@ -705,6 +726,7 @@ class BrowserActivity : Activity() {
     private fun popupTarget(t: Tab, url: String) {
         if (t.adblockOn && Filters.ready && Core.nIsAdPopup(url, t.top)) {
             t.blocked.incrementAndGet()
+            BlockStats.add(true, if (t.private) "" else Core.nHost(url))
             refreshUi()
             toast("Fenêtre publicitaire bloquée")
             return
@@ -877,6 +899,10 @@ class BrowserActivity : Activity() {
             return
         }
         val t = current()
+        if (t != null && t.reader) {
+            closeReader(t)
+            return
+        }
         val wv = t?.webView
         if (wv != null && wv.canGoBack()) {
             wv.goBack()
@@ -954,6 +980,9 @@ class BrowserActivity : Activity() {
             14 to if (t.translated) "Afficher la page d'origine" else "Traduire la page en français",
             15 to "Mes lectures (scans)",
             16 to "Synchroniser avec le PC",
+            17 to if (t.reader) "Quitter le mode lecture" else "Mode lecture",
+            18 to "Écouter la page",
+            19 to "À lire plus tard",
             3 to if (t.private) "Quitter la navigation privée" else "Passer cet onglet en privé",
             4 to "Actualiser",
             5 to "Page suivante",
@@ -978,6 +1007,9 @@ class BrowserActivity : Activity() {
                 14 -> translatePage(t)
                 15 -> showReading()
                 16 -> showSync()
+                17 -> if (t.reader) closeReader(t) else openReader(t, "read")
+                18 -> openReader(t, "speak")
+                19 -> showLater()
                 3 -> togglePrivate()
                 4 -> t.webView?.reload()
                 5 -> t.webView?.goForward()
@@ -1344,7 +1376,21 @@ class BrowserActivity : Activity() {
     private fun onPageMessage(t: Tab, data: String) {
         if (data.length > 64 * 1024) return
         val m = try { JSONObject(data) } catch (_: Exception) { return }
-        if (m.optString("n") != pageNonce || t.private) return
+        if (m.optString("n") != pageNonce) return
+        when (m.optString("op")) {
+            // mode lecture et voix (aussi en navigation privée : rien n'est gardé)
+            "reader" -> if (!m.optBoolean("on", true)) closeReader(t)
+            "readerPrefs" -> m.optJSONObject("prefs")?.let { settings.readerPrefs = it.toString().take(2000) }
+            "say" -> say(t, m.optLong("i"), m.optString("text").take(20_000), m.optString("lang"), m.optDouble("rate", 1.0))
+            "sayStop" -> if (ttsTab === t) stopVoice()
+            "speakFail" -> toast("Aucune voix de synthèse sur ce téléphone : installe « Synthèse vocale Google » depuis le Play Store.")
+            "laterSave" -> when {
+                t.private -> toast("En navigation privée, rien n'est gardé sur le téléphone")
+                later.add(m.optJSONObject("article")?.toString() ?: "") -> toast("Article gardé : menu ⋮ › À lire plus tard, même sans connexion")
+                else -> toast("Pas d'article à garder sur cette page")
+            }
+        }
+        if (t.private) return
         when (m.optString("op")) {
             "chapter" -> reading.chapter(m.optString("series"), m.optString("name"), m.optDouble("num", 0.0), m.optString("url"), t.title.ifBlank { m.optString("name") })
             "progress" -> reading.progress(m.optString("series"), m.optString("url"), m.optDouble("frac", 0.0))
@@ -1463,6 +1509,128 @@ class BrowserActivity : Activity() {
                     .setNegativeButton("Annuler", null).show()
             }
             .setNegativeButton("Fermer", null).show()
+    }
+
+    // ------------------------------------------------------------------ mode lecture et lecture à voix haute
+
+    /** « read » : l'article seul, mis en page ; « speak » : le lit aussi à voix haute (ou le texte sélectionné). */
+    private fun openReader(t: Tab, mode: String) {
+        val wv = t.webView ?: return
+        if (!t.url.startsWith("http")) {
+            toast("Pas d'article sur cette page")
+            return
+        }
+        if (t.pageScript == null) {
+            toast("Mode lecture indisponible : mets à jour « Android System WebView »")
+            return
+        }
+        wv.evaluateJavascript(Core.nArticleScript(pageNonce, mode, settings.readerPrefs)) { res ->
+            if (res == "false") toast("Pas d'article à mettre en forme sur cette page")
+            wv.evaluateJavascript("!!(window.__rngArticle&&window.__rngArticle.isOpen())") { open -> t.reader = open == "true" }
+        }
+    }
+
+    private fun closeReader(t: Tab) {
+        t.reader = false
+        if (ttsTab === t) stopVoice()
+        t.webView?.evaluateJavascript("window.__rngArticle&&window.__rngArticle.close()", null)
+    }
+
+    private fun stopVoice() {
+        ttsPending = null
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+        ttsTab = null
+    }
+
+    /** Lit un paragraphe ; la page passe au suivant quand la voix a fini. */
+    private fun say(t: Tab, i: Long, text: String, lang: String, rate: Double) {
+        ttsTab = t
+        val go = go@{
+            val e = tts ?: return@go
+            var loc = if (lang.length == 2 && lang != "fr") Locale(lang) else Locale.FRANCE
+            if (e.isLanguageAvailable(loc) < TextToSpeech.LANG_AVAILABLE) loc = Locale.FRANCE
+            e.language = loc
+            e.setSpeechRate(rate.toFloat().coerceIn(0.5f, 2.5f))
+            e.speak(text, TextToSpeech.QUEUE_FLUSH, null, "rng-$i")
+            Unit
+        }
+        if (tts == null) {
+            ttsPending = go
+            tts = TextToSpeech(this) { status ->
+                ui.post {
+                    if (status != TextToSpeech.SUCCESS) {
+                        tts = null
+                        toast("Aucune voix de synthèse sur ce téléphone : installe « Synthèse vocale Google » depuis le Play Store.")
+                        ttsTab?.webView?.evaluateJavascript("window.__rngArticle&&window.__rngArticle.stop()", null)
+                        ttsTab = null
+                        return@post
+                    }
+                    ttsReady = true
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {}
+                        override fun onDone(id: String?) {
+                            val n = id?.removePrefix("rng-")?.toLongOrNull() ?: return
+                            ui.post { ttsTab?.webView?.evaluateJavascript("window.__rngArticle&&window.__rngArticle.said($n)", null) }
+                        }
+                        @Deprecated("Remplacé par onError(String, Int)")
+                        override fun onError(id: String?) = onDone(id)
+                    })
+                    ttsPending?.invoke()
+                    ttsPending = null
+                }
+            }
+        } else if (ttsReady) {
+            go()
+        } else {
+            ttsPending = go
+        }
+    }
+
+    /** Articles gardés pour plus tard : lus hors ligne, dans une page sans script. */
+    private fun showLater() {
+        val list = later.items.toList()
+        if (list.isEmpty()) {
+            alert("À lire plus tard", "Ouvre un article en « Mode lecture » (menu ⋮), puis touche « Lire plus tard » : son texte est gardé sur le téléphone et se lit même sans connexion.")
+            return
+        }
+        val labels = list.map { x -> (if (x.read) "" else "• ") + x.title.ifBlank { x.url } + "  —  " + x.site + " · " + maxOf(1, x.words / 230) + " min" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("À lire plus tard")
+            .setItems(labels) { _, i ->
+                val x = list[i]
+                val html = later.html(x.id)
+                if (html == null) {
+                    toast("Cet article n'est plus sur le téléphone")
+                    later.remove(x.id)
+                } else {
+                    later.markRead(x.id)
+                    showArticle(html)
+                }
+            }
+            .setNeutralButton("Retirer un article") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Retirer de la liste")
+                    .setItems(labels) { _, i -> later.remove(list[i].id); toast("Article retiré") }
+                    .setNegativeButton("Annuler", null).show()
+            }
+            .setNegativeButton("Fermer", null).show()
+    }
+
+    private fun showArticle(html: String) {
+        val d = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+        val v = WebView(this)
+        v.settings.javaScriptEnabled = false
+        v.settings.allowFileAccess = false
+        v.settings.allowContentAccess = false
+        // la page gardée ne mène nulle part : aucun lien ne s'ouvre ici
+        v.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest) = true
+        }
+        v.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+        d.setContentView(v)
+        d.setOnDismissListener { v.destroy() }
+        d.show()
     }
 
     // ------------------------------------------------------------------ synchronisation avec le PC

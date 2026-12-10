@@ -422,6 +422,52 @@ pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSubRebuild<'l>(mut env
 const PAGE_JS: &str = include_str!("../../../assets/page.js");
 const TR_JS: &str = include_str!("../../../assets/translate.js");
 const PAGE_TR_JS: &str = include_str!("pagetr.js");
+const ARTICLE_JS: &str = include_str!("../../../assets/article.js");
+const READABILITY_JS: &str = include_str!("../../../assets/readability.js");
+
+/// Mode lecture des articles (Readability) avec lecture à voix haute par la synthèse d'Android,
+/// relié à l'appli par l'objet `RustNgoPage` (même jeton que les aides de la page).
+fn article_script(nonce: &str, mode: &str, prefs: &str) -> String {
+    let prefs: serde_json::Value = serde_json::from_str(prefs).unwrap_or(serde_json::Value::Null);
+    let mode = if mode == "speak" { "speak" } else { "read" };
+    let cfg = serde_json::json!({"n": nonce, "prefs": prefs, "mode": mode, "native": "always"});
+    ARTICLE_JS
+        .replace("window.chrome && window.chrome.webview", "window.RustNgoPage")
+        .replace("// __READABILITY__", READABILITY_JS)
+        .replace("__ARTCFG__", &cfg.to_string())
+}
+
+/// « Lire plus tard » : article envoyé par la page, vérifié (JSON vide s'il est refusé).
+fn later_clean(json: &str, now: i64) -> String {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    rustngo::later::from_page(&v, now.max(0) as u64).and_then(|a| serde_json::to_string(&a).ok()).unwrap_or_default()
+}
+
+/// Page de lecture hors ligne (sans script) d'un article gardé.
+fn later_html(json: &str, saved_on: &str) -> String {
+    serde_json::from_str::<rustngo::later::Article>(json).map(|a| rustngo::later::render_html(&a, saved_on)).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nLaterClean<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, json: JString<'l>, now: jni::sys::jlong) -> jstring {
+    let j = get(&mut env, &json);
+    let s = later_clean(&j, now);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nLaterHtml<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, json: JString<'l>, saved_on: JString<'l>) -> jstring {
+    let (j, d) = (get(&mut env, &json), get(&mut env, &saved_on));
+    let s = later_html(&j, &d);
+    out(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nArticleScript<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, nonce: JString<'l>, mode: JString<'l>, prefs: JString<'l>) -> jstring {
+    let (n, m, p) = (get(&mut env, &nonce), get(&mut env, &mode), get(&mut env, &prefs));
+    let s = article_script(&n, &m, &p);
+    out(&mut env, &s)
+}
 
 /// Aides de la page (mode sombre des sites, chapitres de scans, position de lecture), reliées à
 /// l'appli par l'objet `RustNgoPage`.
@@ -557,6 +603,21 @@ mod tests {
         fn exchange(&self, _: &str, req: serde_json::Value) -> Option<serde_json::Value> {
             Some(serde_json::json!({"op": "done", "n": req["bookmarks"].as_array().map(|a| a.len())}))
         }
+    }
+
+    #[test]
+    fn mode_lecture() {
+        let s = article_script("abc", "speak", r#"{"size":22}"#);
+        assert!(s.contains("window.RustNgoPage") && !s.contains("window.chrome"));
+        assert!(s.contains(r#""native":"always""#) && s.contains(r#""mode":"speak""#) && s.contains(r#""size":22"#));
+        assert!(s.contains("function Readability") && !s.contains("__ARTCFG__"));
+        assert!(article_script("x", "autre", "pas du json").contains(r#""mode":"read""#));
+        assert!(article_script("x", "keep", "{}").contains(r#""mode":"read""#), "le mode « garder » passe par le bouton du mode lecture");
+        let long = "Un texte assez long pour être un vrai article, avec plusieurs mots et des phrases. ".repeat(8);
+        let a = later_clean(&serde_json::json!({"url": "https://site.example/a", "title": "Titre", "blocks": [{"k": "p", "t": long}]}).to_string(), 7);
+        assert!(a.contains(r#""id":""#));
+        assert!(later_html(&a, "10/12/2026").contains("<h1>Titre</h1>"));
+        assert_eq!(later_clean("{}", 7), "");
     }
 
     #[test]
