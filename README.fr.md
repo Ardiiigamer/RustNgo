@@ -12,6 +12,21 @@ Site : <https://ardiiigamer.github.io/RustNgo/> · Téléchargement : [Windows](
 
 L'interface est en français, en anglais et en chinois : RustNgo suit la langue du système (Réglages > Langue pour la changer).
 
+<p align="center">
+  <img src="docs/screenshots/scan-translation-fr.png" width="760" alt="Une page de BD coréenne en deux cases, à côté de la même page dont les trois bulles sont traduites en français par RustNgo">
+</p>
+
+## Captures d'écran
+
+| | |
+|---|---|
+| <img src="docs/screenshots/scan-browser-fr.png" alt="RustNgo affiche un chapitre de BD dont les bulles sont traduites en français, avec le panneau de traduction des scans"> | <img src="docs/screenshots/blocker-fr.png" alt="Un article de presse sans ses pubs, à côté du panneau du bloqueur de RustNgo : 5 éléments bloqués sur cette page"> |
+| **Traduction des scans** : les bulles sont lues dans l'image, traduites et redessinées à leur place. | **Bloqueur de pubs et de pisteurs**, avec une vérification passive de la sécurité du site. |
+| <img src="docs/screenshots/flights-fr.png" alt="La page Vols pas chers de RustNgo avec une recherche Lyon – Barcelone"> | <img src="docs/screenshots/reader-fr.png" alt="Le même article en mode lecture dans RustNgo, avec la taille du texte, les thèmes et les boutons Lire plus tard et Écouter"> |
+| **Vols pas chers** : tous les aéroports autour de chez vous, les prix affichés dans RustNgo. | **Mode lecture**, avec la lecture à voix haute et « Lire plus tard » (gardé hors ligne). |
+
+*Captures faites sur la version Linux (l'interface est la même sous Windows), avec un profil neuf. La page de BD est une démo originale dessinée pour ce README ; ses bulles ont été traduites par le traducteur hors ligne de RustNgo.*
+
 ## Fonctions
 
 - **Bloqueur de pubs et de pisteurs** : moteur [adblock-rust](https://github.com/brave/adblock-rust) avec les listes EasyList, EasyPrivacy, Liste FR et uBlock, plus un filtre réseau local qui coupe les régies avant la connexion. Désactivable site par site.

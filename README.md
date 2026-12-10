@@ -12,6 +12,21 @@ Download: [Windows](https://github.com/Ardiiigamer/RustNgo/releases/latest/downl
 
 The interface is available in **English, French and Chinese (Simplified)**. RustNgo follows the system language; you can change it in Settings > Language.
 
+<p align="center">
+  <img src="docs/screenshots/scan-translation-en.png" width="760" alt="A two-panel Korean comic page next to the same page with its three speech bubbles translated into English by RustNgo">
+</p>
+
+## Screenshots
+
+| | |
+|---|---|
+| <img src="docs/screenshots/scan-browser-en.png" alt="RustNgo showing a comic chapter with its speech bubbles translated into English, and the scan translation panel"> | <img src="docs/screenshots/blocker-en.png" alt="A news article with its ads removed, next to RustNgo's blocker panel: 5 items blocked on this page"> |
+| **Scan translation**: the bubbles are read from the image, translated and redrawn in place. | **Ad and tracker blocker**, with a passive security check of the site. |
+| <img src="docs/screenshots/flights-en.png" alt="RustNgo's Cheap flights page with a Lyon to Barcelona search"> | <img src="docs/screenshots/reader-en.png" alt="The same news article in RustNgo's reader mode, with text size, themes, Read later and Listen buttons"> |
+| **Cheap flights**: every airport around your city, prices shown in RustNgo. | **Reader mode**, with read aloud and Read later (kept offline). |
+
+*Captured on the Linux version (the interface is the same on Windows), with a fresh profile. The comic page is an original demo drawn for this README; its bubbles were translated by RustNgo's offline translator.*
+
 ## What's inside
 
 RustNgo is one Rust code base with a thin layer per platform:
