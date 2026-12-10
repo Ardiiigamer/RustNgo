@@ -1145,6 +1145,10 @@ fn process(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrEngine>
         } else {
             scans::adapt(lang, src, raw, kind, series)
         };
+        // traduction inventée (bruit donné au traducteur) : la bulle garde son texte d'origine
+        if t.from != "memoire" && scans::suspicious(src, &t.fr) {
+            continue;
+        }
         let mut b = b.clone();
         b["fr"] = json!(t.fr);
         b["from"] = json!(t.from);
@@ -1262,6 +1266,9 @@ fn process_zone(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrEn
         } else {
             scans::adapt(lang, &src, &rawt, &kind, series)
         };
+        if t.from != "memoire" && scans::suspicious(&src, &t.fr) {
+            continue;
+        }
         let mut b = b.clone();
         b["fr"] = json!(t.fr);
         b["from"] = json!(t.from);

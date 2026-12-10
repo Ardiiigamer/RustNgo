@@ -428,7 +428,169 @@ pub fn fix_ocr_en(s: &str) -> String {
             l.push('?');
         }
     }
+    context_fix(&mut out);
     out.join(" ")
+}
+
+// ------------------------------------------------------------------ correction avec les mots voisins
+
+/// Nombre d'occurrences d'une paire de mots anglais (« shut up », « go back »), relevé dans une
+/// quarantaine de romans du domaine public (Projet Gutenberg). Table triée : rang du premier mot,
+/// rang du second (dans en-mots.txt), nombre ; 6 octets par paire.
+pub fn pair_count(a: &str, b: &str) -> u32 {
+    static P: &[u8] = include_bytes!("../assets/en-paires.bin");
+    let w = en_words();
+    let (Some(&ra), Some(&rb)) = (w.get(a), w.get(b)) else { return 0 };
+    if ra > 0xffff || rb > 0xffff {
+        return 0;
+    }
+    let key = (ra << 16) | rb;
+    let rec = |i: usize| {
+        let o = i * 6;
+        let k = ((u16::from_le_bytes([P[o], P[o + 1]]) as u32) << 16) | u16::from_le_bytes([P[o + 2], P[o + 3]]) as u32;
+        (k, u16::from_le_bytes([P[o + 4], P[o + 5]]) as u32)
+    };
+    let (mut lo, mut hi) = (0usize, P.len() / 6);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let (k, n) = rec(mid);
+        if k == key {
+            return n;
+        }
+        if k < key {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    0
+}
+
+/// Mots proches d'une lecture douteuse : une ou deux lettres confondues (table OCR_SWAPS), chiffres
+/// lus à la place de lettres (« 60 » → go), une dernière lettre oubliée (« MUS » → must).
+/// (Pas de lettre retirée : « MANA » deviendrait MAN.)
+fn near_words(low: &str) -> Vec<String> {
+    let known = en_words().get(low).map(|r| *r < 20_000).unwrap_or(false);
+    let words = en_words();
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |c: String| {
+        if c != low && c.len() >= 2 && words.get(c.as_str()).map(|r| *r < 15_000).unwrap_or(false) && !out.contains(&c) {
+            out.push(c);
+        }
+    };
+    if low.chars().all(|c| c.is_ascii_digit()) {
+        let m: String = low.chars().map(|c| match c { '0' => 'o', '1' => 'i', '5' => 's', '6' => 'g', '8' => 'b', '7' => 't', '3' => 'b', c => c }).collect();
+        push(m);
+        return out;
+    }
+    let one = |w: &str| -> Vec<String> {
+        let mut v = Vec::new();
+        for (from, to) in OCR_SWAPS {
+            let mut start = 0;
+            while let Some(p) = w[start..].find(from) {
+                let at = start + p;
+                v.push(format!("{}{}{}", &w[..at], to, &w[at + from.len()..]));
+                start = at + from.len();
+            }
+        }
+        v
+    };
+    for c in one(low) {
+        for c2 in one(&c) {
+            push(c2);
+        }
+        push(c);
+    }
+    // lettre oubliée à la fin : seulement pour un mot qui n'existe pas (« FACE » ne devient pas FACED)
+    if !known && low.len() >= 3 && low.chars().all(|c| c.is_ascii_alphabetic()) {
+        for l in "tsdehyrnlkg".chars() {
+            push(format!("{low}{l}"));
+        }
+    }
+    out
+}
+
+/// Deuxième passage, avec les mots voisins : un mot qui ne va avec aucun de ses voisins est remplacé
+/// par un mot proche qui va avec eux (« I GUILT UP » → BUILT UP, « SMUT UP » → SHUT UP,
+/// « CAN 60 BACK » → GO BACK). Les mots coupés en deux sont recollés (« TROUBLESO ME » → TROUBLESOME).
+/// Seulement en capitales (texte de bande dessinée) ; les noms (romanisation coréenne) restent tels quels.
+fn context_fix(out: &mut Vec<String>) {
+    let words = en_words();
+    let rank = |w: &str| words.get(w).copied().unwrap_or(u32::MAX);
+    let core = |t: &str| -> (usize, usize) {
+        let keep = |c: char| c.is_alphanumeric() || c == '\'';
+        let s = t.find(|c: char| keep(c) && c != '\'').unwrap_or(t.len());
+        let e = t.rfind(|c: char| keep(c) && c != '\'').map(|i| i + t[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1)).unwrap_or(s);
+        (s, e.max(s))
+    };
+    let caps = |t: &str| t.chars().any(|c| c.is_alphanumeric()) && t.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_uppercase());
+    // mots coupés en deux par la lecture
+    let mut i = 0;
+    while i + 1 < out.len() {
+        let (a, b) = (&out[i], &out[i + 1]);
+        let (sa, ea) = core(a);
+        let (sb, eb) = core(b);
+        let ok = caps(a) && caps(b) && ea == a.len() && sb == 0 && ea > sa && eb > sb;
+        if ok {
+            let (la, lb) = (a[sa..ea].to_lowercase(), b[sb..eb].to_lowercase());
+            let joined = format!("{la}{lb}");
+            if joined.len() >= 6 && la.chars().all(|c| c.is_ascii_alphabetic()) && lb.chars().all(|c| c.is_ascii_alphabetic()) && rank(&joined) < 30_000 && (rank(&la) >= 20_000 || rank(&lb) >= 20_000) {
+                let merged = format!("{}{}", a, b);
+                out[i] = merged;
+                out.remove(i + 1);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let ends = |t: &str| t.trim_end_matches(['"', '\'', '”', ')']).ends_with(['.', '!', '?', ';', ':', '…']);
+    for i in 0..out.len() {
+        let t = out[i].clone();
+        if !caps(&t) {
+            continue;
+        }
+        let (s, e) = core(&t);
+        if e <= s {
+            continue;
+        }
+        let low = t[s..e].to_lowercase();
+        if low.len() < 2 || rank(&low) < 300 || looks_romanized(&low) || low.contains('\'') {
+            continue;
+        }
+        let word_of = |j: usize| -> Option<String> {
+            let w = out.get(j)?;
+            let (s, e) = core(w);
+            let c = w[s..e].to_lowercase();
+            (c.chars().any(|ch| ch.is_alphabetic()) && caps(w)).then_some(c)
+        };
+        let prev = if i > 0 && !ends(&out[i - 1]) { word_of(i - 1) } else { None };
+        let next = if !ends(&t) { word_of(i + 1) } else { None };
+        if prev.is_none() && next.is_none() {
+            continue;
+        }
+        let support = |w: &str| prev.as_deref().map(|p| pair_count(p, w)).unwrap_or(0) + next.as_deref().map(|n| pair_count(w, n)).unwrap_or(0);
+        // un mot courant bien lu ne bouge pas, même sans voisin connu (« HOW DID THAT HAPPEN »)
+        if rank(&low) < 5_000 || (rank(&low) < 20_000 && support(&low) > 0) {
+            continue;
+        }
+        let digits = low.chars().all(|c| c.is_ascii_digit());
+        // un vrai mot (« PROP IT UP ») n'est remplacé que si les voisins le contredisent nettement
+        let needed = if rank(&low) < 20_000 { 20 } else { 5 };
+        let mut best: Option<(u32, String)> = None;
+        for c in near_words(&low) {
+            let both = prev.as_deref().map(|p| pair_count(p, &c)).unwrap_or(0) > 0 && next.as_deref().map(|n| pair_count(&c, n)).unwrap_or(0) > 0;
+            if digits && !both {
+                continue; // un nombre n'est changé en mot que si les deux voisins le confirment
+            }
+            let sc = support(&c);
+            if sc >= needed && best.as_ref().map(|b| sc > b.0).unwrap_or(true) {
+                best = Some((sc, c));
+            }
+        }
+        if let Some((_, c)) = best {
+            out[i] = format!("{}{}{}", &t[..s], c.to_uppercase(), &t[e..]);
+        }
+    }
 }
 
 /// Note d'une lecture (pour choisir entre deux lectures du même texte) : les mots propres comptent,
@@ -559,6 +721,13 @@ fn clean_text(s: &str, lang: Lang) -> String {
             t = one.replace(&t, "1 $1").into_owned();
         }
         t = caps_normalize(&t);
+        // débris du décor lus comme des signes : « CHARCOAL/ / », « ZAP/ », « FORMATION $ WORD »
+        t = t
+            .split(' ')
+            .filter(|w| w.chars().any(|c| c.is_alphanumeric()) || w.chars().all(|c| ".,!?…-—\"'“”«»()~:;".contains(c)))
+            .map(|w| if w.chars().any(|c| c.is_alphabetic()) { w.trim_end_matches(['/', '\\', '|']) } else { w })
+            .collect::<Vec<_>>()
+            .join(" ");
         t = fix_ocr_en(&t);
     }
     if !lang.spaced() {
@@ -1319,6 +1488,26 @@ pub fn split_translation(tr: &str, sources: &[&str]) -> Vec<String> {
     out.push(chars[start..].iter().collect::<String>().trim().to_string());
     out.resize(n, String::new());
     out
+}
+
+/// Traduction à ne pas afficher : phrase toute faite que le traducteur du PC invente quand on lui
+/// donne du bruit (« Les données sont disponibles sur le site internet de l'Office. »), bégaiement
+/// (« ,A ,A ,A ,A »), ou texte bien plus long que l'original. La bulle garde alors son texte d'origine.
+pub fn suspicious(src: &str, out: &str) -> bool {
+    let low = out.to_lowercase();
+    const MADE_UP: &[&str] = &[
+        "données sont disponibles", "site internet de l", "tableau ci-après", "émissions de co2", "pour les années 19",
+        "les données relatives", "data are available", "the following table", "数据可在",
+    ];
+    if MADE_UP.iter().any(|m| low.contains(m)) {
+        return true;
+    }
+    let toks: Vec<&str> = out.split_whitespace().collect();
+    if toks.len() >= 6 && toks.windows(4).any(|w| w.iter().all(|t| *t == w[0]) && w[0].chars().count() <= 3) {
+        return true;
+    }
+    let (a, b) = (src.chars().filter(|c| !c.is_whitespace()).count(), out.chars().filter(|c| !c.is_whitespace()).count());
+    b > a * 4 + 24
 }
 
 /// Paquets de bulles à traduire ensemble (une bulle par ligne, adresse de taille raisonnable).
@@ -2682,6 +2871,21 @@ mod tests {
         assert_eq!(fix_ocr_en("BEFORE MV FLAME"), "BEFORE MY FLAME");
         assert_eq!(fix_ocr_en("YOU MEAN TME"), "YOU MEAN THE");
         assert_eq!(fix_ocr_en("A WEAKLING MRG NO MANA"), "A WEAKLING MRG NO MANA");
+        // avec les mots voisins
+        // « GUILT » est un vrai mot et « BUILT UP » n'est pas assez courant pour le contredire : il reste
+        assert_eq!(fix_ocr_en("EVERYTHING I GUILT UP BEFORE MY RETURN."), "EVERYTHING I GUILT UP BEFORE MY RETURN.");
+        assert_eq!(fix_ocr_en("SMUT UP AND SERVE ME."), "SHUT UP AND SERVE ME.");
+        assert_eq!(fix_ocr_en("IF WE CAN 60 BACK ALIVE.."), "IF WE CAN GO BACK ALIVE..");
+        assert_eq!(fix_ocr_en("ONE MUS BE KNOWLEDGEABLE"), "ONE MUST BE KNOWLEDGEABLE");
+        assert_eq!(fix_ocr_en("THIS TROUBLESO ME"), "THIS TROUBLESOME");
+        assert_eq!(fix_ocr_en("BUT WHY, HOW DID THAT HAPPEN...?"), "BUT WHY, HOW DID THAT HAPPEN...?");
+        assert_eq!(fix_ocr_en("YOU'LL FACE ME?"), "YOU'LL FACE ME?");
+        assert_eq!(fix_ocr_en("ABOUT 60 PEOPLE CAME"), "ABOUT 60 PEOPLE CAME");
+        assert_eq!(fix_ocr_en("IT'S A BLADE THAT KILLS MANA."), "IT'S A BLADE THAT KILLS MANA.");
+        assert!(suspicious("RS WERE AN'/ SWORDSMAN", "Les données sont disponibles sur le site internet de l'Office."));
+        assert!(suspicious("rh'AÜ5 AN oercrw", ",A ,A ,A ,A ,A ,A ,A ,A"));
+        assert!(!suspicious("WHAT A WASTE.", "Quel gâchis."));
+        assert_eq!(clean_text("TURN YOU INTO CHARCOAL/ /", Lang::En), "TURN YOU INTO CHARCOAL");
         assert_eq!(fix_ocr_en("\"SEVERIN& SLAVE.\""), "\"SEVERING SLAVE.\"");
         assert_eq!(fix_ocr_en("WHAT IF WE CAN'T GET OVT EVEN VSIN6 THAT"), "WHAT IF WE CAN'T GET OUT EVEN USING THAT");
         assert_eq!(fix_ocr_en("THE 1ST TIME, LEVEL 5"), "THE 1ST TIME, LEVEL 5");
@@ -2723,7 +2927,9 @@ mod tests {
         assert_eq!(f("HOW EXCITIN&, SHULI."), "HOW EXCITING, SHULI.");
         assert_eq!(f("ENOU&H TALKIN&."), "ENOUGH TALKING.");
         // vrais mots et noms : rien ne change
-        assert_eq!(f("COOL YOUR HEAP."), "COOL YOUR HEAP.");
+        // « HEAP » est un vrai mot, mais « COOL YOUR » appelle HEAD ; « A HEAP OF » le garde
+        assert_eq!(f("COOL YOUR HEAP."), "COOL YOUR HEAD.");
+        assert_eq!(f("A HEAP OF GOLD."), "A HEAP OF GOLD.");
         assert_eq!(f("PARK JAEPIL, PROP IT UP"), "PARK JAEPIL, PROP IT UP");
         assert_eq!(f("YOU & ME"), "YOU & ME");
     }
