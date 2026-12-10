@@ -78,12 +78,40 @@
   addEventListener('blur', () => { G = null; hideHint(); });
 
   /* ---------- mode sombre des sites qui n'en ont pas ---------- */
-  // couleurs inversées, puis images et vidéos remises à l'endroit ; rien si la page est déjà sombre
+  // Sous Windows, c'est le mode sombre de Chromium (réglé par RustNgo pour l'onglet, images intactes).
+  // Ailleurs : couleurs inversées, puis images et vidéos remises à l'endroit ; rien si la page est déjà sombre.
   const host = location.hostname.replace(/^www\./, '').toLowerCase();
   const onList = (l) => (l || []).some((p) => host === p || host.endsWith('.' + p));
+  // Les médias sont remis à l'endroit une seule fois : pas ceux qui sont dans un élément déjà remis
+  // (sinon une image dans un fond d'image ressort inversée). « contrast(1.087) » compense le « .92 » de la page.
+  const MEDIA = 'img,video,canvas,iframe,embed,object,svg image,[style*="background-image"],[data-rng-pip],[data-rng-bg]';
   const DARK_CSS = `html{filter:invert(1) hue-rotate(180deg) contrast(.92)!important;background:#fff!important}
-img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image"],[data-rng-pip]{filter:invert(1) hue-rotate(180deg)!important}`;
+:is(${MEDIA}):not(:is(${MEDIA.replace('svg image,', '')}) *){filter:contrast(1.087) invert(1) hue-rotate(180deg)!important}`;
   let darkEl = null;
+  // images de fond posées par une feuille de style (pas seulement dans l'attribut « style ») : bannières,
+  // couvertures, avatars. Les grands blocs pleins de texte (fond décoratif de la page) restent assombris.
+  let bgObs = null;
+  const markBg = (root) => {
+    if (!darkEl || !root || root.nodeType !== 1) return;
+    const list = [root, ...root.querySelectorAll('*')];
+    for (let i = 0; i < list.length && i < 6000; i++) {
+      const el = list[i];
+      if (el === document.body || el === document.documentElement || el.hasAttribute('data-rng-bg')) continue;
+      const bg = getComputedStyle(el).backgroundImage;
+      if (bg && bg.includes('url(') && (el.textContent || '').length < 300) el.setAttribute('data-rng-bg', '');
+    }
+  };
+  const watchBg = () => {
+    if (bgObs || !document.body) return;
+    markBg(document.body);
+    let todo = [];
+    let t = 0;
+    bgObs = new MutationObserver((ms) => {
+      for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) todo.push(n);
+      if (!t) t = setTimeout(() => { t = 0; const l = todo; todo = []; if (l.length > 400) markBg(document.body); else l.forEach(markBg); }, 400);
+    });
+    bgObs.observe(document.body, { childList: true, subtree: true });
+  };
   const lum = (c) => {
     const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(c || '');
     if (!m || (m[4] !== undefined && +m[4] < 0.5)) return null;
@@ -99,6 +127,7 @@ img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image
   };
   const darkWanted = () => {
     const d = CFG.dark || {};
+    if (d.native) return false;
     if (onList(d.off)) return false;
     if (onList(d.on)) return 'force';
     if (d.mode === 'on') return true;
@@ -113,11 +142,15 @@ img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image
       darkEl.textContent = DARK_CSS;
       (document.head || document.documentElement).appendChild(darkEl);
       // déjà sombre : on retire l'inversion une fois les styles de la page connus
-      if (w !== 'force') {
-        const check = () => { if (darkEl && alreadyDark()) { darkEl.remove(); darkEl = null; } };
-        if (document.readyState === 'loading') addEventListener('DOMContentLoaded', check); else check();
-      }
-    } else if (!w && darkEl) { darkEl.remove(); darkEl = null; }
+      const check = () => {
+        if (darkEl && w !== 'force' && alreadyDark()) { darkEl.remove(); darkEl = null; }
+        if (darkEl) watchBg();
+      };
+      if (document.readyState === 'loading') addEventListener('DOMContentLoaded', check); else check();
+    } else if (!w && darkEl) {
+      darkEl.remove(); darkEl = null;
+      if (bgObs) { bgObs.disconnect(); bgObs = null; }
+    }
   };
   if (location.protocol.startsWith('http')) whenRoot(darkApply);
 

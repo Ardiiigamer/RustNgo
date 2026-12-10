@@ -330,9 +330,28 @@ pub struct Shared {
     dl_next: Cell<u64>,
     /// raccourcis clavier : « ctrl+shift+84 » → action
     keys: RefCell<HashMap<String, String>>,
+    /// mode sombre des sites : réglage général, sites toujours / jamais assombris
+    dark: RefCell<(String, Vec<String>, Vec<String>)>,
 }
 
 impl Shared {
+    /// Le site est-il assombri ? (listes du site, puis réglage général ; « comme Windows » : thème de Windows)
+    fn dark_for(&self, host: &str) -> bool {
+        let d = self.dark.borrow();
+        let on = |l: &Vec<String>| l.iter().any(|p| host_matches(host, p));
+        if on(&d.2) {
+            return false;
+        }
+        if on(&d.1) {
+            return true;
+        }
+        match d.0.as_str() {
+            "on" => true,
+            "auto" => sys::windows_dark(),
+            _ => false,
+        }
+    }
+
     /// Le bloqueur s'applique-t-il à cette page ?
     fn active_for(&self, url: &str) -> bool {
         if !self.adblock.get() {
@@ -1165,6 +1184,7 @@ impl App {
 
     fn start(&mut self) {
         *self.shared.keys.borrow_mut() = shortcut_table(&self.settings.shortcuts);
+        self.sync_dark();
         self.sync_page_index();
         if self.settings.dark_mode == "on" {
             wv2::set_color_scheme(&self.toolbar.webview(), "dark");
@@ -2282,7 +2302,8 @@ impl App {
     /// Réglages du script d'aide des pages.
     fn page_cfg(&self) -> Value {
         let s = &self.settings;
-        json!({"gestures": s.mouse_gestures, "dark": {"mode": s.dark_mode, "on": s.dark_on, "off": s.dark_off}, "sb": s.sponsorblock})
+        // sous Windows, le mode sombre est celui de Chromium (images intactes) : la page n'inverse plus ses couleurs
+        json!({"gestures": s.mouse_gestures, "dark": {"mode": s.dark_mode, "on": s.dark_on, "off": s.dark_off, "native": cfg!(windows)}, "sb": s.sponsorblock})
     }
 
     fn page_script(&self) -> String {
@@ -2526,18 +2547,19 @@ impl App {
 
     /// Le site est-il assombri ? (listes du site, puis réglage général ; « comme Windows » : thème de Windows)
     fn dark_for(&self, host: &str) -> bool {
+        self.shared.dark_for(host)
+    }
+
+    /// Réglages du mode sombre recopiés pour les onglets ; sous Windows, chaque onglet ouvert suit tout de suite.
+    fn sync_dark(&self) {
         let s = &self.settings;
-        let on = |l: &Vec<String>| l.iter().any(|p| host_matches(host, p));
-        if on(&s.dark_off) {
-            return false;
-        }
-        if on(&s.dark_on) {
-            return true;
-        }
-        match s.dark_mode.as_str() {
-            "on" => true,
-            "auto" => sys::windows_dark(),
-            _ => false,
+        *self.shared.dark.borrow_mut() = (s.dark_mode.clone(), s.dark_on.clone(), s.dark_off.clone());
+        #[cfg(windows)]
+        for t in &self.tabs {
+            if let Some(wv) = &t.wv {
+                let host = host_of(&t.url);
+                wv2::set_auto_dark(&wv.webview(), t.url.starts_with("http") && !host.is_empty() && self.dark_for(&host));
+            }
         }
     }
 
@@ -3344,6 +3366,12 @@ impl App {
                 #[cfg(target_os = "linux")]
                 if uri.starts_with("http") {
                     wv2::set_site_blocking(sender, sh.active_for(&uri));
+                }
+                // mode sombre de Chromium, réglé avant que la page s'affiche (les pages internes ont leur thème)
+                #[cfg(windows)]
+                {
+                    let host = host_of(&uri);
+                    wv2::set_auto_dark(sender, uri.starts_with("http") && !host.is_empty() && sh.dark_for(&host));
                 }
                 if !sh.active_for(&uri) {
                     return;
@@ -5451,6 +5479,7 @@ impl App {
             self.ui_dirty = true;
         }
         if page_changed {
+            self.sync_dark();
             self.push_page_cfg();
         }
         if index_changed {

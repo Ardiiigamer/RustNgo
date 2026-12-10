@@ -7,6 +7,8 @@ Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés »
 - L’interface existe maintenant en anglais et en chinois simplifié, en plus du français : RustNgo prend la langue du système, et Réglages › Langue permet d’en choisir une autre.
 - Les pages, les sous-titres et les scans sont traduits dans la langue de l’interface.
 - L’appli Android suit la langue du téléphone, et ses Réglages permettent d’en choisir une autre.
+- Mode sombre des sites sous Windows : les images, vidéos et fonds d’image gardent leurs vraies couleurs (RustNgo utilise maintenant le mode sombre intégré au moteur de WebView2). Corrigé.
+- Sous Linux, les aides de RustNgo dans les pages (mode sombre des sites, gestes de souris, sous-titres traduits, SponsorBlock, recherche dans le texte des pages visitées) ne démarraient pas. Corrigé, et le mode sombre n’inverse plus les images dans un cadre « picture » ni les fonds d’image.
 
 ## 0.5.2 (10 décembre 2026) : RustNgo dans la barre des tâches de Windows
 

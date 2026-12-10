@@ -25,7 +25,9 @@ pub struct Env;
 /// sous Linux (équivalent de `window.chrome.webview` de WebView2, sans créer d'objet « chrome »
 /// que certains sites prendraient pour Chrome).
 pub fn bridge(js: &str) -> String {
-    js.replace("window.chrome && window.chrome.webview", "window.__rngwv")
+    // le pont est posé en tête : les scripts donnés à la création de la vue passent avant BRIDGE_JS
+    // (ajouté ensuite), et sans lui ils s'arrêtaient tout de suite (mode sombre, gestes…)
+    format!("{BRIDGE_JS}\n{}", js.replace("window.chrome && window.chrome.webview", "window.__rngwv"))
 }
 
 /// Script posé dans chaque cadre : messagerie entre la page et RustNgo.

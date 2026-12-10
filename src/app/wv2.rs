@@ -765,6 +765,14 @@ pub fn find_stop(wv: &Wv) {
 }
 
 
+/// Mode sombre de Chromium pour cet onglet (« Auto Dark Mode ») : il assombrit les fonds clairs et
+/// éclaircit le texte sans toucher aux photos, contrairement à une inversion des couleurs de la page.
+/// Le réglage reste valable pour les pages suivantes de l'onglet, jusqu'au prochain appel.
+pub fn set_auto_dark(wv: &Wv, on: bool) {
+    let params = if on { r#"{"enabled":true}"# } else { r#"{"enabled":false}"# };
+    cdp(wv, "Emulation.setAutoDarkModeOverride", params, |_| {});
+}
+
 /// Appel au protocole DevTools de la page (capture d'écran…) ; `cb` reçoit la réponse JSON.
 pub fn cdp(wv: &Wv, method: &str, params: &str, cb: impl FnOnce(Option<String>) + 'static) {
     unsafe {
