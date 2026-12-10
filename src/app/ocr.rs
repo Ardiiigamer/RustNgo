@@ -196,16 +196,13 @@ pub fn recognize(engine: &OcrEngine, img: &Decoded, bands: &[Band]) -> Result<Ve
 
 /// Relit une zone (une bulle) agrandie de `f`.
 #[cfg(not(windows))]
-fn recognize_region(engine: &OcrEngine, img: &Decoded, r: [usize; 4], f: f32) -> Vec<Line> {
+fn recognize_region(engine: &OcrEngine, img: &Decoded, r: [usize; 4], f: f32, mask: Option<&scans::Missed>) -> Vec<Line> {
     let (x0, y0, x1, y1) = (r[0], r[1], r[2].min(img.w), r[3].min(img.h));
     if x1 <= x0 + 8 || y1 <= y0 + 8 {
         return Vec::new();
     }
     let (cw, ch) = (x1 - x0, y1 - y0);
-    let mut crop = Vec::with_capacity(cw * ch * 4);
-    for y in y0..y1 {
-        crop.extend_from_slice(&img.px[(y * img.w + x0) * 4..(y * img.w + x1) * 4]);
-    }
+    let crop = crop_px(img, [x0, y0, x1, y1], mask);
     let (px, tw, th) = scale(&crop, cw, ch, f);
     ocr_pixels(engine, &px, tw, th)
         .map(|v| v.into_iter().map(|(text, a, b, c, d)| Line { text, x: a / f + x0 as f32, y: b / f + y0 as f32, w: (c - a) / f, h: (d - b) / f }).collect())
@@ -219,6 +216,25 @@ pub struct Decoded {
     pub w: usize,
     pub h: usize,
     pub px: Vec<u8>,
+}
+
+/// Morceau de l'image (x0, y0, x1, y1) ; avec une bulle, tout ce qui est hors de la bulle est blanchi
+/// (contour, dessin autour) : le lecteur ne voit plus que les lettres sur le blanc.
+fn crop_px(img: &Decoded, r: [usize; 4], mask: Option<&scans::Missed>) -> Vec<u8> {
+    let [x0, y0, x1, y1] = r;
+    let mut crop = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+    for y in y0..y1 {
+        let row = &img.px[(y * img.w + x0) * 4..(y * img.w + x1) * 4];
+        match mask {
+            None => crop.extend_from_slice(row),
+            Some(m) => {
+                for (k, p) in row.chunks_exact(4).enumerate() {
+                    crop.extend_from_slice(if m.covers(x0 + k, y) { p } else { &[255, 255, 255, 255] });
+                }
+            }
+        }
+    }
+    crop
 }
 
 #[cfg(windows)]
@@ -454,16 +470,13 @@ fn ocr_pixels(engine: &OcrEngine, px: &[u8], w: usize, h: usize) -> windows::cor
 
 /// Relit une zone (une bulle) agrandie de `f` : les petites lettres sont mieux lues.
 #[cfg(windows)]
-fn recognize_region(engine: &OcrEngine, img: &Decoded, r: [usize; 4], f: f32) -> Vec<Line> {
+fn recognize_region(engine: &OcrEngine, img: &Decoded, r: [usize; 4], f: f32, mask: Option<&scans::Missed>) -> Vec<Line> {
     let (x0, y0, x1, y1) = (r[0], r[1], r[2].min(img.w), r[3].min(img.h));
     if x1 <= x0 + 8 || y1 <= y0 + 8 {
         return Vec::new();
     }
     let (cw, ch) = (x1 - x0, y1 - y0);
-    let mut crop = Vec::with_capacity(cw * ch * 4);
-    for y in y0..y1 {
-        crop.extend_from_slice(&img.px[(y * img.w + x0) * 4..(y * img.w + x1) * 4]);
-    }
+    let crop = crop_px(img, [x0, y0, x1, y1], mask);
     let (px, tw, th) = scale(&crop, cw, ch, f);
     ocr_pixels(engine, &px, tw, th)
         .map(|v| v.into_iter().map(|(text, a, b, c, d)| Line { text, x: a / f + x0 as f32, y: b / f + y0 as f32, w: (c - a) / f, h: (d - b) / f }).collect())
@@ -581,6 +594,8 @@ struct Shared {
     gtx_off: Mutex<Option<std::time::Instant>>,
     /// traducteur local (sur le PC, sans limite)
     local: Arc<super::local::Local>,
+    /// noms de site des filigranes déjà vus (« rokaricomics ») : leurs morceaux coupés ne sont pas traduits
+    marks: Mutex<Vec<String>>,
 }
 
 impl Shared {
@@ -735,6 +750,7 @@ pub fn start(memory: Arc<Mutex<Memory>>, cache: PathBuf, images: Arc<Mutex<Image
         auto: Mutex::new(HashMap::new()),
         gtx_off: Mutex::new(None),
         local: Arc::new(super::local::Local::new(mode, log.clone())),
+        marks: Mutex::new(Vec::new()),
     });
     shared.local.warm();
     shared.load_phrases();
@@ -1210,9 +1226,9 @@ fn process_zone(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrEn
     let mut found: Option<(Lang, Vec<Line>)> = None;
     for l in order {
         let Some(eng) = get_engine(engines, l) else { continue };
-        let mut lines = recognize_region(&eng, &img, r, f);
+        let mut lines = recognize_region(&eng, &img, r, f, None);
         if lines.is_empty() && (f - 1.0).abs() > 0.1 {
-            lines = recognize_region(&eng, &img, r, 1.0);
+            lines = recognize_region(&eng, &img, r, 1.0, None);
         }
         let txt: String = lines.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(" ");
         if txt.chars().filter(|c| c.is_alphanumeric()).count() == 0 {
@@ -1335,7 +1351,7 @@ fn analyze_image(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrE
         if (r[2] - r[0]) as f32 * f2 > md || (r[3] - r[1]) as f32 * f2 > md {
             continue;
         }
-        let new = recognize_region(&eng, img, r, f2);
+        let new = recognize_region(&eng, img, r, f2, None);
         let inside = |l: &Line| {
             let (cx, cy) = (l.x + l.w / 2.0, l.y + l.h / 2.0);
             cx >= r[0] as f32 && cx <= r[2] as f32 && cy >= r[1] as f32 && cy <= r[3] as f32
@@ -1355,6 +1371,36 @@ fn analyze_image(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrE
             tm.reread += 1;
         }
     }
+    // bulles où il reste de l'encre que personne n'a lue (ligne oubliée sous les autres, bulle entière
+    // sautée, souvent sur les longues pages) : relues seules, agrandies, le dessin autour blanchi
+    let budget = tr0.elapsed().as_millis() + 700;
+    let view = scans::Img { w: img.w, h: img.h, px: &img.px };
+    for m in scans::missed_bubbles(&view, &lines, 8) {
+        if tr0.elapsed().as_millis() > budget || t0.elapsed().as_millis() > 2600 {
+            break;
+        }
+        let (cw, ch) = (m.r[2] - m.r[0], m.r[3] - m.r[1]);
+        let f2 = (34.0 / m.size).clamp(1.0, 2.5).min(md / cw.max(ch) as f32);
+        let mut new = recognize_region(&eng, img, m.r, f2, Some(&m));
+        // une ligne coupée par le bord de l'image (bulle à cheval sur deux images) se lit mal : laissée de côté
+        new.retain(|l| l.y > 1.5 && l.y + l.h < img.h as f32 - 1.5);
+        // miettes du contour lues comme des lettres : bien plus petites que les vraies lignes de la bulle
+        let tall = new.iter().map(|l| l.h).fold(0.0f32, f32::max);
+        new.retain(|l| l.h >= tall * 0.45);
+        // lignes de cette bulle (pas celles d'une voisine qui déborde dans son rectangle)
+        let inside = |l: &Line| m.covers((l.x + l.w / 2.0).max(0.0) as usize, (l.y + l.h / 2.0).max(0.0) as usize);
+        let join = |v: Vec<&Line>| v.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
+        let count = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).count();
+        let (old_text, new_text) = (join(lines.iter().filter(|l| inside(l)).collect()), join(new.iter().collect()));
+        let (n0, n1) = (count(&old_text), count(&new_text));
+        let (q0, q1) = (scans::ocr_quality(lang, &old_text), scans::ocr_quality(lang, &new_text));
+        // gardée si elle trouve plus de lettres, lues proprement
+        if n1 >= n0 + 2 && q1 >= q0 && q1 >= 1.0 {
+            lines.retain(|l| !inside(l));
+            lines.extend(new);
+            tm.reread += 1;
+        }
+    }
     tm.read = tr0.elapsed().as_millis();
     let n_lines = lines.len();
     let blocks = scans::group(&lines, lang);
@@ -1364,7 +1410,22 @@ fn analyze_image(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrE
     let mut sizes: Vec<f32> = blocks.iter().map(|b| b.size).collect();
     sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let page_size = sizes[sizes.len() / 2];
-    let blocks: Vec<scans::Block> = blocks.into_iter().filter(|b| !scans::noise(lang, b, page_size)).collect();
+    let marks: Vec<String> = match sh.marks.lock() {
+        Ok(mut m) => {
+            for w in lines.iter().filter_map(|l| scans::watermark_word(&l.text)) {
+                if !m.contains(&w) {
+                    m.push(w);
+                }
+            }
+            let n = m.len();
+            if n > 20 {
+                m.drain(..n - 20);
+            }
+            m.clone()
+        }
+        Err(_) => Vec::new(),
+    };
+    let blocks: Vec<scans::Block> = blocks.into_iter().filter(|b| !scans::noise(lang, b, page_size) && !scans::watermark_piece(&b.text, &marks)).collect();
     if blocks.is_empty() {
         return Ok((json!({"lang": lang.code(), "w": img.w, "h": img.h, "lines": n_lines, "blocks": []}), lines));
     }
@@ -1442,7 +1503,9 @@ fn draft_units(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) 
         }
     }
     let todo: Vec<usize> = (0..blocks.len()).filter(|i| raw[*i].is_none()).collect();
-    let protected: Vec<(String, Vec<String>)> = todo.iter().map(|i| scans::protect(lang, &prepared[*i])).collect();
+    // bégaiement de tête et vague finale : retirés pour la traduction, remis sur le français
+    let decor: Vec<(String, scans::Decor)> = todo.iter().map(|i| scans::undecorate(&prepared[*i])).collect();
+    let protected: Vec<(String, Vec<String>)> = decor.iter().map(|(t, _)| scans::protect(lang, t)).collect();
     let texts: Vec<String> = protected.iter().map(|(t, _)| t.replace('\n', " ")).collect();
     let mut got: Vec<Option<String>> = vec![None; texts.len()];
     for batch in scans::batches(&texts) {
@@ -1456,9 +1519,10 @@ fn draft_units(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) 
     for (k, i) in todo.iter().enumerate() {
         let first = match (&got[k], protected[k].1.is_empty()) {
             (Some(r), true) => Some(r.clone()),
-            (Some(r), false) => scans::restore(r, &protected[k].1).or_else(|| translate_batch(sh, lang, &[prepared[*i].as_str()]).and_then(|v| v.into_iter().next())),
+            (Some(r), false) => scans::restore(r, &protected[k].1).or_else(|| translate_batch(sh, lang, &[decor[k].0.as_str()]).and_then(|v| v.into_iter().next())),
             (None, _) => None,
-        };
+        }
+        .map(|f| scans::redecorate(&f, &decor[k].1));
         if let (Some(f), true, Ok(mut cache)) = (&first, persist, sh.phrases.lock()) {
             if cache.len() > 30_000 {
                 cache.clear();
@@ -1598,5 +1662,35 @@ mod essais {
             println!("  {:?} @ ({:.0},{:.0}) {:.0}×{:.0}", l.text, l.x, l.y, l.w, l.h);
         }
         assert!(!lines.is_empty());
+    }
+
+    /// Bulles oubliées par la première lecture, relues seules (dessin autour blanchi).
+    /// RUSTNGO_OCR_IMAGE=page.png cargo test --bin RustNgo bulles_oubliees -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn bulles_oubliees() {
+        let path = std::env::var("RUSTNGO_OCR_IMAGE").expect("RUSTNGO_OCR_IMAGE");
+        let bytes = std::fs::read(path).unwrap();
+        gtk::init().ok();
+        let img = decode(&bytes).unwrap();
+        let eng = engine_for(Lang::En).expect("tesseract-ocr-eng");
+        let lines: Vec<Line> = match std::env::var("RUSTNGO_OCR_LINES").ok().and_then(|f| std::fs::read_to_string(f).ok()) {
+            Some(t) => serde_json::from_value(serde_json::from_str::<Value>(&t).unwrap()["lines"].clone()).unwrap(),
+            None => Vec::new(),
+        };
+        let view = scans::Img { w: img.w, h: img.h, px: &img.px };
+        let t = std::time::Instant::now();
+        let found = scans::missed_bubbles(&view, &lines, 8);
+        println!("{} bulle(s) repérée(s) en {} ms", found.len(), t.elapsed().as_millis());
+        for m in &found {
+            let (cw, ch) = (m.r[2] - m.r[0], m.r[3] - m.r[1]);
+            let f2 = (34.0 / m.size).clamp(1.0, 2.5).min(max_dim() as f32 / cw.max(ch) as f32);
+            let mut new = recognize_region(&eng, &img, m.r, f2, Some(m));
+            new.retain(|l| l.y > 1.5 && l.y + l.h < img.h as f32 - 1.5);
+            let tall = new.iter().map(|l| l.h).fold(0.0f32, f32::max);
+            new.retain(|l| l.h >= tall * 0.45);
+            println!("  {:?} ×{f2:.2} → {:?}", m.r, new.iter().map(|l| format!("{} @{:.0},{:.0} {:.0}×{:.0}", l.text, l.x, l.y, l.w, l.h)).collect::<Vec<_>>());
+        }
+        assert!(!found.is_empty());
     }
 }

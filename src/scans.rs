@@ -284,11 +284,13 @@ fn en_words() -> &'static HashMap<&'static str, u32> {
 
 /// Lettres que Windows confond dans les polices de bande dessinée : D lu P, G lu &, U lu LI…
 /// Relevé sur les pages gardées pour l'étude : G lu pour B ou E (« GUILT », « CAMG »), M pour H (« SMUT UP »),
-/// K, A ou G pour H (« ENOUGK », « ANOTAER », « WGO »), V pour Y (« MV »), T pour I (« TS »), C pour E (« BECOMC »).
+/// K, A ou G pour H (« ENOUGK », « ANOTAER », « WGO »), V pour Y (« MV »), T pour I (« TS »), C pour E (« BECOMC »),
+/// C pour G (« COINC » → GOING), U pour H (« UUNTERS » → HUNTERS, « TUE » → THE).
 const OCR_SWAPS: &[(&str, &str)] = &[
     ("p", "d"), ("&", "g"), ("li", "u"), ("3", "b"), ("0", "o"), ("1", "i"), ("1", "l"), ("5", "s"), ("6", "g"),
     ("8", "b"), ("7", "t"), ("|", "i"), ("$", "s"), ("rn", "m"), ("cl", "d"),
     ("g", "b"), ("g", "e"), ("g", "h"), ("m", "h"), ("k", "h"), ("a", "h"), ("v", "y"), ("t", "i"), ("c", "e"),
+    ("c", "g"), ("u", "h"),
 ];
 
 /// Mot (en minuscules) mal lu : la version corrigée si elle est un mot anglais nettement plus courant
@@ -312,6 +314,10 @@ pub fn dict_fix(low: &str) -> Option<String> {
     }
     let mut best: Option<(u32, u32, String)> = None;
     for mask in 1u32..(1 << opts.len()) {
+        // pas plus d'une lettre changée sur deux (« UGRC » n'est pas HERE)
+        if mask.count_ones() as usize * 2 > low.chars().count() {
+            continue;
+        }
         let mut chosen: Vec<&(usize, usize, &str)> = opts.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, o)| o).collect();
         chosen.sort_by_key(|o| o.0);
         if chosen.windows(2).any(|w| w[0].0 + w[0].1 > w[1].0) {
@@ -429,7 +435,167 @@ pub fn fix_ocr_en(s: &str) -> String {
         }
     }
     context_fix(&mut out);
+    dash_fix(&mut out);
+    question_fix(&mut out);
+    tilde_fix(&mut out);
     out.join(" ")
+}
+
+/// Cœur d'un mot (sans la ponctuation autour) en minuscules.
+fn word_core(t: &str) -> String {
+    t.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').trim_matches('\'').to_lowercase()
+}
+
+fn ends_sentence(t: &str) -> bool {
+    t.trim_end_matches(['"', '\'', '”', ')']).ends_with(['.', '!', '?', ';', ':', '…'])
+}
+
+/// Tiret long lu comme un trait d'union : « NOT JUST US-THEY'VE BROKEN THROUGH » → US—THEY'VE.
+/// Seulement devant un début de phrase (pronom, forme contractée) : « WELL-KNOWN », « X-RAY » ne bougent pas,
+/// pas plus que les bégaiements (« T-THAT ») ni les répétitions (« SO-SO »).
+fn dash_fix(out: &mut [String]) {
+    const STARTS: &[&str] = &[
+        "i", "you", "he", "she", "it", "we", "they", "there", "that", "this", "what", "why", "how", "who", "but", "and", "so", "or", "if",
+        "wait", "no", "yes", "hey", "damn", "then", "because",
+    ];
+    for t in out.iter_mut() {
+        let Some(p) = t.find('-') else { continue };
+        let (a, b) = (&t[..p], &t[p + 1..]);
+        let (ca, cb) = (word_core(a), word_core(b));
+        let letters = |s: &str| s.len() >= 2 && s.chars().all(|c| c.is_ascii_alphabetic() || c == '\'');
+        if !letters(&ca) || cb.is_empty() || !cb.chars().all(|c| c.is_ascii_alphabetic() || c == '\'') || ca == cb || cb.starts_with(ca.as_str()) {
+            continue;
+        }
+        if !a.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_uppercase()) || a.ends_with(|c: char| !c.is_alphanumeric()) {
+            continue;
+        }
+        // « HUI-I? » : la phrase s'arrête juste après, ce n'est pas une incise
+        if (cb.contains('\'') || STARTS.contains(&cb.as_str())) && !ends_sentence(b) {
+            *t = format!("{a}—{b}");
+        }
+    }
+}
+
+/// Mot interrogatif mal lu en tête de phrase : « WAY HAVEN'T THEY COME YET?! » → WHY (A lu pour H).
+/// « WAY » devant un auxiliaire en début de phrase n'existe pas en anglais.
+fn question_fix(out: &mut [String]) {
+    const AUX: &[&str] = &[
+        "haven't", "hasn't", "don't", "doesn't", "didn't", "can't", "won't", "isn't", "aren't", "wasn't", "weren't", "wouldn't", "shouldn't",
+        "couldn't", "do", "does", "did", "is", "are", "was", "were", "would", "should", "could", "can", "will", "have", "has", "am",
+    ];
+    for i in 0..out.len() {
+        if word_core(&out[i]) != "way" || out[i].chars().any(|c| c.is_lowercase()) || (i > 0 && !ends_sentence(&out[i - 1])) || ends_sentence(&out[i]) {
+            continue;
+        }
+        if out.get(i + 1).map(|n| AUX.contains(&word_core(n).as_str())).unwrap_or(false) {
+            out[i] = out[i].replacen("WAY", "WHY", 1);
+        }
+    }
+}
+
+/// Vague finale (« EXCUSE ME~ ») lue comme un N : « EXCUSE MEN ». Seulement à la fin de la bulle, sans
+/// ponctuation après, quand le mot sans son N va beaucoup mieux avec le précédent.
+fn tilde_fix(out: &mut [String]) {
+    let n = out.len();
+    if n < 2 {
+        return;
+    }
+    let last = out[n - 1].clone();
+    if !last.ends_with('N') || !last.chars().all(|c| c.is_ascii_uppercase() || c == '\'') || last.len() < 3 {
+        return;
+    }
+    let prev = &out[n - 2];
+    if ends_sentence(prev) || prev.ends_with(',') {
+        return;
+    }
+    let (p, w) = (word_core(prev), last[..last.len() - 1].to_lowercase());
+    if en_words().get(w.as_str()).map(|r| *r >= 20_000).unwrap_or(true) {
+        return;
+    }
+    let (good, bad) = (pair_count(&p, &w), pair_count(&p, &last.to_lowercase()));
+    if good >= 20 && good >= (bad + 1) * 10 {
+        out[n - 1] = format!("{}~", &last[..last.len() - 1]);
+    }
+}
+
+// ------------------------------------------------------------------ bégaiements, vague finale
+
+/// Ce qui entoure une réplique sans être à traduire : un bégaiement en tête (« WH-WHAT », « WA... WHO »)
+/// et une vague finale (« EXCUSE ME~ »). Retirés avant la traduction, remis sur le français.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Decor {
+    /// séparateur du bégaiement de tête : « - » ou « ... »
+    pub stutter: Option<&'static str>,
+    pub tilde: bool,
+}
+
+fn stutter_of(a: &str, b: &str, dots: bool) -> bool {
+    let (la, lb) = (a.to_lowercase(), b.to_lowercase());
+    let lb = lb.trim_end_matches(|c: char| !c.is_alphabetic());
+    if la.is_empty() || la.chars().count() > 3 || lb.chars().count() <= la.chars().count() || !la.chars().all(|c| c.is_alphabetic()) {
+        return false;
+    }
+    // « NO... NOTHING » n'est pas un bégaiement : après un vrai mot, la suite reste courte (« IT... IT'S », « SO... SORRY »)
+    if dots && lb.chars().count() > la.chars().count() + 3 && en_words().get(la.as_str()).map(|r| *r < 5_000).unwrap_or(false) {
+        return false;
+    }
+    if lb.starts_with(la.as_str()) {
+        return true;
+    }
+    // « WA... WHO » : la deuxième lettre mal lue, la première est la bonne
+    dots && la.chars().count() == 2 && la.chars().next() == lb.chars().next()
+}
+
+/// Retire le bégaiement de tête (et ceux d'un mot au milieu, « LIKE T-THAT » → LIKE THAT) et la vague finale.
+pub fn undecorate(s: &str) -> (String, Decor) {
+    static RX: OnceLock<(Regex, Regex)> = OnceLock::new();
+    let (head, mid) = RX.get_or_init(|| {
+        (
+            Regex::new(r"^\s*(\p{L}{1,3})(-|\s?(?:\.{2,3}|…)\s?)(\p{L}[\p{L}'’]*)").unwrap(),
+            Regex::new(r"\b(\p{L}{1,2})-(\p{L}[\p{L}'’]*)").unwrap(),
+        )
+    });
+    let mut d = Decor::default();
+    let mut t = s.trim().to_string();
+    if let Some(c) = head.captures(&t) {
+        let (a, sep, b) = (&c[1], &c[2], &c[3]);
+        let dots = sep != "-";
+        if stutter_of(a, b, dots) {
+            d.stutter = Some(if dots { "... " } else { "-" });
+            let start = c.get(3).map(|m| m.start()).unwrap_or(0);
+            t = capitalize(&t[start..]);
+        }
+    }
+    t = mid
+        .replace_all(&t, |c: &regex::Captures| if stutter_of(&c[1], &c[2], false) { c[2].to_string() } else { c[0].to_string() })
+        .into_owned();
+    let trimmed = t.trim_end_matches(['~', '〜', '～']);
+    if trimmed.len() < t.len() && trimmed.chars().any(|c| c.is_alphabetic()) {
+        d.tilde = true;
+        t = trimmed.trim_end().to_string();
+    }
+    (t, d)
+}
+
+/// Remet sur la traduction ce que `undecorate` a retiré : « Qui êtes-vous ? » → « Q... Qui êtes-vous ? »,
+/// « Excusez-moi. » → « Excusez-moi~ ».
+pub fn redecorate(tr: &str, d: &Decor) -> String {
+    let mut t = tr.trim().to_string();
+    if t.is_empty() {
+        return t;
+    }
+    if let Some(sep) = d.stutter {
+        if let Some((i, c)) = t.char_indices().find(|(_, c)| c.is_alphabetic()) {
+            let first: String = c.to_uppercase().collect();
+            let rest = if sep == "-" { c.to_lowercase().collect::<String>() } else { c.to_string() };
+            t = format!("{}{first}{sep}{rest}{}", &t[..i], &t[i + c.len_utf8()..]);
+        }
+    }
+    if d.tilde {
+        let base = t.trim_end_matches(['.', '。']).trim_end();
+        t = format!("{base}~");
+    }
+    t
 }
 
 // ------------------------------------------------------------------ correction avec les mots voisins
@@ -638,7 +804,7 @@ pub fn noise(lang: Lang, b: &Block, page_size: f32) -> bool {
     const SMALL: &[&str] = &[
         "i", "a", "no", "oh", "ah", "eh", "uh", "hm", "hmm", "ok", "so", "if", "go", "me", "we", "us", "he", "it", "my", "yes", "yep", "huh",
         "hey", "why", "who", "how", "what", "yo", "ow", "ugh", "tsk", "wow", "you", "her", "him", "run", "die", "see", "now", "and", "but",
-        "not", "too", "um", "er", "ha", "heh", "geez", "eek", "ack", "ahh", "ohh", "huh", "aah", "uhh", "mm", "hmph", "pff", "tch",
+        "not", "too", "um", "er", "ha", "heh", "geez", "eek", "ack", "ahh", "ohh", "huh", "aah", "uhh", "mm", "hmph", "pff", "tch", "han",
     ];
     let letters: String = b.text.chars().filter(|c| c.is_alphabetic()).flat_map(|c| c.to_lowercase()).collect();
     let n = letters.chars().count();
@@ -736,6 +902,33 @@ fn clean_text(s: &str, lang: Lang) -> String {
         t = t.replace("  ", " ");
     }
     t.trim().to_string()
+}
+
+/// Nom de site d'un filigrane (« ROKARICOMICS.COM » → rokaricomics), pour reconnaître ses morceaux ailleurs.
+pub fn watermark_word(text: &str) -> Option<String> {
+    let low = text.to_lowercase();
+    let at = ["com", "net", "org"]
+        .iter()
+        .filter_map(|ext| {
+            low.match_indices(&format!(".{ext}")).map(|(i, _)| i).find(|i| !low[i + 4..].starts_with(|c: char| c.is_alphabetic()))
+        })
+        .min()?;
+    let head = low[..at].rsplit(char::is_whitespace).next().unwrap_or("");
+    let w: String = head.chars().filter(|c| c.is_alphabetic()).collect();
+    (w.chars().count() >= 6).then_some(w)
+}
+
+/// Morceau de filigrane lu seul, l'image coupant le reste (« ROKAR » pour ROKARICOMICS.COM).
+pub fn watermark_piece(text: &str, marks: &[String]) -> bool {
+    let t = text.trim();
+    if marks.is_empty() || t.contains(char::is_whitespace) {
+        return false;
+    }
+    let piece: String = t.chars().filter(|c| c.is_alphabetic()).flat_map(|c| c.to_lowercase()).collect();
+    if piece.chars().count() < 4 || en_words().get(piece.as_str()).map(|r| *r < 20_000).unwrap_or(false) {
+        return false;
+    }
+    marks.iter().any(|m| m.starts_with(&piece) || (piece.chars().count() >= 6 && m.contains(&piece)))
 }
 
 /// Bulle à traduire ? (pas un filigrane de site, pas un bruit d'une lettre)
@@ -1116,6 +1309,179 @@ fn safe_grow(img: &Img, r: [f32; 4], bg: [u8; 3], m: f32) -> [f32; 4] {
 /// Le trait de la bulle est épaissi de quelques pixels avant le remplissage : un contour au pinceau,
 /// avec de petites coupures, retient quand même le remplissage.
 /// Renvoie None si le remplissage s'échappe (texte posé hors d'une bulle fermée).
+/// Bulle où il reste du texte que la lecture n'a pas vu : une ligne oubliée sous celles lues
+/// (« I'M HANSLER, » lu, « WHY? » sauté) ou une bulle entière sautée.
+#[derive(Debug, Clone)]
+pub struct Missed {
+    /// zone à relire : x0, y0, x1, y1 en pixels de l'image
+    pub r: [usize; 4],
+    /// intérieur de la bulle sur une grille de `step` pixels partant de (r[0], r[1]) ; le reste (contour,
+    /// dessin autour) est blanchi avant la relecture
+    inside: Vec<bool>,
+    step: usize,
+    gw: usize,
+    /// hauteur estimée des lettres non lues (pixels)
+    pub size: f32,
+    /// quantité d'encre non lue (pixels de la grille)
+    pub ink: usize,
+}
+
+impl Missed {
+    /// Le pixel (x, y) de l'image est-il dans la bulle ?
+    pub fn covers(&self, x: usize, y: usize) -> bool {
+        if x < self.r[0] || y < self.r[1] {
+            return false;
+        }
+        let (gx, gy) = ((x - self.r[0]) / self.step, (y - self.r[1]) / self.step);
+        gx < self.gw && self.inside.get(gy * self.gw + gx).copied().unwrap_or(false)
+    }
+}
+
+/// Bulles claires (fond presque blanc, fermées par leur contour) qui contiennent de l'encre que les lignes
+/// lues ne couvrent pas. Les plus chargées d'abord, `max` au plus. Un passage rapide sur l'image (grille
+/// de 2 pixels) ; la relecture elle-même est faite par l'appelant.
+pub fn missed_bubbles(img: &Img, lines: &[Line], max: usize) -> Vec<Missed> {
+    let s = if img.w * img.h > 1_500_000 { 3 } else { 2 };
+    let (gw, gh) = (img.w / s, img.h / s);
+    if gw < 20 || gh < 20 || max == 0 {
+        return Vec::new();
+    }
+    let n = gw * gh;
+    let mut paper = vec![false; n];
+    let mut dark = vec![false; n];
+    for gy in 0..gh {
+        for gx in 0..gw {
+            let c = img.rgb(gx * s + s / 2, gy * s + s / 2);
+            let (hi, lo) = (c.iter().max().copied().unwrap_or(0), c.iter().min().copied().unwrap_or(0));
+            let l = lum(c);
+            // blanc des bulles (la peau, claire elle aussi, est trop colorée)
+            paper[gy * gw + gx] = l >= 220.0 && hi - lo <= 24;
+            dark[gy * gw + gx] = l < 110.0;
+        }
+    }
+    // encre déjà lue : le rectangle de chaque ligne, un peu élargi (jambages, ponctuation)
+    let mut read = vec![false; n];
+    for l in lines {
+        let (mx, my) = (l.h * 0.5, l.h * 0.3);
+        let gx0 = ((l.x - mx).max(0.0) as usize / s).min(gw);
+        let gy0 = ((l.y - my).max(0.0) as usize / s).min(gh);
+        let gx1 = (((l.x + l.w + mx).max(0.0) as usize).div_ceil(s)).min(gw);
+        let gy1 = (((l.y + l.h + my).max(0.0) as usize).div_ceil(s)).min(gh);
+        for gy in gy0..gy1 {
+            read[gy * gw + gx0..gy * gw + gx1].iter_mut().for_each(|v| *v = true);
+        }
+    }
+    let mut seen = vec![false; n];
+    let mut found: Vec<Missed> = Vec::new();
+    let mut comp: Vec<usize> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for start in 0..n {
+        if !paper[start] || seen[start] {
+            continue;
+        }
+        // une zone de papier d'un seul tenant
+        comp.clear();
+        seen[start] = true;
+        stack.push(start);
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        while let Some(i) = stack.pop() {
+            comp.push(i);
+            let (x, y) = (i % gw, i / gw);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+            let mut go = |j: usize| {
+                if paper[j] && !seen[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            };
+            if x > 0 {
+                go(i - 1);
+            }
+            if x + 1 < gw {
+                go(i + 1);
+            }
+            if y > 0 {
+                go(i - gw);
+            }
+            if y + 1 < gh {
+                go(i + gw);
+            }
+        }
+        let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+        // taille d'une bulle : ni une miette, ni le fond blanc de la page ; touchant au plus un bord
+        // (une bulle coupée par le bas de l'image)
+        let edges = [x0 == 0, y0 == 0, x1 + 1 == gw, y1 + 1 == gh].iter().filter(|e| **e).count();
+        if comp.len() * s * s < 1200 || bw * s < 30 || bh * s < 20 || edges > 1 {
+            continue;
+        }
+        if bw * bh * 100 > n * 35 || bw * 100 > gw * 92 || bh * 100 > gh * 70 || comp.len() * 100 < bw * bh * 35 {
+            continue;
+        }
+        // intérieur : entre le papier le plus à gauche et le plus à droite de chaque ligne, et entre le plus
+        // haut et le plus bas de chaque colonne (les lettres sont des trous dans le papier)
+        let (mut left, mut right) = (vec![usize::MAX; bh], vec![0usize; bh]);
+        let (mut top, mut bottom) = (vec![usize::MAX; bw], vec![0usize; bw]);
+        for &i in &comp {
+            let (x, y) = (i % gw - x0, i / gw - y0);
+            left[y] = left[y].min(x);
+            right[y] = right[y].max(x);
+            top[x] = top[x].min(y);
+            bottom[x] = bottom[x].max(y);
+        }
+        let mut inside = vec![false; bw * bh];
+        let (mut area, mut ink, mut rows, mut runs) = (0usize, 0usize, vec![false; bh], 0usize);
+        for y in 0..bh {
+            if left[y] == usize::MAX {
+                continue;
+            }
+            let mut was = false;
+            for x in left[y]..=right[y] {
+                if top[x] == usize::MAX || y < top[x] || y > bottom[x] {
+                    was = false;
+                    continue;
+                }
+                inside[y * bw + x] = true;
+                area += 1;
+                let i = (y + y0) * gw + x + x0;
+                let fresh = dark[i] && !read[i];
+                if fresh {
+                    ink += 1;
+                    rows[y] = true;
+                    if !was {
+                        runs += 1;
+                    }
+                }
+                was = fresh;
+            }
+        }
+        // surtout du papier (pas une case de dessin), et assez d'encre non lue pour faire des lettres
+        if area == 0 || comp.len() * 100 < area * 55 || ink * s * s < 150 || ink * 100 > area * 35 {
+            continue;
+        }
+        // hauteur des lettres : la plus longue suite de rangées qui ont de l'encre non lue
+        let (mut best, mut run) = (0usize, 0usize);
+        for r in &rows {
+            run = if *r { run + 1 } else { 0 };
+            best = best.max(run);
+        }
+        // des lettres : plusieurs traits par rangée (un pli de tissu, un trait de visage n'en font qu'un ou deux),
+        // sur une hauteur de ligne de texte
+        let ink_rows = rows.iter().filter(|r| **r).count().max(1);
+        if runs * 10 < ink_rows * 25 || best * s > 64 {
+            continue;
+        }
+        let size = ((best * s) as f32).max(8.0);
+        let r = [x0 * s, y0 * s, ((x1 + 1) * s).min(img.w), ((y1 + 1) * s).min(img.h)];
+        found.push(Missed { r, inside, step: s, gw: bw, size, ink });
+    }
+    found.sort_by(|a, b| b.ink.cmp(&a.ink));
+    found.truncate(max);
+    found
+}
+
 pub fn bubble_region(img: &Img, b: &Block, bg: [u8; 3]) -> Option<([f32; 4], [f32; 4], f32)> {
     let m = (b.w.max(b.h) * 1.2).max(b.size * 4.0);
     let wx0 = (b.x - m).max(0.0) as usize;
@@ -1873,11 +2239,13 @@ fn tail(src: &str) -> &'static str {
     let q = t.contains('?') || t.contains('？');
     let e = t.contains('!') || t.contains('！');
     let dots = t.contains('…') || t.contains("..") || t.contains('⋯');
+    let tilde = t.contains(['~', '〜', '～']);
     match (q, e, dots) {
         (true, true, _) => " ?!",
         (true, false, _) => " ?",
         (false, true, _) => " !",
         (false, false, true) => "…",
+        _ if tilde => "~",
         _ => ".",
     }
 }
@@ -2111,6 +2479,12 @@ fn shorts(lang: Lang) -> &'static [(&'static str, &'static str)] {
             ("what", "Quoi"),
             ("huh", "Hein"),
             ("eh", "Hein"),
+            ("han", "Hein"),
+            ("hn", "Hein"),
+            ("excuseme", "Excusez-moi"),
+            ("whatisgoingon", "Qu'est-ce qui se passe"),
+            ("whatshappening", "Qu'est-ce qui se passe"),
+            ("whoarewe", "Qui on est"),
             ("why", "Pourquoi"),
             ("yes", "Oui"),
             ("yeah", "Ouais"),
@@ -2201,6 +2575,14 @@ pub fn short(lang: Lang, src: &str) -> Option<String> {
 }
 
 fn short_fr(lang: Lang, src: &str) -> Option<String> {
+    let (core, decor) = undecorate(src);
+    if decor != Decor::default() {
+        return short_plain(lang, &core).map(|t| redecorate(&t, &Decor { tilde: false, ..decor })).map(|t| if decor.tilde { format!("{}~", t.trim_end_matches(['.', '~'])) } else { t });
+    }
+    short_plain(lang, src)
+}
+
+fn short_plain(lang: Lang, src: &str) -> Option<String> {
     let k = key(src);
     if k.is_empty() || k.chars().count() > 14 {
         return None;
@@ -2766,6 +3148,45 @@ mod tests {
         assert_eq!(short(Lang::En, "What the hell?!").unwrap(), "C'est quoi ce délire ?!");
         assert_eq!(short(Lang::Zh, "什么？").unwrap(), "Quoi ?");
         assert!(short(Lang::Ko, "지훈아, 어제 왜 안 왔어?").is_none());
+        // bégaiement et vague finale gardés autour de la réplique connue
+        assert_eq!(short(Lang::En, "WH-WHAT THE—?!").unwrap(), "C-c'est quoi ce…");
+        assert_eq!(short(Lang::En, "HAN... ?").unwrap(), "Hein ?");
+        assert_eq!(short(Lang::En, "EXCUSE ME~").unwrap(), "Excusez-moi~");
+    }
+
+    #[test]
+    fn begaiements() {
+        let (t, d) = undecorate("Wa... who the hell are you people... ?");
+        assert_eq!(t, "Who the hell are you people... ?");
+        assert_eq!(d.stutter, Some("... "));
+        assert_eq!(redecorate("Qui êtes-vous, bon sang... ?", &d), "Q... Qui êtes-vous, bon sang... ?");
+        let (t, d) = undecorate("Wh-what the—?!");
+        assert_eq!(t, "What the—?!");
+        assert_eq!(redecorate("Quoi... ?!", &d), "Q-quoi... ?!");
+        let (t, d) = undecorate("It... it's you!");
+        assert_eq!((t.as_str(), d.stutter), ("It's you!", Some("... ")));
+        // pas des bégaiements : une vraie suite, une répétition, un mot composé
+        assert_eq!(undecorate("No... nothing.").0, "No... nothing.");
+        assert_eq!(undecorate("No... no way.").0, "No... no way.");
+        assert_eq!(undecorate("A so-so day.").0, "A so-so day.");
+        assert_eq!(undecorate("Kids these days talk like t-that...").0, "Kids these days talk like that...");
+        let (t, d) = undecorate("Excuse me~");
+        assert_eq!((t.as_str(), d.tilde), ("Excuse me", true));
+        assert_eq!(redecorate("Excusez-moi.", &d), "Excusez-moi~");
+        assert_eq!(redecorate("Bonjour.", &Decor::default()), "Bonjour.");
+    }
+
+    #[test]
+    fn filigranes() {
+        assert_eq!(watermark_word("ROKARICOMICS.COM").as_deref(), Some("rokaricomics"));
+        assert_eq!(watermark_word("ROKARICOMI(S.COM").as_deref(), Some("rokaricomis"));
+        assert_eq!(watermark_word("VISIT OUR WEBSITE"), None);
+        assert_eq!(watermark_word("I'LL GO.COMPLETELY"), None);
+        let marks = vec!["rokaricomics".to_string()];
+        assert!(watermark_piece("ROKAR", &marks));
+        assert!(!watermark_piece("HANSLER", &marks));
+        assert!(!watermark_piece("WHO ARE", &marks));
+        assert!(!watermark_piece("ROKAR", &[]));
     }
 
     #[test]
@@ -2826,6 +3247,20 @@ mod tests {
         assert!(ocr_quality(Lang::En, "EVEN USING THAT") > ocr_quality(Lang::En, "EVEN VSlN6 THAT"));
         assert!(ocr_quality(Lang::En, "THEY WERE PERHAPS") > ocr_quality(Lang::En, "THEY weRE PERHAPS"));
         assert_eq!(clean_text("HMM 2", Lang::En), "HMM?");
+        // relevé sur « A Single Father in Another World » (atsu.moe) : C lu pour G, U pour H, A pour H,
+        // vague finale lue comme un N, tiret long lu comme un trait d'union
+        assert_eq!(clean_text("WHAT... IS COINC ON...", Lang::En), "WHAT... IS GOING ON...");
+        assert_eq!(clean_text("MONSTER UUNTERS...", Lang::En), "MONSTER HUNTERS...");
+        assert_eq!(clean_text("IS MR. HANSLER OF TUE 24TH WALL GUARD HERE?!", Lang::En), "IS MR. HANSLER OF THE 24TH WALL GUARD HERE?!");
+        assert_eq!(clean_text("WHAT ABOUT REINFORCEMENTS?! WAY HAVEN'T THEY COME YET?!", Lang::En), "WHAT ABOUT REINFORCEMENTS?! WHY HAVEN'T THEY COME YET?!");
+        assert_eq!(clean_text("THE WAY IS OPEN", Lang::En), "THE WAY IS OPEN");
+        assert_eq!(clean_text("EXCUSE MEN", Lang::En), "EXCUSE ME~");
+        assert_eq!(clean_text("THEY KILLED THE MEN", Lang::En), "THEY KILLED THE MEN");
+        assert_eq!(clean_text("IT'S NOT JUST US-THEY'VE BROKEN THROUGH", Lang::En), "IT'S NOT JUST US—THEY'VE BROKEN THROUGH");
+        assert_eq!(clean_text("A WELL-KNOWN X-RAY", Lang::En), "A WELL-KNOWN X-RAY");
+        assert_eq!(clean_text("DO-DON'T TELL ME..!!", Lang::En), "DO-DON'T TELL ME..!!");
+        // trois lettres changées sur quatre : ce n'est plus une correction (« UGRC » ≠ HERE)
+        assert_eq!(dict_fix("ugrc"), None);
         assert_eq!(clean_text("•I'M STILL HERE", Lang::En), "I'M STILL HERE");
         assert_eq!(clean_text("IHourLater", Lang::En), "1 Hour Later");
         assert_eq!(clean_text("THEY weRE PERHAPS PREPARED", Lang::En), "THEY WERE PERHAPS PREPARED");

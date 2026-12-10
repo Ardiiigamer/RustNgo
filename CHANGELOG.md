@@ -2,6 +2,13 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.6.2 (10 décembre 2026) : Bulles oubliées, bégaiements, lettres mieux lues
+
+- Traduction des scans : les bulles et les lignes que la lecture avait sautées sont retrouvées. Chaque bulle blanche où il reste de l’encre non lue est relue seule, agrandie, le dessin autour effacé (« I’M HANSLER, » lu sans le « WHY? » du dessous, « WH-WHAT THE—?! » pas lu du tout).
+- Traduction des scans : d’autres lettres confondues sont corrigées, C lu pour G (« IS COINC ON » → GOING ON) et U lu pour H (« MONSTER UUNTERS » → HUNTERS, « OF TUE » → THE), ainsi que « WAY HAVEN’T THEY » → WHY. Une correction ne change jamais plus d’une lettre sur deux.
+- Traduction des scans : un bégaiement (« WH-WHAT », « WA... WHO ») ne fausse plus la traduction et se retrouve en français (« Q... Qui êtes-vous ? »). La vague finale est gardée (« EXCUSE ME~ » → « Excusez-moi~ »), un tiret long lu comme un trait d’union est rétabli (« US-THEY’VE ») et « HAN... ? » devient « Hein ? ».
+- Traduction des scans : un morceau de filigrane coupé par le bord de l’image (« ROKAR » pour ROKARICOMICS.COM) n’est plus traduit.
+
 ## 0.6.1 (10 décembre 2026) : Vols sans compte, copie du texte, scans mieux traduits
 
 - Traduction des scans : une lettre mal lue est aussi corrigée d’après les mots voisins (« SMUT UP » → SHUT UP, « CAN 60 BACK » → GO BACK, « ONE MUS BE » → MUST BE, « COOL YOUR HEAP » → HEAD), et les mots coupés en deux sont recollés (« TROUBLESO ME »). Les débris du décor (« CHARCOAL/ / ») sont retirés.
