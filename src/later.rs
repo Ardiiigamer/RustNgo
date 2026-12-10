@@ -215,9 +215,9 @@ pub fn render_html(a: &Article, saved_on: &str) -> String {
         body.push_str("</ul>");
     }
     let minutes = (a.words / 230).max(1);
-    let meta = [a.byline.as_str(), &format!("{minutes} min de lecture"), &format!("gardé le {saved_on}")].iter().filter(|s| !s.is_empty()).map(|s| esc(s)).collect::<Vec<_>>().join(" · ");
+    let meta = [a.byline.as_str(), &crate::i18n::trf("{} min de lecture", &[&minutes]), &crate::i18n::trf("gardé le {}", &[&saved_on])].iter().filter(|s| !s.is_empty()).map(|s| esc(s)).collect::<Vec<_>>().join(" · ");
     format!(
-        r#"<!doctype html><html lang="fr"><head><meta charset="utf-8">
+        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title><style>
@@ -236,6 +236,7 @@ pre{{overflow:auto;background:rgba(127,127,127,.12);padding:10px;border-radius:8
         title = esc(if a.title.is_empty() { &a.site } else { &a.title }),
         site = esc(&a.site),
         url = esc(&a.url),
+        lang = crate::i18n::current().code(),
     )
 }
 

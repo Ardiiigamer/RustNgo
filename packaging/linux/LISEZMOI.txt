@@ -23,6 +23,8 @@ Différences avec la version Windows
   compilées au premier lancement), le filtre réseau local et le masquage des emplacements.
 - La traduction des scans lit le texte des images avec Tesseract :
     sudo apt install tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn tesseract-ocr-chi-sim
+- Lecture à voix haute : sudo apt install espeak-ng
+- Interface en chinois : sudo apt install fonts-noto-cjk (si les caractères s'affichent en carrés)
 - Les outils propres à Windows (modes d'alimentation, mode Jeu, points de restauration) sont absents.
 - Un téléchargement ne peut pas être mis en pause.
 

@@ -389,9 +389,11 @@ const km = (a, b, c, d) => {
 };
 const center = (list) => ({ lat: list.reduce((s, a) => s + a[4], 0) / list.length, lon: list.reduce((s, a) => s + a[5], 0) / list.length });
 const label = (a) => `${a[2] || a[1]}`;
-const REGION = (() => { try { return new Intl.DisplayNames(['fr'], { type: 'region' }); } catch (e) { return null; } })();
+// langue des dates et des nombres (celle de l'interface)
+const LOC = ({ en: 'en-GB', zh: 'zh-CN' })[(window.__L || {}).lang] || 'fr-FR';
+const REGION = (() => { try { return new Intl.DisplayNames([LOC], { type: 'region' }); } catch (e) { return null; } })();
 const countryName = (cc) => { try { return (REGION && cc && REGION.of(cc)) || cc || ''; } catch (e) { return cc || ''; } };
-const EUR = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const EUR = new Intl.NumberFormat(LOC, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const money = (n) => EUR.format(Math.round(n));
 
 /* ---------- dates ---------- */
@@ -401,8 +403,8 @@ const TODAY = isoDay(new Date());
 const THIS_MONTH = TODAY.slice(0, 7);
 const addDays = (s, n) => { const d = new Date(s.slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return isoDay(d); };
 const monthAdd = (m, n) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
-const dayFmt = (s) => new Date(s.slice(0, 10) + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-const monthFmt = (m) => new Date(m + '-15T12:00:00').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+const dayFmt = (s) => new Date(s.slice(0, 10) + 'T12:00:00').toLocaleDateString(LOC, { weekday: 'short', day: 'numeric', month: 'short' });
+const monthFmt = (m) => new Date(m + '-15T12:00:00').toLocaleDateString(LOC, { month: 'long', year: 'numeric' });
 const nightsBetween = (a, b) => Math.round((new Date(b.slice(0, 10) + 'T12:00:00') - new Date(a.slice(0, 10) + 'T12:00:00')) / 86400000);
 const hhmm = (s) => (s && s.length >= 16 ? s.slice(11, 16).replace(':', ' h ') : '');
 const dur = (m) => (!m ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + pad(m % 60) : ''}`);

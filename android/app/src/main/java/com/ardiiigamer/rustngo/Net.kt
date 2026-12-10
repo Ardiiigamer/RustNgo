@@ -24,7 +24,7 @@ object Net {
 
     /** GET d'un texte (au plus 8 Mo). Code 0 si le serveur est injoignable. */
     fun get(url: String, headers: Map<String, String> = emptyMap()): Res {
-        if (!url.startsWith("https://")) return Res(0, "", "adresse refusée")
+        if (!url.startsWith("https://")) return Res(0, "", T("adresse refusée"))
         return try {
             val c = open(url, headers)
             try {
@@ -37,7 +37,7 @@ object Net {
                         val n = s.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
-                        if (out.size() > 8 * 1024 * 1024) return Res(0, "", "réponse trop grande")
+                        if (out.size() > 8 * 1024 * 1024) return Res(0, "", T("réponse trop grande"))
                     }
                 }
                 Res(status, out.toString("UTF-8"), null)
@@ -45,7 +45,7 @@ object Net {
                 c.disconnect()
             }
         } catch (e: Exception) {
-            Res(0, "", "serveur injoignable (connexion Internet ?)")
+            Res(0, "", T("serveur injoignable (connexion Internet ?)"))
         }
     }
 

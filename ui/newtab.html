@@ -69,7 +69,7 @@ const ago = (m) => m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : m < 1
 // « Série - Chapter 12 » → nom de la série, « Chapitre 12 »
 const split = (t) => {
   const m = /^(.*?)[\s\-–—:|,]*\b(?:chap(?:ter|itre)?|ch\.?|episode|épisode|ep\.?)\s*(\d+(?:\.\d+)?)/i.exec(t || '');
-  return m && m[1] ? [m[1].trim(), 'Chapitre ' + m[2]] : [t || '', ''];
+  return m && m[1] ? [m[1].trim(), (window.T ? T('Chapitre {}', m[2]) : 'Chapitre ' + m[2])] : [t || '', ''];
 };
 function reading(list) {
   return '<div class="read">' + list.map((x) => {

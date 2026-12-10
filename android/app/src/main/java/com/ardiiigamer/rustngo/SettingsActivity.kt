@@ -27,6 +27,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
+        I18n.init(this)
         box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(32))
@@ -49,102 +50,114 @@ class SettingsActivity : Activity() {
 
     private fun build() {
         box.removeAllViews()
-        title("Réglages", 24f)
+        title(T("Réglages"), 24f)
 
-        section("Bloqueur et vie privée")
-        toggle("Bloquer les pubs et les pisteurs", "Partout, sauf sur les sites que tu exclus.", settings.adblock) { settings.adblock = it }
-        toggle("Masquer les bandeaux cookies", "Sans réponse de ta part, le site n'a pas ton accord pour te pister.", settings.cookieBanners) {
+        section(T("Langue"))
+        val langs = listOf("auto" to T("Comme le téléphone"), "fr" to "Français", "en" to "English", "zh" to "中文（简体）")
+        action(T("Langue de l’interface"), langs.firstOrNull { it.first == settings.language }?.second ?: langs[0].second) {
+            AlertDialog.Builder(this).setTitle(T("Langue de l’interface"))
+                .setSingleChoiceItems(langs.map { it.second }.toTypedArray(), langs.indexOfFirst { it.first == settings.language }) { d, i ->
+                    settings.language = langs[i].first
+                    d.dismiss()
+                    I18n.init(this)
+                    build()
+                }.show()
+        }
+
+        section(T("Bloqueur et vie privée"))
+        toggle(T("Bloquer les pubs et les pisteurs"), T("Partout, sauf sur les sites que tu exclus."), settings.adblock) { settings.adblock = it }
+        toggle(T("Masquer les bandeaux cookies"), T("Sans réponse de ta part, le site n'a pas ton accord pour te pister."), settings.cookieBanners) {
             settings.cookieBanners = it
             Filters.updateAsync(settings) {}
         }
-        toggle("Bloquer les cookies tiers", "Empêche le pistage d'un site à l'autre (pour les nouveaux onglets).", settings.blockThirdPartyCookies) { settings.blockThirdPartyCookies = it }
-        toggle("Analyser la sécurité des sites", "Avertit en cas de faille visible. Analyse passive : rien n'est envoyé au site.", settings.securityChecks) { settings.securityChecks = it }
+        toggle(T("Bloquer les cookies tiers"), T("Empêche le pistage d'un site à l'autre (pour les nouveaux onglets)."), settings.blockThirdPartyCookies) { settings.blockThirdPartyCookies = it }
+        toggle(T("Analyser la sécurité des sites"), T("Avertit en cas de faille visible. Analyse passive : rien n'est envoyé au site."), settings.securityChecks) { settings.securityChecks = it }
         val allowed = settings.allowlist.sorted()
-        action("Sites exclus du bloqueur", if (allowed.isEmpty()) "Aucun" else allowed.joinToString(", ")) {
+        action(T("Sites exclus du bloqueur"), if (allowed.isEmpty()) T("Aucun") else allowed.joinToString(", ")) {
             if (allowed.isEmpty()) return@action
-            AlertDialog.Builder(this).setTitle("Réactiver le bloqueur sur…")
+            AlertDialog.Builder(this).setTitle(T("Réactiver le bloqueur sur…"))
                 .setItems(allowed.toTypedArray()) { _, i ->
                     settings.allowlist = settings.allowlist - allowed[i]
                     build()
-                }.setNegativeButton("Fermer", null).show()
+                }.setNegativeButton(T("Fermer"), null).show()
         }
-        action("Statistiques du bloqueur", "Ce qui a été bloqué, jour par jour") {
+        action(T("Statistiques du bloqueur"), T("Ce qui a été bloqué, jour par jour")) {
             BlockStats.init(this)
             BlockStats.save()
-            AlertDialog.Builder(this).setTitle("Statistiques du bloqueur").setMessage(BlockStats.summary())
+            AlertDialog.Builder(this).setTitle(T("Statistiques du bloqueur")).setMessage(BlockStats.summary())
                 .setPositiveButton("OK", null)
-                .setNeutralButton("Remettre à zéro") { _, _ ->
-                    AlertDialog.Builder(this).setTitle("Remettre les statistiques à zéro ?")
-                        .setPositiveButton("Remettre à zéro") { _, _ -> BlockStats.reset(); toast("Statistiques remises à zéro") }
-                        .setNegativeButton("Annuler", null).show()
+                .setNeutralButton(T("Remettre à zéro")) { _, _ ->
+                    AlertDialog.Builder(this).setTitle(T("Remettre les statistiques à zéro ?"))
+                        .setPositiveButton(T("Remettre à zéro")) { _, _ -> BlockStats.reset(); toast(T("Statistiques remises à zéro")) }
+                        .setNegativeButton(T("Annuler"), null).show()
                 }.show()
         }
-        action("Mettre à jour les listes de filtres", settings.listsStatus.ifBlank { "Mise à jour automatique tous les 4 jours" }) {
-            toast("Mise à jour des listes…")
-            Filters.updateAsync(settings) { toast("Listes à jour"); build() }
+        action(T("Mettre à jour les listes de filtres"), T(settings.listsStatus.ifBlank { "Mise à jour automatique tous les 4 jours" })) {
+            toast(T("Mise à jour des listes…"))
+            Filters.updateAsync(settings) { toast(T("Listes à jour")); build() }
         }
 
-        section("Navigation")
+        section(T("Navigation"))
         val engines = listOf("google" to "Google", "duckduckgo" to "DuckDuckGo", "qwant" to "Qwant", "bing" to "Bing", "ecosia" to "Ecosia", "brave" to "Brave Search")
-        action("Moteur de recherche", engines.firstOrNull { it.first == settings.searchEngine }?.second ?: "Google") {
-            AlertDialog.Builder(this).setTitle("Moteur de recherche")
+        action(T("Moteur de recherche"), engines.firstOrNull { it.first == settings.searchEngine }?.second ?: "Google") {
+            AlertDialog.Builder(this).setTitle(T("Moteur de recherche"))
                 .setSingleChoiceItems(engines.map { it.second }.toTypedArray(), engines.indexOfFirst { it.first == settings.searchEngine }) { d, i ->
                     settings.searchEngine = engines[i].first
                     d.dismiss()
                     build()
                 }.show()
         }
-        val darks = listOf("off" to "Non", "auto" to "Comme le téléphone", "on" to "Toujours")
-        action("Mode sombre des sites", (darks.firstOrNull { it.first == settings.darkMode }?.second ?: "Non") + " — pour les sites qui n'ont pas de thème sombre") {
-            AlertDialog.Builder(this).setTitle("Mode sombre des sites")
+        val darks = listOf("off" to T("Non"), "auto" to T("Comme le téléphone"), "on" to T("Toujours"))
+        action(T("Mode sombre des sites"), (darks.firstOrNull { it.first == settings.darkMode }?.second ?: T("Non")) + T(" — pour les sites qui n'ont pas de thème sombre")) {
+            AlertDialog.Builder(this).setTitle(T("Mode sombre des sites"))
                 .setSingleChoiceItems(darks.map { it.second }.toTypedArray(), darks.indexOfFirst { it.first == settings.darkMode }) { d, i ->
                     settings.darkMode = darks[i].first
                     d.dismiss()
                     build()
                 }.show()
         }
-        toggle("Sous-titres des vidéos en français", "Les sous-titres sont traduits par Google (pour les onglets ouverts ensuite).", settings.subsFr) { settings.subsFr = it }
-        toggle("Rouvrir les onglets au démarrage", "Les onglets privés ne sont jamais gardés.", settings.restoreTabs) { settings.restoreTabs = it }
-        val keep = listOf(30 to "30 jours", 7 to "7 jours", -1 to "Toujours", 0 to "Ne pas garder d'historique")
-        action("Historique", keep.firstOrNull { it.first == settings.historyDays }?.second ?: "30 jours") {
-            AlertDialog.Builder(this).setTitle("Garder l'historique")
+        toggle(T("Sous-titres des vidéos en français"), T("Les sous-titres sont traduits par Google (pour les onglets ouverts ensuite)."), settings.subsFr) { settings.subsFr = it }
+        toggle(T("Rouvrir les onglets au démarrage"), T("Les onglets privés ne sont jamais gardés."), settings.restoreTabs) { settings.restoreTabs = it }
+        val keep = listOf(30 to T("30 jours"), 7 to T("7 jours"), -1 to T("Toujours"), 0 to T("Ne pas garder d'historique"))
+        action(T("Historique"), keep.firstOrNull { it.first == settings.historyDays }?.second ?: T("30 jours")) {
+            AlertDialog.Builder(this).setTitle(T("Garder l'historique"))
                 .setSingleChoiceItems(keep.map { it.second }.toTypedArray(), keep.indexOfFirst { it.first == settings.historyDays }) { d, i ->
                     settings.historyDays = keep[i].first
                     d.dismiss()
                     build()
                 }.show()
         }
-        action("Effacer les données de navigation", "Cookies, cache, données des sites et historique") {
-            AlertDialog.Builder(this).setMessage("Tu seras déconnecté des sites. Effacer cookies, cache, données des sites et historique ?")
-                .setPositiveButton("Effacer") { _, _ ->
+        action(T("Effacer les données de navigation"), T("Cookies, cache, données des sites et historique")) {
+            AlertDialog.Builder(this).setMessage(T("Tu seras déconnecté des sites. Effacer cookies, cache, données des sites et historique ?"))
+                .setPositiveButton(T("Effacer")) { _, _ ->
                     CookieManager.getInstance().removeAllCookies(null)
                     WebStorage.getInstance().deleteAllData()
                     WebView(this).apply { clearCache(true); destroy() }
                     Store(this).clearHistory()
-                    toast("Données effacées")
-                }.setNegativeButton("Annuler", null).show()
+                    toast(T("Données effacées"))
+                }.setNegativeButton(T("Annuler"), null).show()
         }
 
-        section("Mises à jour de RustNgo")
-        toggle("Chercher les nouvelles versions chaque jour", "Depuis la page des versions sur GitHub. Rien n'est installé sans ton accord.", settings.autoUpdate) { settings.autoUpdate = it }
-        action("Rechercher une mise à jour", "Version installée : ${Updater.currentVersion(this)}") {
+        section(T("Mises à jour de RustNgo"))
+        toggle(T("Chercher les nouvelles versions chaque jour"), T("Depuis la page des versions sur GitHub. Rien n'est installé sans ton accord."), settings.autoUpdate) { settings.autoUpdate = it }
+        action(T("Rechercher une mise à jour"), T("Version installée : ${Updater.currentVersion(this)}")) {
             toast("Recherche…")
             Updater.check(this) { info, err ->
                 when {
-                    err != null -> toast("Impossible de vérifier : $err")
-                    info == null -> toast("RustNgo est à jour")
+                    err != null -> toast(T("Impossible de vérifier : $err"))
+                    info == null -> toast(T("RustNgo est à jour"))
                     else -> Updater.offer(this, info, settings)
                 }
             }
         }
 
-        section("À propos")
+        section(T("À propos"))
         val version = try {
             packageManager.getPackageInfo(packageName, 0).versionName
         } catch (_: Exception) {
             ""
         }
-        action("RustNgo pour Android $version", "Code source (licence MIT) : github.com/Ardiiigamer/RustNgo") {
+        action(T("RustNgo pour Android $version"), T("Code source (licence MIT) : github.com/Ardiiigamer/RustNgo")) {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Ardiiigamer/RustNgo")).setClass(this, BrowserActivity::class.java))
         }
     }

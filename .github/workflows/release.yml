@@ -51,7 +51,7 @@ jobs:
           cp "$out/RustNgo.exe" "$out/rustngo-mcp.exe" dist/RustNgo/
           cp traducteur/target/x86_64-pc-windows-gnu/release/rustngo-traducteur.exe ort/onnxruntime.dll dist/RustNgo/
           cp "$(find "$out/build" -path '*out/x64/WebView2Loader.dll' | head -n 1)" dist/RustNgo/
-          cp LISEZMOI.txt LICENSE TIERS.md dist/RustNgo/
+          cp LISEZMOI.txt packaging/windows/README.txt LICENSE TIERS.md dist/RustNgo/
           cd dist
           zip -r RustNgo-windows-x64.zip RustNgo
           sha256sum RustNgo-windows-x64.zip > RustNgo-windows-x64.zip.sha256
@@ -90,7 +90,7 @@ jobs:
           set -e
           mkdir -p dist/RustNgo-linux
           cp target/release/RustNgo dist/RustNgo-linux/RustNgo
-          cp packaging/linux/installer.sh packaging/linux/LISEZMOI.txt LICENSE TIERS.md dist/RustNgo-linux/
+          cp packaging/linux/installer.sh packaging/linux/LISEZMOI.txt packaging/linux/README.txt LICENSE TIERS.md dist/RustNgo-linux/
           chmod +x dist/RustNgo-linux/RustNgo dist/RustNgo-linux/installer.sh
           cd dist
           tar czf RustNgo-linux-x86_64.tar.gz RustNgo-linux
@@ -106,7 +106,7 @@ jobs:
           mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/256x256/apps" "$root/usr/share/doc/rustngo"
           install -m 755 target/release/RustNgo "$root/usr/bin/rustngo"
           install -m 644 docs/icon-256.png "$root/usr/share/icons/hicolor/256x256/apps/rustngo.png"
-          install -m 644 packaging/linux/LISEZMOI.txt LICENSE TIERS.md "$root/usr/share/doc/rustngo/"
+          install -m 644 packaging/linux/LISEZMOI.txt packaging/linux/README.txt LICENSE TIERS.md "$root/usr/share/doc/rustngo/"
           sed "s/@VERSION@/$v/" packaging/linux/control > "$root/DEBIAN/control"
           install -m 644 packaging/linux/rustngo.desktop "$root/usr/share/applications/rustngo.desktop"
           dpkg-deb --build --root-owner-group "$root" dist/RustNgo-linux-amd64.deb

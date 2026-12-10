@@ -148,6 +148,8 @@ pre{background:var(--field);padding:10px;border-radius:8px;white-space:pre-wrap;
 const LINUX = /Linux|X11/.test(navigator.userAgent) && !/Windows/.test(navigator.userAgent);
 
 'use strict';
+// langue des dates et des nombres (celle de l'interface)
+const LOC = ({ en: 'en-GB', zh: 'zh-CN' })[(window.__L || {}).lang] || 'fr-FR';
 window.addEventListener('error', (e) => { try { window.ipc.postMessage(JSON.stringify({ t: 'jsError', m: String(e.message) + ' @' + e.lineno })); } catch (x) {} });
 const $ = (id) => document.getElementById(id);
 const send = (o) => window.ipc.postMessage(JSON.stringify(o));
@@ -322,10 +324,10 @@ R.history = (first) => {
     const d = new Date(e.ts);
     const dd = new Date(e.ts); dd.setHours(0, 0, 0, 0);
     const diff = Math.round((today - dd) / 86400000);
-    const label = diff === 0 ? "Aujourd'hui" : diff === 1 ? 'Hier' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    const label = diff === 0 ? "Aujourd'hui" : diff === 1 ? 'Hier' : d.toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long' });
     if (label !== day) { h += `<div class="day">${esc(label)}</div>`; day = label; }
     let host = ''; try { host = new URL(e.url).hostname.replace(/^www\./, ''); } catch (x) {}
-    h += `<div class="h-item" data-url="${esc(e.url)}"><span class="time">${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+    h += `<div class="h-item" data-url="${esc(e.url)}"><span class="time">${d.toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}</span>
       <span class="t"><div>${esc(e.title || e.url)}</div><div class="u">${esc(host)}</div></span>
       <button class="del" data-a="histDel" data-url="${esc(e.url)}" data-ts="${e.ts}" title="Supprimer">✕</button></div>`;
   }
@@ -362,7 +364,7 @@ R.shield = () => {
     if (s.secIgnored) h += `<div class="row"><span class="note">Alertes masquées pour ce site.</span><button class="small" id="secUnignore">Réactiver</button></div>`;
     h += '</div>';
   }
-  h += `<div class="card"><div class="big"><div class="num">${s.blockedPage}</div><div>éléments bloqués sur cette page<br><span class="note">${s.blockedTotal.toLocaleString('fr-FR')} depuis le lancement</span></div></div>`;
+  h += `<div class="card"><div class="big"><div class="num">${s.blockedPage}</div><div>éléments bloqués sur cette page<br><span class="note">${s.blockedTotal.toLocaleString(LOC)} depuis le lancement</span></div></div>`;
   if (s.host) h += sw('siteOn', `Bloqueur actif sur <b>${esc(s.host)}</b>`, s.adblock ? 'Désactive-le ici si le site ne fonctionne pas bien.' : 'Le bloqueur est coupé partout.', s.adblock && !s.siteAllowed, !s.adblock);
   if (s.host) h += sw('siteDark', `Mode sombre sur ${esc(s.host)}`, 'Assombrit le site s’il n’a pas de thème sombre (Alt+Maj+D).', s.dark);
   if (s.host && !s.private) h += sw('trust', `Site de confiance`, 'Ses cookies sont conservés quand on efface les cookies à la fermeture (tu restes connecté).', s.trusted);
@@ -374,7 +376,7 @@ R.shield = () => {
   h += sw('clear_cookies_on_exit', 'Supprimer les cookies à la fermeture', 'Sauf ceux des sites de confiance.', s.clearCookies);
   h += `</div><div class="card"><div class="note">${esc(s.lists)}</div><div class="row"><button id="upd">Mettre à jour les listes</button></div></div>`;
   if (s.netMode) {
-    h += `<h2>Filtre réseau</h2><div class="card"><p class="note">Mode ${esc(s.netMode)} — ${Number(s.netBlocked || 0).toLocaleString('fr-FR')} connexions publicitaires coupées avant même d'être ouvertes.</p>`;
+    h += `<h2>Filtre réseau</h2><div class="card"><p class="note">Mode ${esc(s.netMode)} — ${Number(s.netBlocked || 0).toLocaleString(LOC)} connexions publicitaires coupées avant même d'être ouvertes.</p>`;
     const r = s.netRecent || [];
     h += r.length ? `<div class="note">Derniers domaines coupés : ${r.map(esc).join(', ')}</div>` : '<div class="note">Aucune pour le moment.</div>';
     h += '</div>';
@@ -400,7 +402,7 @@ R.shield = () => {
   }
   const st = s.stats;
   if (st) {
-    const n = (x) => Number(x || 0).toLocaleString('fr-FR');
+    const n = (x) => Number(x || 0).toLocaleString(LOC);
     const frd = (d) => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '';
     const max = Math.max(1, ...st.chart.map((c) => c.n));
     h += `<h2>Statistiques du bloqueur</h2><div class="card"><div class="stats3"><div><b>${n(st.today)}</b><span>aujourd'hui</span></div><div><b>${n(st.week)}</b><span>7 derniers jours</span></div><div><b>${n(st.month)}</b><span>30 derniers jours</span></div></div>
@@ -441,6 +443,9 @@ R.shield = () => {
 
 // ------------------------------------------------------------ Réglages
 const SCHEMA = [
+  ['Langue', [
+    ['language', 'select', 'Langue de l’interface', [['auto', 'Comme le système'], ['fr', 'Français'], ['en', 'English'], ['zh', '中文（简体）']]],
+  ]],
   ['Onglets et navigation', [
     ['vertical_tabs', 'check', 'Onglets sur le côté (dans une barre à gauche)'],
     ['mouse_gestures', 'check', 'Gestes de souris : clic droit maintenu et glisser (← retour, → avancer, ↓ nouvel onglet, ↓→ fermer l’onglet, ↑↓ actualiser, ↑ haut de la page)'],
@@ -469,6 +474,7 @@ const SCHEMA = [
     ['light_video', 'check', 'Vidéos légères : format que la carte graphique décode elle-même (nouveaux onglets)'],
     ['translator', 'select', 'Service de traduction (scans, sous-titres, pages)', [['auto', 'Google, puis le traducteur du PC si Google refuse (recommandé)'], ['local', 'Traducteur du PC uniquement : sans limite, rien ne sort de l’ordinateur'], ['online', 'Google uniquement']]],
     ['', 'note', 'Avec Google, les textes à traduire (bulles, sous-titres, textes de la page) lui sont envoyés, sans tes cookies ni ton compte. Le traducteur du PC garde tout sur l’ordinateur. En navigation privée, rien n’est gardé sur le disque.'],
+    ...(((window.__L || {}).lang || 'fr') !== 'fr' ? [['', 'note', 'Le traducteur du PC ne traduit que vers le français pour l’instant : avec l’interface dans une autre langue, Google est utilisé, et « Traducteur du PC uniquement » ne traduit rien (rien n’est envoyé à Google).']] : []),
     ['subs_fr', 'check', 'Sous-titres des vidéos traduits en français (dans toutes les vidéos qui en ont)'],
     ['preload_links', 'check', 'Préparer la page suivante quand la souris reste sur un lien (nouveaux onglets)'],
     ['cache_max_mb', 'select', 'Taille maximale du cache (au prochain démarrage)', [[100, '100 Mo'], [250, '250 Mo'], [500, '500 Mo'], [1000, '1 Go'], [0, 'Automatique']]],
@@ -647,8 +653,9 @@ const VKN = { 8: 'Retour arrière', 9: 'Tab', 13: 'Entrée', 27: 'Échap', 32: '
   186: ';', 187: '=', 188: ',', 189: '-', 190: '.', 191: '/', 192: '²', 219: '(', 220: '\\', 221: ')', 222: '\'' };
 const keyName = (c) => {
   const p = c.split('+'), vk = +p.pop();
-  const n = VKN[vk] || (vk >= 112 && vk <= 135 ? 'F' + (vk - 111) : vk >= 96 && vk <= 105 ? 'Pavé ' + (vk - 96) : vk >= 48 && vk <= 90 ? String.fromCharCode(vk) : 'Touche ' + vk);
-  return [...p.map((m) => ({ ctrl: 'Ctrl', shift: 'Maj', alt: 'Alt' }[m])), n].join('+');
+  const tr = window.__tr || ((x) => x);
+  const n = VKN[vk] ? tr(VKN[vk]) : (vk >= 112 && vk <= 135 ? 'F' + (vk - 111) : vk >= 96 && vk <= 105 ? tr('Pavé') + ' ' + (vk - 96) : vk >= 48 && vk <= 90 ? String.fromCharCode(vk) : tr('Touche') + ' ' + vk);
+  return [...p.map((m) => tr({ ctrl: 'Ctrl', shift: 'Maj', alt: 'Alt' }[m])), n].join('+');
 };
 const comboOk = (c) => {
   const p = c.split('+'), vk = +p[p.length - 1], mods = p.slice(0, -1);
@@ -857,7 +864,7 @@ window.RC = () => {
   if (s.allowedHosts.length) h += `<div class="card"><b>Actions autorisées sans demander (jusqu'à la fermeture)</b><p class="note">${esc(s.allowedHosts.join(', '))}</p><div class="row"><button data-a="claudeForget">Tout redemander</button></div></div>`;
   h += `<h2>Journal</h2><div class="card">`;
   if (!s.log.length) h += '<div class="note">Rien pour le moment.</div>';
-  const names = { list_tabs: 'Liste des onglets', read_page: 'Lecture de page', open_url: 'Ouverture', click: 'Clic', type_text: 'Saisie', go_back: 'Retour' };
+  const names = { list_tabs: 'Liste des onglets', read_page: 'Lecture de page', open_url: 'Ouverture', click: 'Clic', type_text: 'Saisie', go_back: 'Page précédente' };
   for (const l of s.log) h += `<div class="log"><b>${esc(names[l.tool] || l.tool)}</b> ${esc(l.target)} — ${esc(l.outcome)} <span class="note">${ago(l.ts)}</span></div>`;
   h += '</div>';
   $('main').innerHTML = h;

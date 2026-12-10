@@ -763,7 +763,7 @@ pub fn start(memory: Arc<Mutex<Memory>>, cache: PathBuf, images: Arc<Mutex<Image
                             let (out, lang) = translate_auto(&shared, &texts, true);
                             let done = out.iter().filter(|o| o.is_some()).count();
                             (shared.log)(format!("sous-titres : fichier {:?}, {} réplique(s), {} traduite(s) depuis « {} », {} ms", f.fmt(), texts.len(), done, lang, t0.elapsed().as_millis()));
-                            if lang.starts_with("fr") || done == 0 {
+                            if rustngo::translate::is_target(&lang) || done == 0 {
                                 json!({"ok": false, "error": "déjà en français ou traduction indisponible"})
                             } else {
                                 json!({"ok": true, "text": f.rebuild(&out)})
@@ -865,10 +865,10 @@ fn translate_auto(sh: &Shared, texts: &[String], spoken: bool) -> (Vec<Option<St
             if tr::skip(t) {
                 continue;
             }
-            match c.get(t.trim()) {
+            match c.get(&format!("{}\u{1}{}", tr::target(), t.trim())) {
                 Some((fr, l)) => {
                     *langs.entry(l.clone()).or_default() += 1;
-                    if !l.starts_with("fr") {
+                    if !tr::is_target(l) {
                         out[i] = Some(tr::finish(l, t, fr, spoken));
                     }
                 }
@@ -898,8 +898,8 @@ fn translate_auto(sh: &Shared, texts: &[String], spoken: bool) -> (Vec<Option<St
             for (k, (fr, l)) in g.iter().zip(r) {
                 let i = todo[*k];
                 *langs.entry(l.clone()).or_default() += 1;
-                c.insert(texts[i].trim().to_string(), (fr.clone(), l.clone()));
-                if !l.starts_with("fr") {
+                c.insert(format!("{}\u{1}{}", tr::target(), texts[i].trim()), (fr.clone(), l.clone()));
+                if !tr::is_target(&l) {
                     out[i] = Some(tr::finish(&l, &texts[i], &fr, spoken));
                 }
             }
@@ -909,9 +909,23 @@ fn translate_auto(sh: &Shared, texts: &[String], spoken: bool) -> (Vec<Option<St
     (out, lang)
 }
 
+/// Service de traduction à utiliser. Le traducteur du PC (OPUS-MT) ne traduit que vers le
+/// français : dans une autre langue, Google est utilisé, sauf si l'utilisateur a choisi que rien ne
+/// sorte de l'ordinateur (alors rien n'est traduit plutôt que d'envoyer le texte à Google).
+fn effective_mode(sh: &Shared) -> Option<u8> {
+    let mode = sh.local.mode();
+    if rustngo::i18n::current() == rustngo::i18n::Lang::Fr {
+        return Some(mode);
+    }
+    if mode == super::local::LOCAL_ONLY {
+        return None;
+    }
+    Some(super::local::ONLINE_ONLY)
+}
+
 /// Un paquet de textes, langue détectée : premier service de Google, sinon le second.
 fn translate_auto_batch(sh: &Shared, parts: &[&str]) -> Option<Vec<(String, String)>> {
-    let mode = sh.local.mode();
+    let Some(mode) = effective_mode(sh) else { return None };
     let local = || -> Option<Vec<(String, String)>> {
         let (out, src) = sh.local.translate("auto", parts)?;
         Some(out.into_iter().zip(parts).map(|(o, p)| match o {
@@ -1367,7 +1381,10 @@ fn first_draft(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) 
     // premier jet : bulles déjà vues reprises telles quelles, les autres en une requête par paquet
     let prepared: Vec<String> = blocks.iter().map(|b| scans::sentence_case(lang, &b.text)).collect();
     let mut raw: Vec<Option<String>> = vec![None; blocks.len()];
-    if let Ok(cache) = sh.phrases.lock() {
+    // la mémoire des phrases (sur le disque) est en français : seulement quand on traduit en français
+    let fr = rustngo::i18n::current() == rustngo::i18n::Lang::Fr;
+    let persist = persist && fr;
+    if let (true, Ok(cache)) = (fr, sh.phrases.lock()) {
         for (i, p) in prepared.iter().enumerate() {
             raw[i] = cache.get(&(lang, scans::key(p))).cloned();
         }
@@ -1426,7 +1443,8 @@ fn translate_batch(sh: &Shared, lang: Lang, parts: &[&str]) -> Option<Vec<String
     if parts.is_empty() {
         return Some(Vec::new());
     }
-    let mode = sh.local.mode();
+    // le traducteur du PC (modèles OPUS-MT) traduit vers le français seulement
+    let Some(mode) = effective_mode(sh) else { return None };
     let on_pc = |sh: &Shared| {
         let r = local_batch(sh, lang.code(), parts);
         if r.is_some() {

@@ -41,8 +41,8 @@ object Updater {
             val (info, err) = when {
                 r.status == 200 -> Core.nUpdateInfo(r.body, current).let { if (it.isEmpty()) null to null else JSONObject(it) to null }
                 r.status == 404 -> null to null
-                r.status == 0 -> null to (r.error ?: "connexion impossible")
-                else -> null to "GitHub a répondu ${r.status}"
+                r.status == 0 -> null to (r.error ?: T("connexion impossible"))
+                else -> null to T("GitHub a répondu ${r.status}")
             }
             ui.post { done(info, err) }
         }.start()
@@ -53,30 +53,30 @@ object Updater {
         if (a.isFinishing) return
         val v = info.optString("version")
         AlertDialog.Builder(a)
-            .setTitle("RustNgo $v est disponible")
-            .setMessage("Tu as la version ${currentVersion(a)}. L'appli sera téléchargée depuis GitHub, vérifiée, puis Android te demandera de confirmer l'installation.")
-            .setPositiveButton("Mettre à jour") { _, _ -> install(a, info) }
-            .setNegativeButton("Plus tard") { _, _ -> settings.skippedVersion = v }
+            .setTitle(T("RustNgo $v est disponible"))
+            .setMessage(T("Tu as la version ${currentVersion(a)}. L'appli sera téléchargée depuis GitHub, vérifiée, puis Android te demandera de confirmer l'installation."))
+            .setPositiveButton(T("Mettre à jour")) { _, _ -> install(a, info) }
+            .setNegativeButton(T("Plus tard")) { _, _ -> settings.skippedVersion = v }
             .show()
     }
 
     fun install(a: Activity, info: JSONObject) {
         if (Build.VERSION.SDK_INT >= 26 && !a.packageManager.canRequestPackageInstalls()) {
             AlertDialog.Builder(a)
-                .setTitle("Autoriser RustNgo à installer ses mises à jour")
-                .setMessage("Android demande ton accord une fois : active « Autoriser depuis cette source » pour RustNgo, reviens, puis relance la mise à jour depuis les réglages.")
-                .setPositiveButton("Ouvrir le réglage") { _, _ ->
+                .setTitle(T("Autoriser RustNgo à installer ses mises à jour"))
+                .setMessage(T("Android demande ton accord une fois : active « Autoriser depuis cette source » pour RustNgo, reviens, puis relance la mise à jour depuis les réglages."))
+                .setPositiveButton(T("Ouvrir le réglage")) { _, _ ->
                     try {
                         a.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.packageName)))
                     } catch (_: Exception) {
                     }
                 }
-                .setNegativeButton("Annuler", null)
+                .setNegativeButton(T("Annuler"), null)
                 .show()
             return
         }
         val bar = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; isIndeterminate = true }
-        val label = TextView(a).apply { text = "Téléchargement…"; setPadding(0, 0, 0, 16) }
+        val label = TextView(a).apply { text = T("Téléchargement…"); setPadding(0, 0, 0, 16) }
         val box = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             val p = (20 * a.resources.displayMetrics.density).toInt()
@@ -95,22 +95,22 @@ object Updater {
                     if (total > 0) {
                         bar.isIndeterminate = false
                         bar.progress = (done * 1000 / total).toInt()
-                        label.text = "Téléchargement… ${done / (1024 * 1024)} / ${total / (1024 * 1024)} Mo"
+                        label.text = T("Téléchargement… {} / {} Mo", done / (1024 * 1024), total / (1024 * 1024))
                     }
                 }
             }
             val okHeader = try { apk.inputStream().use { val b = ByteArray(2); it.read(b) == 2 && b[0] == 'P'.code.toByte() && b[1] == 'K'.code.toByte() } } catch (_: Exception) { false }
             val error = when {
-                expected == null -> "GitHub n'annonce pas d'empreinte pour cette version : installation refusée par prudence."
-                got == null -> "Téléchargement interrompu. Réessaie plus tard."
-                !got.equals(expected, true) || !okHeader || apk.length() < 1_000_000 -> "Le fichier reçu ne correspond pas à celui publié : installation refusée."
+                expected == null -> T("GitHub n'annonce pas d'empreinte pour cette version : installation refusée par prudence.")
+                got == null -> T("Téléchargement interrompu. Réessaie plus tard.")
+                !got.equals(expected, true) || !okHeader || apk.length() < 1_000_000 -> T("Le fichier reçu ne correspond pas à celui publié : installation refusée.")
                 else -> null
             }
             ui.post {
                 dlg.dismiss()
                 if (error != null) {
                     apk.delete()
-                    AlertDialog.Builder(a).setTitle("Mise à jour impossible").setMessage(error).setPositiveButton("OK", null).show()
+                    AlertDialog.Builder(a).setTitle(T("Mise à jour impossible")).setMessage(error).setPositiveButton("OK", null).show()
                 } else {
                     commit(a, apk)
                 }
@@ -133,7 +133,7 @@ object Updater {
                 s.commit(pending.intentSender)
             }
         } catch (e: Exception) {
-            Toast.makeText(ctx, "Installation impossible : ${e.message ?: "erreur inconnue"}", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, T("Installation impossible : ${e.message ?: "erreur inconnue"}"), Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -141,6 +141,7 @@ object Updater {
 /** Réponse de l'installateur d'Android : demande de confirmation, puis résultat. */
 class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        I18n.init(ctx)
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
@@ -152,10 +153,10 @@ class InstallReceiver : BroadcastReceiver() {
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {}
-            PackageInstaller.STATUS_FAILURE_ABORTED -> Toast.makeText(ctx, "Mise à jour annulée", Toast.LENGTH_SHORT).show()
+            PackageInstaller.STATUS_FAILURE_ABORTED -> Toast.makeText(ctx, T("Mise à jour annulée"), Toast.LENGTH_SHORT).show()
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                Toast.makeText(ctx, "Cette version n'est pas signée comme celle installée : télécharge-la depuis GitHub et réinstalle RustNgo.", Toast.LENGTH_LONG).show()
-            else -> Toast.makeText(ctx, "Installation impossible : ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "erreur inconnue"}", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, T("Cette version n'est pas signée comme celle installée : télécharge-la depuis GitHub et réinstalle RustNgo."), Toast.LENGTH_LONG).show()
+            else -> Toast.makeText(ctx, T("Installation impossible : ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "erreur inconnue"}"), Toast.LENGTH_LONG).show()
         }
     }
 }

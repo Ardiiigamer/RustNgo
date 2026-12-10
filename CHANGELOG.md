@@ -2,6 +2,12 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.6.0 (10 décembre 2026) : RustNgo en anglais et en chinois
+
+- L’interface existe maintenant en anglais et en chinois simplifié, en plus du français : RustNgo prend la langue du système, et Réglages › Langue permet d’en choisir une autre.
+- Les pages, les sous-titres et les scans sont traduits dans la langue de l’interface.
+- L’appli Android suit la langue du téléphone, et ses Réglages permettent d’en choisir une autre.
+
 ## 0.5.2 (10 décembre 2026) : RustNgo dans la barre des tâches de Windows
 
 - Clic droit sur RustNgo dans la barre des tâches (ou le menu Démarrer) : Nouvel onglet, Nouvel onglet privé, Vols pas chers, Bibliothèque de scans et À lire plus tard, en un clic.

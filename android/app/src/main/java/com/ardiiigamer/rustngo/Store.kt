@@ -56,6 +56,10 @@ class Settings(ctx: Context) {
     var readerPrefs: String
         get() = p.getString("reader_prefs", "{}") ?: "{}"
         set(v) = p.edit().putString("reader_prefs", v).apply()
+    /** Langue de l'interface : "auto" (comme le téléphone), "fr", "en" ou "zh" */
+    var language: String
+        get() = p.getString("language", "auto") ?: "auto"
+        set(v) = p.edit().putString("language", v).apply()
     var skippedVersion: String
         get() = p.getString("skipped_version", "") ?: ""
         set(v) = p.edit().putString("skipped_version", v).apply()

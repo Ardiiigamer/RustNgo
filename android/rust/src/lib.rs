@@ -368,7 +368,7 @@ fn tr_finish(texts_json: &str, bodies_json: &str, spoken: bool) -> String {
         for (k, (fr, lang)) in g.iter().zip(res) {
             let i = todo[*k];
             *langs.entry(lang.clone()).or_default() += 1;
-            if !lang.starts_with("fr") && !fr.trim().is_empty() {
+            if !rustngo::translate::is_target(&lang) && !fr.trim().is_empty() {
                 out[i] = Some(rustngo::translate::finish(&lang, texts[i].trim(), &fr, spoken));
             }
         }
@@ -431,10 +431,11 @@ fn article_script(nonce: &str, mode: &str, prefs: &str) -> String {
     let prefs: serde_json::Value = serde_json::from_str(prefs).unwrap_or(serde_json::Value::Null);
     let mode = if mode == "speak" { "speak" } else { "read" };
     let cfg = serde_json::json!({"n": nonce, "prefs": prefs, "mode": mode, "native": "always"});
-    ARTICLE_JS
+    let js = ARTICLE_JS
         .replace("window.chrome && window.chrome.webview", "window.RustNgoPage")
         .replace("// __READABILITY__", READABILITY_JS)
-        .replace("__ARTCFG__", &cfg.to_string())
+        .replace("__ARTCFG__", &cfg.to_string());
+    rustngo::i18n::localize_script(&js)
 }
 
 /// « Lire plus tard » : article envoyé par la page, vérifié (JSON vide s'il est refusé).
@@ -472,12 +473,15 @@ pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nArticleScript<'l>(mut 
 /// Aides de la page (mode sombre des sites, chapitres de scans, position de lecture), reliées à
 /// l'appli par l'objet `RustNgoPage`.
 fn page_script(nonce: &str, cfg: &str) -> String {
-    PAGE_JS.replace("window.chrome && window.chrome.webview", "window.RustNgoPage").replace("__PAGENONCE__", nonce).replace("__PAGECFG__", cfg)
+    let js = PAGE_JS.replace("window.chrome && window.chrome.webview", "window.RustNgoPage").replace("__PAGENONCE__", nonce).replace("__PAGECFG__", cfg);
+    rustngo::i18n::localize_script(&js)
 }
 
 /// Sous-titres des vidéos traduits, reliés à l'appli par l'objet `RustNgoTr`.
 fn subs_script(nonce: &str) -> String {
-    TR_JS.replace("window.chrome && window.chrome.webview", "window.RustNgoTr").replace("__TRNONCE__", nonce).replace("__TRCFG__", r#"{"subs":true}"#)
+    let cfg = serde_json::json!({"subs": true, "tl": rustngo::i18n::current().google()});
+    let js = TR_JS.replace("window.chrome && window.chrome.webview", "window.RustNgoTr").replace("__TRNONCE__", nonce).replace("__TRCFG__", &cfg.to_string());
+    rustngo::i18n::localize_script(&js)
 }
 
 #[no_mangle]
@@ -497,6 +501,38 @@ pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSubsScript<'l>(mut env
 #[no_mangle]
 pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nPageTrScript<'l>(mut env: JNIEnv<'l>, _: JClass<'l>) -> jstring {
     out(&mut env, PAGE_TR_JS)
+}
+
+// ------------------------------------------------------------------ langue de l'interface
+
+/// Choisit la langue (réglage « auto », « fr », « en » ou « zh » ; langue du téléphone) et renvoie son code.
+fn set_lang(setting: &str, system: &str) -> String {
+    let l = rustngo::i18n::resolve(setting, system);
+    rustngo::i18n::set(l);
+    l.code().to_string()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nSetLang<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, setting: JString<'l>, system: JString<'l>) -> jstring {
+    let (a, b) = (get(&mut env, &setting), get(&mut env, &system));
+    let s = set_lang(&a, &b);
+    out(&mut env, &s)
+}
+
+/// Dictionnaire de la langue choisie (texte français → traduction), « {} » vide en français.
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nI18nDict<'l>(mut env: JNIEnv<'l>, _: JClass<'l>) -> jstring {
+    let l = rustngo::i18n::current();
+    let s = if l == rustngo::i18n::Lang::Fr { "{}" } else { rustngo::i18n::dict_json(l) };
+    out(&mut env, s)
+}
+
+/// Page de l'interface (Nouvel onglet, Vols) avec le moteur de traduction.
+#[no_mangle]
+pub extern "system" fn Java_com_ardiiigamer_rustngo_Core_nI18nPage<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, html: JString<'l>) -> jstring {
+    let h = get(&mut env, &html);
+    let s = rustngo::i18n::page(&h);
+    out(&mut env, &s)
 }
 
 // ------------------------------------------------------------------ synchronisation avec le PC (réseau local)
@@ -618,6 +654,17 @@ mod tests {
         assert!(a.contains(r#""id":""#));
         assert!(later_html(&a, "10/12/2026").contains("<h1>Titre</h1>"));
         assert_eq!(later_clean("{}", 7), "");
+    }
+
+    #[test]
+    fn langue_de_l_interface() {
+        assert_eq!(set_lang("auto", "zh-Hans-CN"), "zh");
+        let sub = subs_script("n");
+        assert!(sub.contains(r#""tl":"zh-CN""#) && !sub.contains("__I18N__"));
+        assert_eq!(set_lang("en", "fr-FR"), "en");
+        assert!(article_script("x", "read", "{}").contains("Read later"));
+        assert_eq!(set_lang("auto", "fr-FR"), "fr");
+        assert!(page_script("x", "{}").contains("__LANG__") == false);
     }
 
     #[test]

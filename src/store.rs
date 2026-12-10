@@ -66,6 +66,8 @@ pub struct Settings {
     pub downloads_clean_days: u32,
     pub private_downloads_delete: bool,
     pub use_recycle_bin: bool,
+    /// langue de l'interface : « auto » (celle du système), « fr », « en », « zh »
+    pub language: String,
     /// synchronisation avec le téléphone par le réseau local
     pub sync_enabled: bool,
     // Claude
@@ -326,6 +328,7 @@ impl Default for Settings {
             downloads_clean_days: 0,
             private_downloads_delete: true,
             use_recycle_bin: true,
+            language: "auto".into(),
             sync_enabled: false,
             claude_enabled: false,
             claude_allow_actions: false,

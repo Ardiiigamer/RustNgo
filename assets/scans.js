@@ -4,6 +4,11 @@
   if (window.__rngScans) { window.__rngScans.refresh(); return; }
   const NONCE = '__NONCE__';
   const FONTS = "__FONTS__";
+  // textes dans la langue de l'interface (dictionnaire joint par RustNgo)
+  const __D = typeof __I18N__ === 'object' ? __I18N__ : {};
+  const _t = (s, ...a) => { let i = 0; return (__D[s] || s).replace(/\{(\d?)\}/g, (m, n) => { const v = n === '' ? a[i++] : a[+n]; return v == null ? '' : v; }); };
+  const LANG = '__LANG__';
+  const FRENCH = LANG === 'fr' || LANG.charAt(0) === '_';
   const W = window.chrome && window.chrome.webview;
   if (!W) return;
 
@@ -83,20 +88,20 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
 .logo:focus-visible{outline:2px solid #4553eb}
 @media (prefers-color-scheme: dark){.bar{background:#1f2029;color:#e8eaff;border-color:#343646}.st,label,.small{color:#a3a8cc}button,select{background:#262840;color:#e8eaff}button:hover{background:#30335a}.msg{color:#ffb057}}
 </style>
-<div class="bar" role="region" aria-label="Traduction des scans">
-  <div class="top"><span class="logo" id="logo" role="button" tabindex="0" title="Réduire ou agrandir" aria-expanded="true">文A</span><span class="st" id="st">Préparation…</span><button class="x" id="close" title="Arrêter la traduction" aria-label="Arrêter la traduction">×</button></div>
+<div class="bar" role="region" aria-label="${_t("Traduction des scans")}">
+  <div class="top"><span class="logo" id="logo" role="button" tabindex="0" title="${_t("Réduire ou agrandir")}" aria-expanded="true">文A</span><span class="st" id="st">${_t("Préparation…")}</span><button class="x" id="close" title="${_t("Arrêter la traduction")}" aria-label="${_t("Arrêter la traduction")}">×</button></div>
   <div class="row">
-    <button id="orig" aria-pressed="false">Voir l'original</button>
-    <select id="lang" aria-label="Langue des scans">
-      <option value="">Langue : auto</option><option value="ko">Coréen (manhwa)</option><option value="ja">Japonais (manga)</option><option value="zh">Chinois (manhua)</option><option value="en">Anglais</option>
+    <button id="orig" aria-pressed="false">${_t("Voir l'original")}</button>
+    <select id="lang" aria-label="${_t("Langue des scans")}">
+      <option value="">${_t("Langue : auto")}</option><option value="ko">${_t("Coréen (manhwa)")}</option><option value="ja">${_t("Japonais (manga)")}</option><option value="zh">${_t("Chinois (manhua)")}</option><option value="en">${_t("Anglais")}</option>
     </select>
   </div>
-  <div class="row"><button id="zone" title="Pour une bulle que RustNgo n'a pas traduite : entoure-la avec la souris">Entourer une bulle oubliée</button></div>
-  <div class="row"><button id="page" aria-pressed="false" title="Traduit aussi les textes de la page (menus, résumés, commentaires)">Traduire le texte de la page</button></div>
-  <label title="Pistes, fichiers et sous-titres affichés par les lecteurs vidéo"><input type="checkbox" id="subs" checked> Sous-titres des vidéos en français</label>
-  <label><input type="checkbox" id="vous"> Vouvoiement dans cette série</label>
-  <label title="Les pages traduites sont gardées sur ce PC (AppData\\Local\\RustNgo) pour améliorer la traduction"><input type="checkbox" id="etude" checked> Garder les pages pour améliorer</label>
-  <div class="small">Clique sur une bulle pour corriger : RustNgo s'en souviendra pour la suite de la série.</div>
+  <div class="row"><button id="zone" title="${_t("Pour une bulle que RustNgo n'a pas traduite : entoure-la avec la souris")}">${_t("Entourer une bulle oubliée")}</button></div>
+  <div class="row"><button id="page" aria-pressed="false" title="${_t("Traduit aussi les textes de la page (menus, résumés, commentaires)")}">${_t("Traduire le texte de la page")}</button></div>
+  <label title="${_t("Pistes, fichiers et sous-titres affichés par les lecteurs vidéo")}"><input type="checkbox" id="subs" checked> ${_t("Sous-titres des vidéos en français")}</label>
+  ${FRENCH ? '<label><input type="checkbox" id="vous"> Vouvoiement dans cette série</label>' : '<input type="checkbox" id="vous" hidden>'}
+  <label title="${_t("Les pages traduites sont gardées sur ce PC (AppData\\Local\\RustNgo) pour améliorer la traduction")}"><input type="checkbox" id="etude" checked> ${_t("Garder les pages pour améliorer")}</label>
+  <div class="small">${_t("Clique sur une bulle pour corriger : RustNgo s'en souviendra pour la suite de la série.")}</div>
   <div class="msg" id="msg" hidden></div>
 </div>`;
   const $ = (id) => root.getElementById(id);
@@ -124,11 +129,11 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
   const setStatus = () => {
     const total = [...imgs.values()].length;
     let t;
-    if (missing) t = 'Lecture du texte à installer';
-    else if (inflight || queue.length) t = `Traduction… ${done}/${total} image${total > 1 ? 's' : ''}`;
-    else if (!total) t = 'Aucune page de scan trouvée ici';
-    else t = `${done}/${total} image${total > 1 ? 's' : ''} traduite${done > 1 ? 's' : ''}`;
-    if (failed && !inflight && !queue.length && !missing) t += ` · ${failed} en échec`;
+    if (missing) t = _t('Lecture du texte à installer');
+    else if (inflight || queue.length) t = _t('Traduction… {}/{} image{}', done, total, total > 1 ? 's' : '');
+    else if (!total) t = _t('Aucune page de scan trouvée ici');
+    else t = _t('{}/{} image{} traduite{}', done, total, total > 1 ? 's' : '', done > 1 ? 's' : '');
+    if (failed && !inflight && !queue.length && !missing) t += _t(' · {} en échec', failed);
     $('st').textContent = t;
   };
 
@@ -298,7 +303,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       st.errAt = Date.now();
       failed++;
       lastError = r.error || 'erreur';
-      layer.title = 'Traduction impossible : ' + lastError;
+      layer.title = _t('Traduction impossible : {}', lastError);
       setStatus();
       return;
     }
@@ -310,7 +315,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     // Google n'a pas répondu pour certaines bulles : nouvel essai un peu plus tard
     if (r.pending > 0 && (st.retries || 0) < 6) {
       st.retries = (st.retries || 0) + 1;
-      say('Google ne répond pas pour l\'instant : ' + r.pending + ' bulle(s) seront traduites dans un moment.');
+      say(_t('Google ne répond pas pour l’instant : {} bulle(s) seront traduites dans un moment.', r.pending));
       setTimeout(() => {
         if (imgs.get(img) !== st || st.state !== 'done') return;
         st.state = 'queued';
@@ -363,7 +368,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
         if (!nodes.length) continue;
         const r = await send('texts', { texts: nodes.map((n) => n.nodeValue.replace(/\s+/g, ' ').trim()) });
         if (!r || !r.ok || !r.out) {
-          say('Traduction de la page indisponible pour l\'instant.');
+          say(_t('Traduction de la page indisponible pour l’instant.'));
           nodes.forEach((n) => PT.queue.add(n));
           break;
         }
@@ -383,7 +388,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     if (PT.on) return;
     PT.on = true;
     $('page').setAttribute('aria-pressed', 'true');
-    $('page').textContent = 'Texte de la page : original';
+    $('page').textContent = _t('Texte de la page : original');
     PT.io = new IntersectionObserver((es) => {
       for (const e of es) {
         if (!e.isIntersecting) continue;
@@ -415,7 +420,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     PT.orig.clear();
     PT.queue.clear();
     $('page').setAttribute('aria-pressed', 'false');
-    $('page').textContent = 'Traduire le texte de la page';
+    $('page').textContent = _t('Traduire le texte de la page');
   }
   $('page').onclick = () => (PT.on ? stopPage() : startPage());
   // page dans une autre langue que le français : son texte est traduit d'office
@@ -441,7 +446,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     picking.ov.remove();
     document.removeEventListener('keydown', picking.esc, true);
     picking = null;
-    $('zone').textContent = 'Entourer une bulle oubliée';
+    $('zone').textContent = _t('Entourer une bulle oubliée');
   };
   const imageAt = (x, y) => {
     for (const el of document.elementsFromPoint(x, y)) {
@@ -465,7 +470,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     const spin = document.createElement('div');
     spin.className = 'rngs-busy';
     layer.appendChild(spin);
-    say('Lecture de la bulle entourée…');
+    say(_t('Lecture de la bulle entourée…'));
     const src = st.src;
     let res;
     if (src.startsWith('blob:') || src.startsWith('data:')) {
@@ -481,7 +486,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     spin.remove();
     if (imgs.get(img) !== st) return;
     if (!res.ok || !res.blocks || !res.blocks.length) {
-      say('Aucun texte lu dans cette zone. Entoure la bulle d\'un peu plus large.');
+      say(_t('Aucun texte lu dans cette zone. Entoure la bulle d’un peu plus large.'));
       return;
     }
     if (!st.data) { st.data = { w: res.w, h: res.h, lang: res.lang, blocks: [] }; st.state = 'done'; }
@@ -526,7 +531,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     document.addEventListener('keydown', esc, true);
     (document.body || document.documentElement).appendChild(ov);
     picking = { ov, esc };
-    $('zone').textContent = 'Annuler';
+    $('zone').textContent = _t('Annuler');
   };
 
   function pump() {
@@ -652,7 +657,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       const span = document.createElement('span');
       span.textContent = b.fr;
       t.appendChild(span);
-      t.title = `Original : ${b.src}` + (b.raw && b.raw !== b.fr ? `\nPremier jet : ${b.raw}` : '') + `\n(${b.from === 'memoire' ? 'ta correction' : b.from === 'maison' ? 'adaptation maison' : 'Google'}) — clique pour corriger`;
+      t.title = _t('Original : {}', b.src) + (b.raw && b.raw !== b.fr ? '\n' + _t('Premier jet : {}', b.raw) : '') + '\n(' + (b.from === 'memoire' ? _t('ta correction') : b.from === 'maison' ? _t('adaptation maison') : 'Google') + ') — ' + _t('clique pour corriger');
       t.dataset.i = String(i);
       for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick', 'touchstart']) t.addEventListener(ev, (e) => e.stopPropagation());
       t.addEventListener('click', () => edit(img, st, i, t));
@@ -726,7 +731,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
   }
 
   /* ---------- lecture du texte à installer dans Windows ---------- */
-  const names = { ko: 'coréen', ja: 'japonais', zh: 'chinois', en: 'anglais' };
+  const names = { ko: _t('le coréen'), ja: _t('le japonais'), zh: _t('le chinois'), en: _t('l’anglais') };
   let HINT = '';
   function needInstall(miss, want) {
     const list = want ? [want] : miss.filter((l) => l !== 'en');
@@ -734,18 +739,18 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     setStatus();
     // Linux : Tesseract et ses langues s'installent avec le gestionnaire de paquets
     if (HINT) {
-      showMsg(`Pour lire le ${missing.map((l) => names[l] || l).join(', le ')}, installe Tesseract et la langue dans un terminal :<br><code style="user-select:all">${HINT.replace(/[<&]/g, '')}</code><br><button class="main" id="inst">C'est installé</button>`);
+      showMsg(`${_t('Pour lire {}, installe Tesseract et la langue dans un terminal :', missing.map((l) => names[l] || l).join(', '))}<br><code style="user-select:all">${HINT.replace(/[<&]/g, '')}</code><br><button class="main" id="inst">${_t("C'est installé")}</button>`);
       const b0 = $('inst');
-      if (b0) b0.onclick = () => { b0.disabled = true; showMsg('Vérification…'); poll(50); };
+      if (b0) b0.onclick = () => { b0.disabled = true; showMsg(_t('Vérification…')); poll(50); };
       return;
     }
-    showMsg(`Windows ne sait pas encore lire le ${missing.map((l) => names[l] || l).join(', le ')}. Il faut l'ajouter une fois (quelques Mo).<br><button class="main" id="inst">Installer la lecture</button>`);
+    showMsg(`${_t('Windows ne sait pas encore lire {}. Il faut l’ajouter une fois (quelques Mo).', missing.map((l) => names[l] || l).join(', '))}<br><button class="main" id="inst">${_t('Installer la lecture')}</button>`);
     const b = $('inst');
     if (b) b.onclick = async () => {
       b.disabled = true;
       const r = await send('install', { langs: missing });
-      if (!r.started) { showMsg('Installation annulée. Tu peux réessayer, puis accepter la demande de Windows.<br><button class="main" id="inst">Installer la lecture</button>'); needInstall(missing, want); return; }
-      showMsg('Installation en cours : accepte la demande de Windows, puis patiente une minute…');
+      if (!r.started) { showMsg(_t('Installation annulée. Tu peux réessayer, puis accepter la demande de Windows.') + '<br><button class="main" id="inst">' + _t('Installer la lecture') + '</button>'); needInstall(missing, want); return; }
+      showMsg(_t('Installation en cours : accepte la demande de Windows, puis patiente une minute…'));
       poll(0);
     };
   }
@@ -761,13 +766,13 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       return;
     }
     if (n < 60) setTimeout(() => poll(n + 1), 5000);
-    else showMsg('L\'installation prend du temps. Redémarre RustNgo quand Windows aura fini.');
+    else showMsg(_t('L’installation prend du temps. Redémarre RustNgo quand Windows aura fini.'));
   }
 
   /* ---------- contrôles ---------- */
   $('orig').onclick = () => {
     showOriginal = !showOriginal;
-    $('orig').textContent = showOriginal ? 'Voir la traduction' : "Voir l'original";
+    $('orig').textContent = showOriginal ? _t('Voir la traduction') : _t("Voir l'original");
     $('orig').setAttribute('aria-pressed', String(showOriginal));
     for (const st of imgs.values()) if (st.layer) st.layer.classList.toggle('rngs-hide', showOriginal);
   };

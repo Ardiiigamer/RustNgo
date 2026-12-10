@@ -549,6 +549,7 @@ fn key_action(sh: &Shared, k: &wv2::Keys) -> Option<String> {
 
 /// Sert l'interface (barre et panneaux) via le protocole interne `rustngo://` (http://rustngo.localhost).
 fn serve_ui(_id: wry::WebViewId, req: wry::http::Request<Vec<u8>>) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    // textes dans la langue choisie (traduits à l'affichage)
     let body: Option<&'static str> = match req.uri().path() {
         "/toolbar.html" => Some(TOOLBAR_HTML),
         "/panel.html" => Some(PANEL_HTML),
@@ -559,7 +560,7 @@ fn serve_ui(_id: wry::WebViewId, req: wry::http::Request<Vec<u8>>) -> wry::http:
         .header("Content-Type", "text/html; charset=utf-8")
         .header("Cache-Control", "no-store");
     match body {
-        Some(b) => builder.status(200).body(std::borrow::Cow::Borrowed(b.as_bytes())),
+        Some(b) => builder.status(200).body(std::borrow::Cow::Owned(rustngo::i18n::page(b).into_bytes())),
         None => builder.status(404).body(std::borrow::Cow::Borrowed(&b""[..])),
     }
     .unwrap_or_else(|_| wry::http::Response::new(std::borrow::Cow::Borrowed(&b""[..])))
@@ -570,12 +571,12 @@ fn ui_origin_ok(uri: &wry::http::Uri) -> bool {
     uri.host() == Some("rustngo.localhost") || uri.to_string().starts_with("rustngo://")
 }
 
-/// Journal d'erreurs (%LOCALAPPDATA%\RustNgo\debug.log), limité en taille.
 /// Date du jour (AAAA-MM-JJ, heure locale).
 fn today() -> String {
     sys::local_stamp().get(..10).unwrap_or_default().to_string()
 }
 
+/// Journal d'erreurs (%LOCALAPPDATA%\RustNgo\debug.log), limité en taille.
 pub fn debug_log(paths: &Paths, line: &str) {
     use std::io::Write;
     let path = paths.data.join("debug.log");
@@ -636,11 +637,12 @@ fn bridge(s: String) -> String {
 }
 
 fn tr_script(nonce: &str, subs: bool) -> String {
-    bridge(TR_JS.replace("__TRNONCE__", nonce).replace("__TRCFG__", &json!({"subs": subs}).to_string()))
+    let cfg = json!({"subs": subs, "tl": rustngo::i18n::current().google()});
+    bridge(rustngo::i18n::localize_script(&TR_JS.replace("__TRNONCE__", nonce).replace("__TRCFG__", &cfg.to_string())))
 }
 
 fn scans_script(nonce: &str) -> String {
-    bridge(SCANS_JS.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into())))
+    bridge(rustngo::i18n::localize_script(&SCANS_JS.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into()))))
 }
 
 fn vols_html(nonce: &str) -> String {
@@ -867,6 +869,9 @@ pub fn main() {
         }));
     }
     let settings: Settings = load_json(&paths.settings());
+    // langue de l'interface (avant de construire la moindre page)
+    rustngo::i18n::set(rustngo::i18n::resolve(&settings.language, &sys::system_lang()));
+    rustngo::i18n::set_debug(std::env::var_os("RUSTNGO_I18N_DEBUG").is_some());
     let settings_translator = settings.translator.clone();
 
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
@@ -889,7 +894,7 @@ pub fn main() {
     {
         Ok(w) => w,
         Err(e) => {
-            sys::error_box("RustNgo", &format!("Impossible de créer la fenêtre : {e}"));
+            sys::error_box("RustNgo", &rustngo::i18n::trf("Impossible de créer la fenêtre : {}", &[&e]));
             return;
         }
     };
@@ -988,8 +993,9 @@ pub fn main() {
         Err(e) => {
             sys::error_box(
                 "RustNgo",
-                &format!(
-                    "Le moteur Microsoft Edge WebView2 n'a pas pu démarrer.\n\nInstalle « WebView2 Runtime » (gratuit) depuis :\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703\n\nDétail : {e}"
+                &rustngo::i18n::trf(
+                    "Le moteur Microsoft Edge WebView2 n'a pas pu démarrer.\n\nInstalle « WebView2 Runtime » (gratuit) depuis :\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703\n\nDétail : {}",
+                    &[&e],
                 ),
             );
             return;
@@ -1280,8 +1286,32 @@ impl App {
                 let d = rustngo::stats::day_string((a.ts / 86_400_000) as i64);
                 rustngo::later::render_html(&a, &format!("{}/{}/{}", &d[8..10], &d[5..7], &d[0..4]))
             }
-            None => "<!doctype html><meta charset=utf-8><title>Article introuvable</title><p style=\"font:16px system-ui;margin:40px\">Cet article n'est plus gardé sur ce PC.</p>".to_string(),
+            None => format!("<!doctype html><meta charset=utf-8><p style=\"font:16px system-ui;margin:40px\">{}</p>", rustngo::i18n::tr("Cet article n'est plus gardé sur ce PC.")),
         }
+    }
+
+/// Nouvelle langue : les pages de l'interface sont rechargées avec leurs textes traduits.
+    fn apply_language(&mut self) {
+        rustngo::i18n::set(rustngo::i18n::resolve(&self.settings.language, &sys::system_lang()));
+        let _ = self.toolbar.reload();
+        if let Some(p) = &self.panel {
+            let _ = p.reload();
+        }
+        if let Some(s) = &self.suggest {
+            let _ = s.reload();
+        }
+        if let Some(s) = &self.sidebar {
+            let _ = s.reload();
+        }
+        self.refresh_newtabs();
+        // images de scans déjà traduites : dans l'ancienne langue
+        if let Ok(mut c) = self.scans_images.lock() {
+            *c = Default::default();
+        }
+        self.scans_js = Rc::new(scans_script(&self.scans_nonce));
+        #[cfg(windows)]
+        let _ = sys::set_jump_list();
+        self.ui_dirty = true;
     }
 
     fn save_stats(&self) {
@@ -1614,7 +1644,7 @@ impl App {
                         self.session_dirty = true;
                     }
                     if i == self.active {
-                        self.window.set_title(&format!("{} — RustNgo", if title.is_empty() { "Nouvel onglet" } else { &title }));
+                        self.window.set_title(&format!("{} — RustNgo", if title.is_empty() { rustngo::i18n::tr("Nouvel onglet") } else { title.clone() }));
                     }
                     self.ui_dirty = true;
                 }
@@ -1631,11 +1661,11 @@ impl App {
                                 }
                             } else if real == VOLS {
                                 if let Some(wv) = &self.tabs[i].wv {
-                                    let _ = wv.load_html(&vols_html(&self.vols_nonce));
+                                    let _ = wv.load_html(&rustngo::i18n::page(&vols_html(&self.vols_nonce)));
                                 }
                             } else if real == NOUVEAUTES {
                                 if let Some(wv) = &self.tabs[i].wv {
-                                    let _ = wv.load_html(&NOUVEAUTES_HTML.replace("__VERSION__", env!("CARGO_PKG_VERSION")));
+                                    let _ = wv.load_html(&rustngo::i18n::page(&NOUVEAUTES_HTML.replace("__VERSION__", env!("CARGO_PKG_VERSION"))));
                                 }
                             } else if let Some(lid) = real.strip_prefix(LATER) {
                                 let html = self.later_html(lid);
@@ -2256,7 +2286,7 @@ impl App {
     }
 
     fn page_script(&self) -> String {
-        bridge(PAGE_JS.replace("__PAGENONCE__", &self.page_nonce).replace("__PAGECFG__", &self.page_cfg().to_string()))
+        bridge(rustngo::i18n::localize_script(&PAGE_JS.replace("__PAGENONCE__", &self.page_nonce).replace("__PAGECFG__", &self.page_cfg().to_string())))
     }
 
     /// Réglages changés : les pages déjà ouvertes les prennent tout de suite.
@@ -2535,7 +2565,7 @@ impl App {
     /// Script du mode lecture des articles (Readability compris), avec ses réglages.
     fn article_script(&self, mode: &str) -> String {
         let cfg = json!({"n": self.page_nonce, "prefs": self.settings.reader_prefs, "mode": mode, "native": self.tts_native});
-        bridge(ARTICLE_JS.replace("// __READABILITY__", READABILITY_JS).replace("__ARTCFG__", &cfg.to_string()))
+        bridge(rustngo::i18n::localize_script(&ARTICLE_JS.replace("// __READABILITY__", READABILITY_JS).replace("__ARTCFG__", &cfg.to_string())))
     }
 
     /// Mode lecture d'un article (texte seul, mis en page pour la lecture) ; `speak` : le lire à voix haute.
@@ -2873,7 +2903,7 @@ impl App {
     fn backup_import(&mut self) {
         #[cfg(windows)]
         use tao::platform::windows::WindowExtWindows;
-        let Some(path) = sys::pick_file(self.window.hwnd(), "Restaurer une sauvegarde RustNgo", &[("Sauvegarde RustNgo", "*.json")]) else { return };
+        let Some(path) = sys::pick_file(self.window.hwnd(), &rustngo::i18n::tr("Restaurer une sauvegarde RustNgo"), &[(&rustngo::i18n::tr("Sauvegarde RustNgo"), "*.json")]) else { return };
         let text = match std::fs::metadata(&path).map(|m| m.len()) {
             Ok(n) if n < 300 << 20 => std::fs::read_to_string(&path).unwrap_or_default(),
             _ => String::new(),
@@ -2966,7 +2996,7 @@ impl App {
     fn pick_newtab_image(&mut self) {
         #[cfg(windows)]
         use tao::platform::windows::WindowExtWindows;
-        let Some(path) = sys::pick_file(self.window.hwnd(), "Image de fond de la page Nouvel onglet", &[("Images", "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif")]) else { return };
+        let Some(path) = sys::pick_file(self.window.hwnd(), &rustngo::i18n::tr("Image de fond de la page Nouvel onglet"), &[("Images", "*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif")]) else { return };
         let Ok(bytes) = std::fs::read(&path) else { return };
         match sys::reencode_jpeg(&bytes, 1920, 1200) {
             Some(jpg) if jpg.len() < 1_800_000 => {
@@ -3002,7 +3032,7 @@ impl App {
         }
         let (w, h) = (480.0, 270.0);
         let mut b = WindowBuilder::new()
-            .with_title(&format!("{} — vidéo flottante", if self.tabs[i].title.is_empty() { "RustNgo" } else { &self.tabs[i].title }))
+            .with_title(&rustngo::i18n::trf("{} — vidéo flottante", &[&if self.tabs[i].title.is_empty() { "RustNgo".to_string() } else { self.tabs[i].title.clone() }]))
             .with_inner_size(LogicalSize::new(w, h))
             .with_min_inner_size(LogicalSize::new(240.0, 135.0))
             .with_always_on_top(true)
@@ -3591,7 +3621,7 @@ impl App {
             let _ = wv.set_visible(true);
             let _ = wv.focus();
         }
-        let title = if t.title.is_empty() { "Nouvel onglet".to_string() } else { t.title.clone() };
+        let title = if t.title.is_empty() { rustngo::i18n::tr("Nouvel onglet") } else { t.title.clone() };
         self.window.set_title(&format!("{title} — RustNgo"));
         self.ui_dirty = true;
         if self.panel_kind == "shield" {
@@ -3879,14 +3909,14 @@ impl App {
             M::new(4, if pinned { "Détacher" } else { "Épingler" }),
             M::new(5, if muted { "Réactiver le son du site" } else { "Couper le son du site" }),
             M::Sep,
-            M::Sub { label: "Ajouter au groupe".into(), items: grp },
+            M::Sub { label: rustngo::i18n::tr("Ajouter au groupe"), items: grp },
         ];
         if group.is_some() {
             items.push(M::new(11, "Retirer du groupe"));
         }
         items.extend([
             M::Sep,
-            M::Sub { label: "Capturer".into(), items: vec![M::new(30, "Toute la page"), M::new(31, "La partie visible"), M::new(32, "Une zone à choisir…")] },
+            M::Sub { label: rustngo::i18n::tr("Capturer"), items: vec![M::new(30, "Toute la page"), M::new(31, "La partie visible"), M::new(32, "Une zone à choisir…")] },
             M::when(40, if self.pip_tab() == Some(id) { "Remettre la vidéo dans l'onglet" } else { "Vidéo flottante\tAlt+P" }, web),
             M::when(6, "Copier l'adresse", web),
             M::when(7, if starred { "Retirer des favoris" } else { "Ajouter aux favoris" }, web),
@@ -3978,7 +4008,7 @@ impl App {
         let items = vec![
             M::new(1, "Nouvel onglet dans ce groupe"),
             M::new(2, "Renommer le groupe…"),
-            M::Sub { label: "Couleur".into(), items: colors },
+            M::Sub { label: rustngo::i18n::tr("Couleur"), items: colors },
             M::new(3, if gr.collapsed { "Déplier le groupe" } else { "Replier le groupe" }),
             M::Sep,
             M::new(4, "Dégrouper"),
@@ -4475,10 +4505,11 @@ impl App {
             "brave" => ("https://search.brave.com/search", "Brave Search"),
             _ => ("https://www.google.com/search", "Google"),
         };
-        NEWTAB_HTML
+        let html = NEWTAB_HTML
             .replace("__ACTION__", engine.0)
             .replace("__ENGINE__", engine.1)
-            .replace("__DATA__", &json!({"top": top, "favs": favs, "read": read, "bg": self.newtab_background(), "accent": self.settings.accent}).to_string().replace("</", "<\\/"))
+            .replace("__DATA__", &json!({"top": top, "favs": favs, "read": read, "bg": self.newtab_background(), "accent": self.settings.accent}).to_string().replace("</", "<\\/"));
+        rustngo::i18n::page(&html)
     }
 
     fn push_ui(&mut self) {
@@ -4556,6 +4587,7 @@ impl App {
                 self.push_accent();
             }
             "jsError" => debug_log(&self.paths, &format!("barre : {}", m["m"])),
+            "i18nMissing" => debug_log(&self.paths, &format!("à traduire (barre) : {}", m["list"])),
             "activate" => {
                 if let Some(i) = self.idx_of(id) {
                     self.show_tab(i);
@@ -5076,6 +5108,7 @@ impl App {
                 self.push_accent();
             }
             "jsError" => debug_log(&self.paths, &format!("panneau : {}", m["m"])),
+            "i18nMissing" => debug_log(&self.paths, &format!("à traduire (panneau) : {}", m["list"])),
             "close" => self.close_panel(),
             "open" => {
                 let url = m["url"].as_str().unwrap_or("").to_string();
@@ -5402,6 +5435,7 @@ impl App {
         }
         let claude_changed = old.claude_enabled != s.claude_enabled;
         let phone_changed = old.sync_enabled != s.sync_enabled;
+        let lang_changed = old.language != s.language;
         let _ = save_json(&self.paths.settings(), &self.settings);
         if rebuild_filters {
             self.start_filters(false);
@@ -5425,6 +5459,9 @@ impl App {
                 let before = now_ms().saturating_sub(self.settings.history_days as u64 * 86_400_000);
                 self.with_index(move |ix| ix.prune_before(before));
             }
+        }
+        if lang_changed {
+            self.apply_language();
         }
         if phone_changed {
             self.phone_apply();

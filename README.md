@@ -1,165 +1,157 @@
 <p align="center">
-  <img src="docs/icon-256.png" width="128" height="128" alt="Icône de RustNgo : deux chevrons blancs sur un carré arrondi bleu-violet">
+  <img src="docs/icon-256.png" width="128" height="128" alt="RustNgo icon: two white chevrons on a rounded blue-violet square">
 </p>
 
 <h1 align="center">RustNgo</h1>
 
-**Le navigateur léger qui fait le ménage.** RustNgo est un navigateur gratuit et open source pour Windows, écrit en Rust. Il bloque les pubs et les pisteurs, traduit les scans (manhwa, manga, manhua) et les sous-titres en français, passe un onglet en navigation privée d'un raccourci, nettoie le PC et prévient quand un site montre des signes de faille.
+**The lightweight browser that cleans up the web.** RustNgo is a free, open-source browser for Windows, Linux and Android, written in Rust. It blocks ads and trackers, translates comic scans (manhwa, manga, manhua), web pages and video subtitles, switches a tab to private browsing with one shortcut, syncs your phone and PC over your home Wi-Fi without any server, and warns you when a site shows signs of a security flaw.
 
-Site : <https://ardiiigamer.github.io/RustNgo/> · Téléchargement : [Windows](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip) · [Linux](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-x86_64.tar.gz) · [Android](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk)
+Download: [Windows](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip) · [Linux (.deb)](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-amd64.deb) · [Linux (.tar.gz)](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-x86_64.tar.gz) · [Android](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk) · Website: <https://ardiiigamer.github.io/RustNgo/>
 
-*English: RustNgo is a lightweight, open-source Windows browser written in Rust on top of Microsoft Edge WebView2, with a built-in ad and tracker blocker, French translation of comic scans and video subtitles (online or with an offline on-device translator), same-tab private browsing, a PC cleaner and passive website security warnings. The interface is in French.*
+*[Version française](README.fr.md) · [中文简介](#中文简介)*
 
-## Fonctions
+The interface is available in **English, French and Chinese (Simplified)**. RustNgo follows the system language; you can change it in Settings > Language.
 
-- **Bloqueur de pubs et de pisteurs** : moteur [adblock-rust](https://github.com/brave/adblock-rust) avec les listes EasyList, EasyPrivacy, Liste FR et uBlock, plus un filtre réseau local qui coupe les régies avant la connexion. Désactivable site par site.
-- **Fenêtres surgissantes bloquées**, y compris dans les lecteurs vidéo intégrés.
-- **Navigation privée dans le même onglet** (`Ctrl+Maj+N`).
-- **Téléchargements** : suppression automatique des fichiers récupérés en privé, nettoyage des anciens vers la corbeille.
-- **Nettoyage et optimisation du PC** : fichiers temporaires, caches, programmes au démarrage, mode d'alimentation, point de restauration.
-- **Sécurité des sites (analyse passive)** : alerte en cas d'erreur de base de données affichée, de mot de passe demandé sans chiffrement, de bibliothèques avec failles connues (CVE) ou de logiciel serveur en fin de vie. Aucun test n'est envoyé aux sites.
-- **Favoris et import** depuis Chrome, Edge, Brave ou Vivaldi.
-- **Vols pas chers** (bouton avion) : à partir de votre ville, RustNgo trouve tous les aéroports dans un rayon choisi, affiche les prix directement (données Aviasales via l'API Travelpayouts, avec votre propre clé, chiffrée pour votre compte Windows), un calendrier des prix et des alertes de baisse ; il prépare aussi les recherches sur Kayak, Skyscanner et Google Vols, avec les pièges à éviter avant de payer. Données des aéroports : [OurAirports](https://ourairports.com/data/) (domaine public).
-- **Traduction des scans** (bouton 文A) : les bulles des manhwa, manga, manhua et scans anglais sont lues sur l'image (OCR de Windows) et remplacées par leur traduction française, à la taille et au style de l'original. Noms et clans gardés tels quels, corrections retenues pour toute la série, images AVIF prises en charge.
-- **Sous-titres et textes de page en français** : fichiers `.vtt`, `.srt` et `.ass`, pistes des vidéos, sous-titres affichés par les lecteurs ; bouton « Traduire le texte de la page ».
-- **Traducteur hors ligne sur le PC** (`rustngo-traducteur.exe`) : modèles OPUS-MT compressés, moteur ONNX Runtime. Il prend le relais quand Google refuse, ou remplace Google entièrement (réglage « Service de traduction »). Les modèles se téléchargent une seule fois, version figée et vérifiée par empreinte SHA-256.
-- **Barre d'adresse** avec suggestions pendant la frappe (onglets ouverts, favoris, historique, commandes comme « réglages » ou « vols ») et recherche dans les onglets (`Ctrl+Maj+A`).
-- **Page Nouvel onglet** avec « Reprendre la lecture » (dernier chapitre de chaque série et où la lecture s'est arrêtée), favoris et sites les plus visités ; **plein écran** (`F11`).
-- **Page des nouveautés** et **mises à jour sans fermer à la main** : quand une nouvelle version est prête, RustNgo propose de redémarrer et rouvre les onglets.
-- **Navigateur par défaut** : un bouton dans les Réglages inscrit RustNgo auprès de Windows ; les liens cliqués dans les autres applications s'ouvrent dans un nouvel onglet.
-- **Statistiques du bloqueur** (jour par jour, domaines les plus bloqués) et **« Lire plus tard »** : le texte d'un article gardé sur l'appareil, lisible sans connexion.
-- **Synchronisation PC ↔ téléphone (désactivée par défaut)** : favoris, historique, lectures de scans et onglets ouverts, échangés directement par le Wi-Fi de la maison. Association avec un code à 6 chiffres comparé sur les deux écrans (échange de clés X25519), puis chaque échange est chiffré (ChaCha20-Poly1305). Aucun serveur, rien ne passe par Internet.
-- **Assistant Claude (optionnel, désactivé par défaut)** : accès local uniquement (canal nommé Windows + jeton aléatoire), confirmation à chaque action, onglets privés et sites sensibles exclus.
+## What's inside
 
-## Installer
+RustNgo is one Rust code base with a thin layer per platform:
 
-1. Téléchargez [`RustNgo-windows-x64.zip`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip).
-2. Extrayez le dossier (clic droit > « Extraire tout ») sur votre disque.
-3. Lancez `RustNgo.exe`. Le programme n'étant pas encore signé, Windows peut afficher « Windows a protégé votre ordinateur » : « Informations complémentaires » puis « Exécuter quand même ».
+| Platform | Web engine | Shell |
+|---|---|---|
+| Windows 10/11 | Microsoft Edge WebView2 (COM, via [webview2-com](https://github.com/wravery/webview2-rs)) | [wry](https://github.com/tauri-apps/wry) + [tao](https://github.com/tauri-apps/tao), Win32 |
+| Linux | WebKitGTK 4.1 (via [webkit2gtk-rs](https://github.com/tauri-apps/webkit2gtk-rs)) | wry + tao, GTK 3 |
+| Android 7+ | Android System WebView | Kotlin UI, Rust core through JNI |
 
-Configuration requise : Windows 10 ou 11 (64 bits) avec le [runtime WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), déjà présent sur la plupart des PC.
+The browser UI (toolbar, side panels, new-tab page) is HTML rendered in its own web views, talking to Rust over IPC. Everything that does not depend on the OS lives in a plain library crate (`src/lib.rs`) that is tested on any platform with `cargo test --lib`.
 
-Chaque version publiée est accompagnée de son empreinte SHA-256 (`.sha256`) pour vérifier le téléchargement.
+## Features
+
+- **Ad and tracker blocker**: [adblock-rust](https://github.com/brave/adblock-rust) (Brave's engine) with EasyList, EasyPrivacy, Liste FR and uBlock filters, plus a local network filter (a small HTTP/HTTPS proxy in Rust) that cuts ad servers before the connection opens. On Linux the same lists are also compiled into WebKit content-blocker rules. Can be turned off per site.
+- **Pop-up blocking**, including inside embedded video players, with per-player rules.
+- **Blocker statistics**: blocked items per day, most blocked domains, estimated data saved. Kept on the device; domains are never recorded in private browsing.
+- **Same-tab private browsing** (`Ctrl+Shift+N`).
+- **Comic scan translation** (文A button): speech bubbles in manhwa, manga, manhua and English scans are read from the image (Windows OCR, or Tesseract on Linux), translated, and redrawn in the bubble at the original size and style. Character names are kept, corrections are remembered per series, AVIF images are supported.
+- **Page and subtitle translation**: `.vtt`, `.srt` and `.ass` files, video tracks, subtitles drawn by players; "Translate page text" button.
+- **Offline translator** (`rustngo-traducteur.exe`, Windows): quantized OPUS-MT models on ONNX Runtime. It takes over when the online service refuses, or replaces it entirely. Models are downloaded once, pinned and checked by SHA-256.
+- **Reader mode** ([Readability](https://github.com/mozilla/readability)) with **read aloud** (system voices; espeak-ng on Linux, Android TTS on the phone) and **Read later**: the article text is kept on the device and opens offline in a script-free page.
+- **Phone ↔ PC sync** (off by default): bookmarks (three-way merge, deletions included), history, scan reading positions and open tabs, exchanged directly over the local network. Pairing uses an X25519 key exchange with a commitment and a 6-digit code compared on both screens; every exchange is then encrypted with ChaCha20-Poly1305. No server, nothing goes through the Internet.
+- **Passive site security check**: warnings for exposed database errors, passwords sent without encryption, libraries with known CVEs, end-of-life server software. No probe is ever sent to the site.
+- **Scan library**: follow a series, get notified of new chapters, resume where you stopped (chapter and scroll position).
+- **Cheap flights** (plane button): finds every airport within a radius of your city and shows prices directly (Aviasales data through the Travelpayouts API, with your own key, encrypted for your account), a price calendar and price-drop alerts.
+- **PC cleaning and tuning** (Windows): temporary files, caches, startup programs, power plan, restore point.
+- **Windows taskbar integration**: jump list (new tab, private tab, flights, library, read later), download progress on the taskbar button.
+- **Address bar** with suggestions while typing (open tabs, bookmarks, history, full-text search of visited pages, commands, search keywords like `yt cats`).
+- **Bookmarks and history import** from Chrome, Edge, Brave or Vivaldi.
+- **Updates** checked on GitHub and verified by SHA-256 before install; you can also go back to an older version.
+- **Claude assistant (optional, off by default)**: local MCP server only (named pipe or Unix socket plus a random token), confirmation for every action, private tabs and sensitive sites excluded.
+
+## Install
+
+### Windows
+
+1. Download [`RustNgo-windows-x64.zip`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip) and extract it.
+2. Run `RustNgo.exe`. The program is not signed yet, so Windows may show "Windows protected your PC": click "More info", then "Run anyway".
+
+Requires Windows 10 or 11 (64-bit) with the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), already installed on most PCs. Every release ships with SHA-256 checksums (`.sha256`).
 
 ### Linux
 
-Debian, Ubuntu, Mint : téléchargez [`RustNgo-linux-amd64.deb`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-amd64.deb) et ouvrez-le (ou `sudo apt install ./RustNgo-linux-amd64.deb`). Les dépendances s'installent avec.
+Debian, Ubuntu, Mint: download [`RustNgo-linux-amd64.deb`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-amd64.deb) and open it (or `sudo apt install ./RustNgo-linux-amd64.deb`).
 
-Autres distributions :
+Other distributions: install WebKitGTK 4.1 (`sudo dnf install webkit2gtk4.1`, `sudo pacman -S webkit2gtk-4.1`…), extract [`RustNgo-linux-x86_64.tar.gz`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-x86_64.tar.gz) and run `./installer.sh`.
 
-1. Installez WebKitGTK 4.1 si besoin : `sudo apt install libwebkit2gtk-4.1-0` (Ubuntu 22.04+, Debian 12+, Mint 21+), `sudo dnf install webkit2gtk4.1` (Fedora) ou `sudo pacman -S webkit2gtk-4.1` (Arch).
-2. Téléchargez [`RustNgo-linux-x86_64.tar.gz`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-x86_64.tar.gz) et extrayez-le.
-3. Lancez `./installer.sh` dans le dossier : RustNgo est copié dans `~/.local/share/RustNgo/app` et ajouté au menu des applications.
+Optional: `tesseract-ocr` (plus `tesseract-ocr-kor`, `-jpn`, `-chi-sim`) for scan translation, `espeak-ng` for read aloud, `fonts-noto-cjk` for the Chinese interface.
 
-La version Linux reprend le code de la version Windows (onglets, groupes, panneaux, historique, favoris, téléchargements, vols, traduction des pages, accès Claude) avec le moteur WebKitGTK. Le blocage passe par les règles de blocage de WebKit (mêmes listes que sous Windows), le filtre réseau local et le masquage des emplacements. La traduction des scans lit le texte des images avec Tesseract (`sudo apt install tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn`). Les outils propres à Windows n'y sont pas.
+### Android (preview)
 
-### Android (version de test)
+Download [`RustNgo-android.apk`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk) on the phone and allow installing from this source. Android 7 or later. The app then checks GitHub for new versions itself (SHA-256 checked, install confirmed by Android).
 
-Téléchargez [`RustNgo-android.apk`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk) sur le téléphone, ouvrez-le et autorisez l'installation depuis cette source quand Android le demande. Android 7 ou plus récent. Ensuite, l'appli vérifie elle-même les nouvelles versions sur GitHub (empreinte SHA-256 contrôlée, installation confirmée par Android).
+## Keyboard shortcuts
 
-La version Android reprend le même cœur que la version Windows (bloqueur, anti-pop-up, alerte de sécurité) avec une interface pensée pour le téléphone : barre d'adresse en bas avec suggestions, onglets, navigation privée dans le même onglet (Android System WebView récent requis), favoris, historique, téléchargements, vidéo en plein écran, prix des vols, navigateur par défaut, traduction des pages et des sous-titres, mode sombre des sites, reprise de lecture des scans, synchronisation avec le PC. Le nettoyage du PC et l'assistant Claude restent propres à Windows.
-
-## Raccourcis
-
-| Raccourci | Action |
+| Shortcut | Action |
 |---|---|
-| `Ctrl+T` / `Ctrl+W` | Nouvel onglet / fermer l'onglet |
-| `Ctrl+Maj+T` | Rouvrir l'onglet fermé |
-| `Ctrl+Maj+N` | Passer l'onglet en navigation privée (et revenir) |
-| `Ctrl+L` ou `F6` | Barre d'adresse (flèches pour choisir une suggestion, `Échap` pour fermer la liste) |
-| `Ctrl+Maj+A` | Chercher parmi les onglets ouverts |
-| `Ctrl+D` / `Ctrl+Maj+O` | Ajouter aux favoris / panneau des favoris |
-| `Ctrl+H` / `Ctrl+J` | Historique / téléchargements |
-| `F11` / `Échap` | Plein écran / en sortir |
-| `F12` | Outils de développement |
+| `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Ctrl+Shift+T` | Reopen closed tab |
+| `Ctrl+Shift+N` | Switch the tab to private browsing (and back) |
+| `Ctrl+L` or `F6` | Address bar |
+| `Ctrl+Shift+A` | Search open tabs |
+| `Ctrl+D` / `Ctrl+Shift+O` | Bookmark / bookmarks panel |
+| `Ctrl+H` / `Ctrl+J` | History / downloads |
+| `F9` / `Ctrl+Shift+U` / `Alt+L` | Reader mode / read aloud / read later |
+| `F11` | Full screen |
 
-## Données et vie privée
+All shortcuts can be changed in Settings.
 
-- Réglages, historique, favoris et téléchargements : `%APPDATA%\RustNgo`. Cache et listes de filtres : `%LOCALAPPDATA%\RustNgo`.
-- RustNgo n'envoie aucune statistique d'utilisation. Il télécharge les listes de filtres depuis leurs sites officiels et, à la première utilisation d'une langue, les modèles du traducteur depuis Hugging Face. Le moteur WebView2 suit les paramètres de diagnostic de Windows.
-- **Traduction** : avec le service Google (réglage par défaut), le texte à traduire (bulles, sous-titres, texte de la page) est envoyé à Google, sans cookies ni compte. Avec « Traducteur du PC uniquement », tout reste sur l'ordinateur.
-- **Navigation privée** : aucune traduction, page ou position de lecture n'est gardée sur le disque, et les sites visités n'apparaissent pas dans le journal.
-- Traductions en cache, pages gardées (option « Garder les pages pour améliorer », 300 Mo au plus) et traducteur : `%LOCALAPPDATA%\RustNgo`.
-- **Synchronisation avec le téléphone** : désactivée, RustNgo n'écoute pas sur le réseau. Activée, il écoute sur le port 47821 (TCP, échanges) et 47822 (UDP, pour que le téléphone le trouve), ne répond qu'aux adresses du réseau local, et n'accepte une association que dans les 5 minutes suivant un clic sur « Associer un téléphone », après comparaison du code. Sous Windows, autorisez RustNgo pour les « Réseaux privés » seulement.
-- Pour désinstaller : supprimez le dossier du programme et les deux dossiers ci-dessus.
+## Privacy
 
-## Compiler
+- No usage statistics are ever sent. RustNgo downloads filter lists from their official sources and, the first time a language is used, the offline translator models from Hugging Face.
+- **Translation**: with the online service (default), the text to translate is sent to Google Translate, without cookies or account. With "PC translator only", everything stays on the computer.
+- **Private browsing**: no translation, page, reading position or blocked domain is written to disk.
+- **Phone sync**: when off, RustNgo does not listen on the network. When on, it listens on TCP 47821 and UDP 47822, answers local-network addresses only, and accepts a new pairing only for 5 minutes after you click "Pair a phone".
+- Data folders: `%APPDATA%\RustNgo` and `%LOCALAPPDATA%\RustNgo` on Windows, `~/.config/RustNgo` and `~/.local/share/RustNgo` on Linux.
 
-RustNgo se compile depuis Linux (ou WSL) vers Windows avec mingw-w64 :
+## Build
+
+Windows (cross-compiled from Linux or WSL with mingw-w64):
 
 ```sh
-sudo apt install mingw-w64            # Debian / Ubuntu
+sudo apt install mingw-w64
 rustup target add x86_64-pc-windows-gnu
 cargo build --release --target x86_64-pc-windows-gnu
-cargo test --lib                       # tests (multiplateformes)
+cargo test --lib                       # platform-independent tests
 ```
 
-Les fichiers produits sont dans `target/x86_64-pc-windows-gnu/release/`.
+Copy `WebView2Loader.dll` (from `target/.../build/webview2-com-sys-*/out/x64/`) next to `RustNgo.exe`.
 
-Pour Linux (bibliothèques de développement WebKitGTK 4.1) :
+Linux:
 
 ```sh
-sudo apt install libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev   # Debian / Ubuntu
-cargo build --release                                                  # target/release/RustNgo
+sudo apt install libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev
+cargo build --release                  # target/release/RustNgo
 ```
 
-Le traducteur hors ligne est un programme à part :
-
-```sh
-cd traducteur
-cargo build --release --target x86_64-pc-windows-gnu   # rustngo-traducteur.exe
-```
-
-Il charge `onnxruntime.dll` (ONNX Runtime 1.32, processeur), à placer à côté de `RustNgo.exe` : on la trouve dans le paquet `onnxruntime` de PyPI (`onnxruntime/capi/onnxruntime.dll` du fichier `win_amd64`). Le workflow de publication la récupère tout seul.
-
-Pour Android (SDK Android avec le NDK, `cargo install cargo-ndk`, cibles `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`) :
+Android (Android SDK with the NDK, `cargo install cargo-ndk`, targets `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`):
 
 ```sh
 cd android
-./gradlew assembleRelease      # compile aussi le cœur Rust (android/rust) avec cargo-ndk
+./gradlew assembleRelease              # also builds the Rust core (android/rust) with cargo-ndk
 ```
 
-L'APK est dans `android/app/build/outputs/apk/release/`. Sans clé de publication (`android/keystore.properties`, jamais versionnée), il est signé avec la clé de débogage. Copiez `WebView2Loader.dll` (dans `target/.../build/webview2-com-sys-*/out/x64/`) à côté de `RustNgo.exe`.
+The offline translator is a separate program in `traducteur/` (it loads `onnxruntime.dll`, ONNX Runtime 1.32 CPU, placed next to `RustNgo.exe`). The [`release.yml`](.github/workflows/release.yml) workflow builds, tests and packages everything when a `vX.Y.Z` release is created.
 
-Publier une version : sur la page « Releases », créez une version avec une étiquette `vX.Y.Z`. Le workflow [`release.yml`](.github/workflows/release.yml) compile, teste et y joint le `.zip`.
+### Code map
 
-### Organisation du code
-
-| Dossier | Contenu |
+| Path | Contents |
 |---|---|
-| `src/filters.rs`, `assets/` | Moteur de blocage, règles intégrées, scripts anti-pop-up et anti-pub |
-| `src/security.rs`, `assets/security.js` | Analyse passive de la sécurité des sites |
-| `src/store.rs`, `src/import.rs` | Réglages, historique, favoris, import Chrome / Edge |
-| `src/sync.rs`, `src/app/phone.rs` | Synchronisation PC ↔ téléphone : association, chiffrement, fusion des favoris |
-| `src/cleaner.rs` | Nettoyage du PC |
-| `src/mcp.rs`, `src/bin/rustngo-mcp.rs` | Serveur MCP local pour l'assistant Claude |
-| `src/scans.rs`, `src/app/ocr.rs`, `assets/scans.js` | Traduction des scans : nettoyage de l'OCR, mise en page dans les bulles, noms, mémoire par série |
-| `src/translate.rs`, `assets/translate.js` | Sous-titres (VTT, SRT, ASS) et textes de page |
-| `traducteur/`, `src/app/local.rs` | Traducteur hors ligne (OPUS-MT + ONNX Runtime) et son pilotage |
-| `src/flights.rs`, `ui/vols.html` | Vols pas chers et prix Aviasales |
-| `src/players.rs` | Règles par lecteur vidéo intégré |
-| `assets/perf.js` | Vidéos légères (formats décodés par la carte graphique), préchargement des liens |
-| `examples/` | Outils d'étude et de mesure (rejouer des pages de scans, banc d'essai) |
-| `src/app/` | Fenêtre, onglets, filtre réseau local ; `wv2.rs`/`sys.rs` (Windows, WebView2) et `wk.rs`/`sys_linux.rs` (Linux, WebKitGTK) |
-| `packaging/linux/` | Installation sous Linux (`installer.sh`, lisez-moi) |
-| `ui/` | Barre d'outils, suggestions, panneaux, pages Nouvel onglet et Nouveautés (HTML) |
-| `android/` | Appli Android : Kotlin (`app/`) et pont JNI vers le cœur Rust (`rust/`) |
-| `docs/` | Site web (GitHub Pages) |
+| `src/filters.rs`, `assets/` | Blocking engine, built-in rules, anti-pop-up and anti-ad scripts |
+| `src/security.rs`, `assets/security.js` | Passive site security analysis |
+| `src/store.rs`, `src/import.rs` | Settings, history, bookmarks, Chrome / Edge import |
+| `src/sync.rs`, `src/app/phone.rs` | Phone ↔ PC sync: pairing, encryption, bookmark merge |
+| `src/stats.rs`, `src/later.rs` | Blocker statistics, read later |
+| `src/i18n.rs`, `i18n/` | Interface languages (English, French, Chinese) |
+| `src/scans.rs`, `src/app/ocr.rs`, `assets/scans.js` | Scan translation: OCR cleanup, bubble layout, names, per-series memory |
+| `src/translate.rs`, `assets/translate.js` | Subtitles (VTT, SRT, ASS) and page text |
+| `traducteur/`, `src/app/local.rs` | Offline translator (OPUS-MT + ONNX Runtime) |
+| `src/flights.rs`, `ui/vols.html` | Cheap flights and Aviasales prices |
+| `src/cleaner.rs` | PC cleaning |
+| `src/mcp.rs`, `src/bin/rustngo-mcp.rs` | Local MCP server for the Claude assistant |
+| `src/app/` | Window, tabs, local network filter; `wv2.rs`/`sys.rs` (Windows, WebView2) and `wk.rs`/`sys_linux.rs` (Linux, WebKitGTK) |
+| `ui/` | Toolbar, suggestions, panels, new-tab and release-notes pages (HTML) |
+| `android/` | Android app: Kotlin (`app/`) and JNI bridge to the Rust core (`rust/`) |
+| `packaging/linux/` | Linux packaging (`.deb`, `installer.sh`) |
 
-## Feuille de route
+## Contributing
 
-- Bibliothèque des séries suivies, avec signal de nouveau chapitre
-- Mode lecture (défilement automatique, chapitre suivant enchaîné)
-- Mode compact et écran partagé
+Bug reports and ideas are welcome in the [issues](https://github.com/Ardiiigamer/RustNgo/issues), in English or French. Translation fixes (especially Chinese) are very welcome: the dictionaries are plain JSON files in [`i18n/`](i18n/), keyed by the French text. Read the [contributing guide](CONTRIBUTING.md) before changing code. For a security issue in RustNgo itself, please use a [private report](https://github.com/Ardiiigamer/RustNgo/security/advisories/new).
 
-## Contribuer
+## License
 
-Les signalements et propositions sont bienvenus dans les [issues](https://github.com/Ardiiigamer/RustNgo/issues). Pour modifier le code, lisez d'abord le [guide de contribution](CONTRIBUTING.md) : organisation du projet, compilation, tests et recettes pour ajouter une fonction. Pour une faille de sécurité dans RustNgo, utilisez plutôt un [signalement privé](https://github.com/Ardiiigamer/RustNgo/security/advisories/new).
+RustNgo is released under the [MIT license](LICENSE). Third-party components and their licenses are listed in [TIERS.md](TIERS.md). Filter lists are not included in the repository: they are downloaded from their sources and keep their own licenses.
 
-## Licence
+## 中文简介
 
-RustNgo est distribué sous [licence MIT](LICENSE).
+RustNgo 是一款用 Rust 编写的免费开源浏览器，支持 Windows、Linux 和 Android。它可以拦截广告和跟踪器，翻译漫画扫描图（韩漫、日漫、国漫）、网页和视频字幕，一键将标签页切换为无痕浏览，并通过家中的 Wi-Fi 在手机和电脑之间同步书签、历史记录和阅读进度（不经过任何服务器）。界面支持简体中文、英文和法文，默认跟随系统语言，可在"设置 > 语言"中更改。
 
-Composants tiers : [wry](https://github.com/tauri-apps/wry) et [tao](https://github.com/tauri-apps/tao) (MIT / Apache-2.0), [webview2-com](https://github.com/wravery/webview2-rs) (MIT), [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0), [rusqlite](https://github.com/rusqlite/rusqlite) (MIT) et SQLite (domaine public), [serde](https://serde.rs) (MIT / Apache-2.0). Les listes de filtres (EasyList, EasyPrivacy, Liste FR, uBlock) ne sont pas incluses dans le dépôt : elles sont téléchargées depuis leurs sources et restent soumises à leurs propres licences.
+下载：[Windows](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-windows-x64.zip) · [Linux](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-amd64.deb) · [Android](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk)
 
-Traduction et texte : voir [TIERS.md](TIERS.md) pour la liste complète (ONNX Runtime, modèles OPUS-MT, tokenizers, liste de mots wordfreq, polices Bangers et Comic Neue) et leurs licences.
+中文翻译欢迎指正：词典文件位于 [`i18n/zh.json`](i18n/zh.json)。

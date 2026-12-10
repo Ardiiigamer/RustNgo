@@ -113,18 +113,18 @@ object BlockStats {
     /** Résumé lisible pour la fenêtre des statistiques. */
     @Synchronized
     fun summary(): String {
-        if (total == 0L) return "Rien de bloqué pour le moment."
-        fun n(x: Long) = String.format(Locale.FRANCE, "%,d", x)
+        if (total == 0L) return T("Rien de bloqué pour le moment.")
+        fun n(x: Long) = String.format(I18n.locale(), "%,d", x)
         val mb = total * AVG_BYTES / (1024.0 * 1024.0)
-        val data = if (mb >= 1024) String.format(Locale.FRANCE, "%.1f Go", mb / 1024) else String.format(Locale.FRANCE, "%.0f Mo", mb)
+        val data = if (mb >= 1024) String.format(I18n.locale(), "%.1f " + T("Go"), mb / 1024) else String.format(I18n.locale(), "%.0f " + T("Mo"), mb)
         val sb = StringBuilder()
-        sb.append("Aujourd'hui : ${n(lastDays(1))}\n7 derniers jours : ${n(lastDays(7))}\n30 derniers jours : ${n(lastDays(30))}\n\n")
+        sb.append(T("Aujourd'hui : ${n(lastDays(1))}\n7 derniers jours : ${n(lastDays(7))}\n30 derniers jours : ${n(lastDays(30))}\n\n"))
         val from = if (since.length == 10) since.substring(8) + "/" + since.substring(5, 7) + "/" + since.substring(0, 4) else since
         val s = if (total > 1) "s" else ""
-        sb.append("${n(total)} élément$s bloqué$s depuis le $from, dont ${n(popups)} fenêtre${if (popups > 1) "s" else ""} surgissante${if (popups > 1) "s" else ""}. Environ $data de téléchargements évités (estimation : 30 Ko par élément).")
+        sb.append(T("${n(total)} élément$s bloqué$s depuis le $from, dont ${n(popups)} fenêtre${if (popups > 1) "s" else ""} surgissante${if (popups > 1) "s" else ""}. Environ $data de téléchargements évités (estimation : 30 Ko par élément)."))
         val top = domains.entries.sortedByDescending { it.value }.take(10)
-        if (top.isNotEmpty()) sb.append("\n\nLes plus bloqués :\n").append(top.joinToString("\n") { "• ${it.key} (${n(it.value)})" })
-        sb.append("\n\nCompté sur ce téléphone seulement. En navigation privée, les domaines ne sont pas notés.")
+        if (top.isNotEmpty()) sb.append(T("\n\nLes plus bloqués :\n")).append(top.joinToString("\n") { "• ${it.key} (${n(it.value)})" })
+        sb.append(T("\n\nCompté sur ce téléphone seulement. En navigation privée, les domaines ne sont pas notés."))
         return sb.toString()
     }
 }

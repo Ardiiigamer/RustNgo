@@ -6,6 +6,9 @@
 (() => {
   'use strict';
   const CFG = __ARTCFG__;
+  // textes dans la langue de l'interface (dictionnaire joint par RustNgo)
+  const __D = typeof __I18N__ === 'object' ? __I18N__ : {};
+  const _t = (s, ...a) => { let i = 0; return (__D[s] || s).replace(/\{(\d?)\}/g, (m, n) => { const v = n === '' ? a[i++] : a[+n]; return v == null ? '' : v; }); };
   const N = CFG.n;
   const wv = window.chrome && window.chrome.webview;
   const post = (op, o) => { try { wv && wv.postMessage(JSON.stringify(Object.assign({ rng: 'page', n: N, op }, o || {}))); } catch (e) {} };
@@ -112,14 +115,14 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     const site = r.siteName || location.hostname.replace(/^www\./, '');
     root.innerHTML = `<style>${CSS}</style><div class="rd"><div class="bar">
       <span class="site"></span>
-      <div class="grp"><button data-size="-1" title="Texte plus petit">A−</button><button data-size="1" title="Texte plus grand">A+</button></div>
+      <div class="grp"><button data-size="-1" title="${_t("Texte plus petit")}">A−</button><button data-size="1" title="${_t("Texte plus grand")}">A+</button></div>
       <div class="grp"><button data-font="serif">Serif</button><button data-font="sans">Sans</button></div>
-      <div class="grp"><button data-theme="light" title="Clair">Clair</button><button data-theme="sepia" title="Sépia">Sépia</button><button data-theme="dark" title="Sombre">Sombre</button><button data-theme="auto" title="Comme le système">Auto</button></div>
-      <div class="grp"><button data-width="-80" title="Colonne plus étroite">⟩⟨</button><button data-width="80" title="Colonne plus large">⟨⟩</button></div>
-      <button id="keep" title="Garder le texte de cet article sur l'appareil, pour le lire même sans connexion">Lire plus tard</button><button id="say">▶ Écouter</button><button id="quit" title="Échap">Quitter</button></div>
+      <div class="grp"><button data-theme="light" title="${_t("Clair")}">${_t("Clair")}</button><button data-theme="sepia" title="${_t("Sépia")}">${_t("Sépia")}</button><button data-theme="dark" title="${_t("Sombre")}">${_t("Sombre")}</button><button data-theme="auto" title="${_t("Comme le système")}">Auto</button></div>
+      <div class="grp"><button data-width="-80" title="${_t("Colonne plus étroite")}">⟩⟨</button><button data-width="80" title="${_t("Colonne plus large")}">⟨⟩</button></div>
+      <button id="keep" title="${_t("Garder le texte de cet article sur l'appareil, pour le lire même sans connexion")}">${_t("Lire plus tard")}</button><button id="say">${_t('▶ Écouter')}</button><button id="quit" title="${_t("Échap")}">${_t("Quitter")}</button></div>
       <article lang="${lang.replace(/[^a-z-]/g, '')}"><div class="meta"></div><h1></h1><div class="content"></div></article></div>`;
     root.querySelector('.site').textContent = site;
-    root.querySelector('.meta').textContent = [r.byline, minutes + ' min de lecture'].filter(Boolean).join(' · ');
+    root.querySelector('.meta').textContent = [r.byline, _t('{} min de lecture', minutes)].filter(Boolean).join(' · ');
     root.querySelector('h1').textContent = r.title || document.title;
     root.querySelector('.content').innerHTML = r.content;
     // les liens de l'article s'ouvrent normalement ; les scripts éventuels ne s'exécutent pas (innerHTML)
@@ -128,7 +131,7 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     for (const b of root.querySelectorAll('[data-theme]')) b.onclick = () => { prefs.theme = b.dataset.theme; applyPrefs(); savePrefs(); };
     for (const b of root.querySelectorAll('[data-width]')) b.onclick = () => { prefs.width = Math.max(480, Math.min(1100, prefs.width + +b.dataset.width)); applyPrefs(); savePrefs(); };
     root.getElementById('quit').onclick = () => post('reader', { on: false });
-    root.getElementById('keep').onclick = (e) => { if (keep()) { e.target.textContent = 'Gardé ✓'; e.target.disabled = true; } };
+    root.getElementById('keep').onclick = (e) => { if (keep()) { e.target.textContent = _t('Gardé ✓'); e.target.disabled = true; } };
     root.getElementById('say').onclick = () => (TTS ? (TTS.paused ? resume() : pause()) : speakArticle());
     bodyOverflow = document.documentElement.style.overflow;
     document.documentElement.style.setProperty('overflow', 'hidden', 'important');
@@ -154,7 +157,7 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     const base = (l || 'fr').slice(0, 2);
     return vs.find((v) => v.lang.toLowerCase().startsWith(base) && v.localService) || vs.find((v) => v.lang.toLowerCase().startsWith(base)) || null;
   };
-  const sayBtn = () => { if (root) root.getElementById('say').textContent = !TTS ? '▶ Écouter' : TTS.paused ? '▶ Reprendre' : '❚❚ Pause'; if (mini) mini.querySelector('#mp').textContent = TTS && TTS.paused ? '▶ Reprendre' : '❚❚ Pause'; };
+  const sayBtn = () => { if (root) root.getElementById('say').textContent = !TTS ? _t('▶ Écouter') : TTS.paused ? _t('▶ Reprendre') : _t('❚❚ Pause'); if (mini) mini.querySelector('#mp').textContent = TTS && TTS.paused ? _t('▶ Reprendre') : _t('❚❚ Pause'); };
   // moteur : la synthèse de la page (« web ») si elle a une voix pour la langue, sinon celle de l'appareil (« native »)
   function pickEngine(l, cb) {
     if (CFG.native === 'always') return cb('native');
@@ -207,7 +210,7 @@ h1{font-size:1.7em;line-height:1.2;margin:.2em 0 .6em}
     mini = document.createElement('div');
     mini.style.cssText = 'all:initial;position:fixed;right:18px;bottom:18px;z-index:2147483647';
     const sh = mini.attachShadow({ mode: 'open' });
-    sh.innerHTML = `<style>${CSS}</style><div class="mini"><span style="padding:0 6px">Lecture à voix haute</span><button id="mp">❚❚ Pause</button><button id="ms">Arrêter</button></div>`;
+    sh.innerHTML = `<style>${CSS}</style><div class="mini"><span style="padding:0 6px">${_t("Lecture à voix haute")}</span><button id="mp">${_t('❚❚ Pause')}</button><button id="ms">${_t("Arrêter")}</button></div>`;
     sh.getElementById('mp').onclick = () => (TTS && TTS.paused ? resume() : pause());
     sh.getElementById('ms').onclick = () => stop();
     mini.querySelector = (s) => sh.querySelector(s);

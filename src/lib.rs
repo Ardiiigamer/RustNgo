@@ -4,6 +4,7 @@ pub mod backup;
 pub mod cleaner;
 pub mod filters;
 pub mod flights;
+pub mod i18n;
 pub mod fulltext;
 pub mod import;
 pub mod later;

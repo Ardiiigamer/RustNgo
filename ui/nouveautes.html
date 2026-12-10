@@ -53,6 +53,11 @@ footer{margin:10px 0 0 58px;color:var(--muted);font-size:12.5px}
 const CURRENT = '__VERSION__';
 // sujets : scans (traduction des scans), trad (sous-titres, pages, traducteur), pubs (bloqueur, pop-ups), vols, secu, nav (navigateur, confort)
 const V = [
+  { v: '0.6.0', d: '10 décembre 2026', t: 'RustNgo en anglais et en chinois', s: ['nav', 'trad'], i: [
+    'L’interface existe maintenant en anglais et en chinois simplifié, en plus du français : RustNgo prend la langue du système, et Réglages › Langue permet d’en choisir une autre.',
+    'Les pages, les sous-titres et les scans sont traduits dans la langue de l’interface.',
+    'L’appli Android suit la langue du téléphone, et ses Réglages permettent d’en choisir une autre.',
+  ] },
   { v: '0.5.2', d: '10 décembre 2026', t: 'RustNgo dans la barre des tâches de Windows', s: ['nav'], i: [
     'Clic droit sur RustNgo dans la barre des tâches (ou le menu Démarrer) : Nouvel onglet, Nouvel onglet privé, Vols pas chers, Bibliothèque de scans et À lire plus tard, en un clic.',
     'La progression des téléchargements s’affiche sur le bouton de RustNgo dans la barre des tâches (vert pendant le téléchargement, jaune en pause).',
@@ -288,6 +293,8 @@ const known = V.some((x) => x.v === CURRENT);
 $('lead').innerHTML = known
   ? `Tu utilises la version <b>${esc(CURRENT)}</b>. Voici tout ce qui a changé, de la plus récente à la plus ancienne.`
   : `Tu utilises la version <b>${esc(CURRENT)}</b>.`;
+// dans une autre langue que le français, seules les notes récentes sont traduites
+if ((window.__L || {}).lang && window.__L.lang !== 'fr') $('lead').insertAdjacentHTML('beforeend', '<br><span>Les notes des versions antérieures à 0.4.0 ne sont qu’en français.</span>');
 let topic = '';
 function render() {
   const list = V.filter((x) => !topic || x.s.includes(topic));

@@ -558,15 +558,30 @@ pub enum MenuItem {
     Sub { label: String, items: Vec<MenuItem> },
 }
 
+/// Libellé de menu traduit (la partie après une tabulation est le raccourci : gardée telle quelle).
+fn menu_label(s: &str) -> String {
+    match s.split_once('\t') {
+        Some((a, b)) => {
+            let t = rustngo::i18n::tr(s);
+            if t != s {
+                t
+            } else {
+                format!("{}\t{}", rustngo::i18n::tr(a), b)
+            }
+        }
+        None => rustngo::i18n::tr(s),
+    }
+}
+
 impl MenuItem {
     pub fn new(id: u32, label: &str) -> Self {
-        MenuItem::Item { id, label: label.to_string(), enabled: true, checked: false }
+        MenuItem::Item { id, label: menu_label(label), enabled: true, checked: false }
     }
     pub fn when(id: u32, label: &str, enabled: bool) -> Self {
-        MenuItem::Item { id, label: label.to_string(), enabled, checked: false }
+        MenuItem::Item { id, label: menu_label(label), enabled, checked: false }
     }
     pub fn check(id: u32, label: &str, checked: bool) -> Self {
-        MenuItem::Item { id, label: label.to_string(), enabled: true, checked }
+        MenuItem::Item { id, label: menu_label(label), enabled: true, checked }
     }
 }
 
@@ -852,11 +867,12 @@ pub fn set_jump_list() -> windows::core::Result<()> {
         for (arg, title, tip) in TASKS {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             link.SetPath(&exe)?;
+            let (title, tip) = (rustngo::i18n::tr(title), rustngo::i18n::tr(tip));
             link.SetArguments(&HSTRING::from(format!("--tache={arg}")))?;
             link.SetIconLocation(&exe, 0)?;
-            link.SetDescription(&HSTRING::from(*tip))?;
+            link.SetDescription(&HSTRING::from(tip.as_str()))?;
             let ps: IPropertyStore = link.cast()?;
-            ps.SetValue(&PKEY_Title, &PROPVARIANT::from(*title))?;
+            ps.SetValue(&PKEY_Title, &PROPVARIANT::from(title.as_str()))?;
             ps.Commit()?;
             tasks.AddObject(&link)?;
         }
@@ -914,5 +930,17 @@ pub fn flash_taskbar(hwnd: isize) {
     let info = FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd: HWND(hwnd as *mut _), dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 3, dwTimeout: 0 };
     unsafe {
         let _ = FlashWindowEx(&info);
+    }
+}
+
+/// Langue de l'utilisateur dans Windows (« fr-FR », « zh-CN »…).
+pub fn system_lang() -> String {
+    use windows::Win32::Globalization::GetUserDefaultLocaleName;
+    let mut buf = [0u16; 85];
+    let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
+    if n > 1 {
+        String::from_utf16_lossy(&buf[..(n as usize - 1)])
+    } else {
+        String::new()
     }
 }

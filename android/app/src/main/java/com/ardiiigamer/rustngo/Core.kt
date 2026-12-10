@@ -48,6 +48,11 @@ object Core {
     @JvmStatic external fun nLaterClean(json: String, now: Long): String
     @JvmStatic external fun nLaterHtml(json: String, savedOn: String): String
 
+    // langue de l'interface (dictionnaires communs avec la version PC)
+    @JvmStatic external fun nSetLang(setting: String, system: String): String
+    @JvmStatic external fun nI18nDict(): String
+    @JvmStatic external fun nI18nPage(html: String): String
+
     // synchronisation avec le PC (réseau local, chiffrée)
     @JvmStatic external fun nSyncNewId(): String
     @JvmStatic external fun nSyncDiscover(): String

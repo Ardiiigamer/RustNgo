@@ -1,4 +1,5 @@
-//! Traduction de textes en français, quelle que soit leur langue : texte des pages et sous-titres.
+//! Traduction de textes dans la langue de l'interface (français d'abord), quelle que soit leur langue :
+//! texte des pages et sous-titres.
 //! Ce module prépare les demandes à Google, lit ses réponses (langue détectée comprise) et
 //! démonte puis remonte les fichiers de sous-titres (WebVTT, SRT, ASS/SSA) sans toucher aux temps
 //! ni aux styles. L'envoi réseau est fait par l'application.
@@ -16,14 +17,30 @@ pub fn enc(s: &str) -> String {
     o
 }
 
+/// Langue vers laquelle on traduit (celle de l'interface).
+pub fn target() -> &'static str {
+    crate::i18n::current().google()
+}
+
+/// Le texte est-il déjà dans la langue cible ? (`lang` : langue détectée par Google)
+pub fn is_target(lang: &str) -> bool {
+    let t = target();
+    let l = lang.to_ascii_lowercase();
+    match t {
+        // chinois traditionnel → simplifié : la traduction reste utile
+        "zh-CN" => l == "zh-cn" || l == "zh",
+        _ => l.starts_with(t),
+    }
+}
+
 /// Premier service de Google, langue détectée automatiquement, plusieurs textes séparés par des retours à la ligne.
 pub fn url_auto(text: &str) -> String {
-    format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fr&dt=t&q={}", enc(text))
+    format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}", target(), enc(text))
 }
 
 /// Second service de Google, un résultat par texte.
 pub fn url_auto_multi(texts: &[&str]) -> String {
-    let mut u = String::from("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=fr");
+    let mut u = format!("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl={}", target());
     for t in texts {
         u.push_str("&q=");
         u.push_str(&enc(t));
@@ -81,6 +98,10 @@ pub fn batches(texts: &[&str], max: usize) -> Vec<Vec<usize>> {
 
 /// Finition française d'une traduction : réplique parlée (sous-titres) ou texte de page.
 pub fn finish(src_lang: &str, src: &str, raw: &str, spoken: bool) -> String {
+    // les finitions (tutoiement, oral, typographie) ne valent que pour le français
+    if crate::i18n::current() != crate::i18n::Lang::Fr {
+        return raw.trim().to_string();
+    }
     let code = src_lang.split('-').next().unwrap_or("");
     if spoken {
         if let Some(l) = Lang::from_code(code) {

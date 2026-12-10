@@ -9,6 +9,9 @@
   if (window.top !== window || window.__rngPage) return;
   const N = '__PAGENONCE__';
   let CFG = __PAGECFG__;
+  // textes dans la langue de l'interface (dictionnaire joint par RustNgo)
+  const __D = typeof __I18N__ === 'object' ? __I18N__ : {};
+  const _t = (s, ...a) => { let i = 0; return (__D[s] || s).replace(/\{(\d?)\}/g, (m, n) => { const v = n === '' ? a[i++] : a[+n]; return v == null ? '' : v; }); };
   const wv = window.chrome && window.chrome.webview;
   if (!wv) return;
   const post = (op, o) => {
@@ -26,7 +29,7 @@
   };
 
   /* ---------- gestes de souris ---------- */
-  const NAMES = { L: '← Retour', R: '→ Avancer', D: '↓ Nouvel onglet', DR: '↓→ Fermer l’onglet', UD: '↑↓ Actualiser', U: '↑ Haut de la page', DU: '↓↑ Bas de la page' };
+  const NAMES = { L: _t('← Retour'), R: _t('→ Avancer'), D: _t('↓ Nouvel onglet'), DR: _t('↓→ Fermer l’onglet'), UD: _t('↑↓ Actualiser'), U: _t('↑ Haut de la page'), DU: _t('↓↑ Bas de la page') };
   let G = null, eat = false, hint = null;
   const showHint = (path) => {
     if (!hint) {
@@ -278,7 +281,7 @@ img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image
     sh.innerHTML = `<style>.b{display:flex;gap:6px;align-items:center;font:13px "Segoe UI",system-ui,sans-serif;background:rgba(24,26,32,.92);color:#eee;border:1px solid #333842;border-radius:12px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
       button{font:inherit;color:#eee;background:transparent;border:0;border-radius:8px;padding:7px 12px;cursor:pointer}button:hover:not(:disabled){background:#2c3039}button:disabled{opacity:.35;cursor:default}
       .n{padding:0 8px;color:#aab;white-space:nowrap}</style>
-      <div class="b"><button id="p">‹ Précédent</button><span class="n" id="t"></span><button id="x" title="Échap">Quitter</button><button id="n">Suivant ›</button></div>`;
+      <div class="b"><button id="p">${_t('‹ Précédent')}</button><span class="n" id="t"></span><button id="x" title="${_t('Échap')}">${_t('Quitter')}</button><button id="n">${_t('Suivant ›')}</button></div>`;
     const $s = (id) => sh.getElementById(id);
     $s('p').onclick = () => go('prev');
     $s('n').onclick = () => go('next');
@@ -290,7 +293,7 @@ img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image
     wake();
     const refresh = () => {
       const c = chap || {};
-      $s('t').textContent = c.num ? 'Chapitre ' + c.num : '';
+      $s('t').textContent = c.num ? _t('Chapitre {}', c.num) : '';
       $s('p').disabled = !c.prev;
       $s('n').disabled = !c.next;
     };
@@ -332,7 +335,7 @@ img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image
       return m ? m[1] : '';
     } catch (e) { return ''; }
   };
-  const SB_NAMES = { sponsor: 'Passage sponsorisé passé', selfpromo: 'Autopromotion passée', interaction: 'Rappel « abonne-toi » passé' };
+  const SB_NAMES = { sponsor: _t('Passage sponsorisé passé'), selfpromo: _t('Autopromotion passée'), interaction: _t('Rappel « abonne-toi » passé') };
   let sbToast = null;
   const toast = (text, undo) => {
     if (sbToast) sbToast.remove();
@@ -345,7 +348,7 @@ img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image
     const span = document.createElement('span');
     span.textContent = text;
     const btn = document.createElement('button');
-    btn.textContent = 'Revenir';
+    btn.textContent = _t('Revenir');
     btn.style.cssText = 'font:inherit;color:#fff;background:#2563eb;border:0;border-radius:7px;padding:6px 10px;cursor:pointer';
     btn.onclick = () => { undo(); host.remove(); };
     box.append(span, btn);
@@ -367,7 +370,7 @@ img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image
         SB.done.add(s.start);
         const from = v.currentTime;
         v.currentTime = Math.min(s.end, v.duration - 0.1);
-        toast(SB_NAMES[s.category] || 'Passage passé', () => { v.currentTime = from; });
+        toast(SB_NAMES[s.category] || _t('Passage passé'), () => { v.currentTime = from; });
         break;
       }
     }
@@ -383,7 +386,7 @@ img,video,picture,canvas,iframe,embed,object,svg image,[style*="background-image
     const box = document.createElement('div');
     box.style.cssText = 'position:fixed;border:2px solid #2563eb;background:transparent;display:none;box-shadow:0 0 0 9999px rgba(0,0,0,.35);pointer-events:none';
     const tip = document.createElement('div');
-    tip.textContent = 'Trace la zone à capturer avec la souris · Échap pour annuler';
+    tip.textContent = _t('Trace la zone à capturer avec la souris · Échap pour annuler');
     tip.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);font:600 13px "Segoe UI",system-ui,sans-serif;color:#fff;background:rgba(20,22,28,.9);padding:8px 14px;border-radius:10px;pointer-events:none';
     ov.append(box, tip);
     document.documentElement.appendChild(ov);

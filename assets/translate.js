@@ -12,6 +12,12 @@
   if (window.__rngTr) return;
   const N = '__TRNONCE__';
   const CFG = __TRCFG__;
+  // textes dans la langue de l'interface (dictionnaire joint par RustNgo)
+  const __D = typeof __I18N__ === 'object' ? __I18N__ : {};
+  const _t = (s, ...a) => { let i = 0; return (__D[s] || s).replace(/\{(\d?)\}/g, (m, n) => { const v = n === '' ? a[i++] : a[+n]; return v == null ? '' : v; }); };
+  // langue des sous-titres traduits (celle de l'interface)
+  const TL = (typeof CFG === 'object' && CFG.tl) || 'fr';
+  const TLRE = new RegExp('^' + TL.slice(0, 2), 'i');
   const IS_TOP = window.top === window;
   const S = { on: !!CFG.subs };
   const FR = new Set(); // textes écrits par RustNgo (déjà en français)
@@ -224,10 +230,10 @@
       return;
     }
     if (t.mode === 'showing') {
-      if (/^fr/i.test(t.language || '') || /fran[cç]ais|french|vf\b/i.test(t.label || '')) return;
+      if (TLRE.test(t.language || '') || (TL === 'fr' && /fran[cç]ais|french|vf\b/i.test(t.label || ''))) return;
       if (!L) {
         let nt;
-        try { nt = v.addTextTrack('subtitles', 'Français (RustNgo)', 'fr'); } catch (_) { return; }
+        try { nt = v.addTextTrack('subtitles', _t('Français (RustNgo)'), TL); } catch (_) { return; }
         ours.add(nt);
         linked.set(t, { nt, done: new WeakSet(), video: v, busy: false });
         tracked.add(t);
@@ -316,8 +322,8 @@
         const cur = p.getOption('captions', 'track');
         if (!cur || !cur.languageCode) return;
         const tl = cur.translationLanguage && cur.translationLanguage.languageCode;
-        if (/^fr/.test(cur.languageCode) || /^fr/.test(tl || '')) { ytNative = true; return; }
-        p.setOption('captions', 'track', Object.assign({}, cur, { translationLanguage: { languageCode: 'fr', languageName: 'Français' } }));
+        if (TLRE.test(cur.languageCode) || TLRE.test(tl || '')) { ytNative = true; return; }
+        p.setOption('captions', 'track', Object.assign({}, cur, { translationLanguage: { languageCode: TL, languageName: _t('Français (langue cible)') } }));
         ytNative = true;
         note();
       } catch (_) {}
@@ -357,7 +363,7 @@
   function showNote() {
     try {
       const d = document.createElement('div');
-      d.textContent = 'Sous-titres traduits en français par RustNgo';
+      d.textContent = _t('Sous-titres traduits en français par RustNgo');
       d.style.cssText = 'position:fixed!important;left:50%!important;top:14px!important;transform:translateX(-50%)!important;z-index:2147483646!important;font:600 13px "Segoe UI",system-ui,sans-serif!important;color:#fff!important;background:rgba(30,34,87,.92)!important;padding:7px 14px!important;border-radius:10px!important;pointer-events:none!important;transition:opacity .4s!important;';
       (document.body || document.documentElement).appendChild(d);
       setTimeout(() => { d.style.opacity = '0'; setTimeout(() => d.remove(), 500); }, 3500);

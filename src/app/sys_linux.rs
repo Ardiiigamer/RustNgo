@@ -337,15 +337,30 @@ pub enum MenuItem {
     Sub { label: String, items: Vec<MenuItem> },
 }
 
+/// Libellé de menu traduit (la partie après une tabulation est le raccourci : gardée telle quelle).
+fn menu_label(s: &str) -> String {
+    match s.split_once('\t') {
+        Some((a, b)) => {
+            let t = rustngo::i18n::tr(s);
+            if t != s {
+                t
+            } else {
+                format!("{}\t{}", rustngo::i18n::tr(a), b)
+            }
+        }
+        None => rustngo::i18n::tr(s),
+    }
+}
+
 impl MenuItem {
     pub fn new(id: u32, label: &str) -> Self {
-        MenuItem::Item { id, label: label.to_string(), enabled: true, checked: false }
+        MenuItem::Item { id, label: menu_label(label), enabled: true, checked: false }
     }
     pub fn when(id: u32, label: &str, enabled: bool) -> Self {
-        MenuItem::Item { id, label: label.to_string(), enabled, checked: false }
+        MenuItem::Item { id, label: menu_label(label), enabled, checked: false }
     }
     pub fn check(id: u32, label: &str, checked: bool) -> Self {
-        MenuItem::Item { id, label: label.to_string(), enabled: true, checked }
+        MenuItem::Item { id, label: menu_label(label), enabled: true, checked }
     }
 }
 
@@ -528,3 +543,16 @@ pub enum Progress {
 pub fn taskbar_progress(_hwnd: isize, _p: Progress) {}
 
 pub fn flash_taskbar(_hwnd: isize) {}
+
+/// Langue de la session (LC_ALL, LC_MESSAGES, LANG ; « C » ou vide : rien).
+pub fn system_lang() -> String {
+    for k in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+        if let Ok(v) = std::env::var(k) {
+            let v = v.split(':').next().unwrap_or("").to_string();
+            if !v.is_empty() && v != "C" && v != "POSIX" && !v.starts_with("C.") {
+                return v;
+            }
+        }
+    }
+    String::new()
+}

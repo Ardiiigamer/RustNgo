@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Traduction en français avec le même cœur que la version Windows (android/rust) : RustNgo
+ * Traduction dans la langue de l'interface avec le même cœur que la version Windows (android/rust) : RustNgo
  * prépare les demandes à Google et met en forme les réponses ; l'appli fait seulement l'envoi.
  * Appels bloquants : toujours depuis un fil de travail.
  */
@@ -19,7 +19,7 @@ object Translator {
     fun translate(texts: List<String>, spoken: Boolean): Pair<List<String?>, String> {
         val out = arrayOfNulls<String>(texts.size)
         val todo = ArrayList<Int>()
-        val key = { t: String -> (if (spoken) "s\u0001" else "p\u0001") + t.trim() }
+        val key = { t: String -> I18n.lang + (if (spoken) "s\u0001" else "p\u0001") + t.trim() }
         synchronized(cache) {
             for (i in texts.indices) {
                 val c = cache[key(texts[i])]
@@ -65,7 +65,7 @@ object Translator {
         val arr = JSONArray(list)
         val texts = (0 until arr.length()).map { arr.optString(it) }
         val (out, lang) = translate(texts, true)
-        if (lang.startsWith("fr") || out.none { it != null }) return null
+        if (I18n.isTarget(lang) || out.none { it != null }) return null
         return Core.nSubRebuild(text, JSONArray(out.map { it ?: JSONObject.NULL }).toString()).ifEmpty { null }
     }
 }

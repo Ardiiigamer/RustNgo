@@ -1140,7 +1140,7 @@ fn enc(s: &str) -> String {
 
 /// Adresse de traduction Google (service sans compte) vers le français.
 pub fn google_url(lang: Lang, text: &str) -> String {
-    format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl={}&tl=fr&dt=t&q={}", lang.google(), enc(text))
+    format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl={}&tl={}&dt=t&q={}", lang.google(), crate::i18n::current().google(), enc(text))
 }
 
 /// Texte traduit d'une réponse de Google (morceaux de phrase recollés).
@@ -1157,7 +1157,7 @@ pub fn parse_google(body: &str) -> Option<String> {
 
 /// Second service de Google (celui de l'extension Chrome) : une traduction par texte envoyé.
 pub fn google_url_multi(lang: Lang, texts: &[&str]) -> String {
-    let mut u = format!("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={}&tl=fr", lang.google());
+    let mut u = format!("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={}&tl={}", lang.google(), crate::i18n::current().google());
     for t in texts {
         u.push_str("&q=");
         u.push_str(&enc(t));
@@ -1472,6 +1472,10 @@ fn token(i: usize) -> String {
 
 /// Remplace les termes du glossaire par des repères. Renvoie le texte et les termes français à remettre.
 pub fn protect(lang: Lang, text: &str) -> (String, Vec<String>) {
+    // le glossaire donne des termes français : seulement quand on traduit en français
+    if crate::i18n::current() != crate::i18n::Lang::Fr {
+        return (text.to_string(), Vec::new());
+    }
     let mut out = text.to_string();
     let mut terms: Vec<String> = Vec::new();
     for (src, fr) in glossary(lang) {
@@ -2190,6 +2194,18 @@ pub struct Translated {
 pub fn adapt(lang: Lang, src: &str, google: &str, kind: &str, series: Option<&Series>) -> Translated {
     if let Some(fr) = series.and_then(|s| s.phrases.get(&key(src))) {
         return Translated { raw: google.to_string(), fr: fr.clone(), from: "memoire".into() };
+    }
+    // autre langue que le français : la traduction de Google, avec les noms choisis pour la série
+    if crate::i18n::current() != crate::i18n::Lang::Fr {
+        let mut t = google.trim().to_string();
+        if let Some(s) = series {
+            for (a, b) in &s.names {
+                if let Ok(re) = Regex::new(&format!(r"\b{}\b", regex::escape(a))) {
+                    t = re.replace_all(&t, b.as_str()).into_owned();
+                }
+            }
+        }
+        return Translated { raw: google.to_string(), fr: capitalize(&t), from: "google".into() };
     }
     let (mut fr, mut from) = match short(lang, src) {
         Some(s) => (s, "maison"),
