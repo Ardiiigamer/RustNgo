@@ -1940,8 +1940,16 @@ class BrowserActivity : Activity() {
             "setToken" -> {
                 val token = m.optString("token").trim()
                 val marker = m.optString("marker").trim()
-                if (!Core.nVolsValidToken(token)) return volsSend(t, err(T("Cette clé n'a pas le bon format : une suite de lettres et de chiffres (32 en général), copiée depuis Travelpayouts.")))
+                val trs = m.optString("trs").trim()
                 if (!Core.nVolsValidMarker(marker)) return volsSend(t, err(T("L'identifiant partenaire ne contient que des chiffres.")))
+                if (!Core.nVolsValidMarker(trs)) return volsSend(t, err(T("Le numéro du projet ne contient que des chiffres.")))
+                // clé laissée vide : on garde la clé enregistrée et on change seulement l'identifiant et le projet
+                if (token.isEmpty() && vols.token.isNotEmpty()) {
+                    vols.marker = marker
+                    vols.trs = trs
+                    return volsSend(t, ok().put("config", vols.public()))
+                }
+                if (!Core.nVolsValidToken(token)) return volsSend(t, err(T("Cette clé n'a pas le bon format : une suite de lettres et de chiffres (32 en général), copiée depuis Travelpayouts.")))
                 Thread {
                     val r = Net.get(Core.nVolsTokenCheckUrl(), mapOf("X-Access-Token" to token))
                     ui.post {
@@ -1950,6 +1958,7 @@ class BrowserActivity : Activity() {
                         } else {
                             vols.setToken(token)
                             vols.marker = marker
+                            vols.trs = trs
                             val warn: Any = if (r.status == 0) T("Clé enregistrée, mais pas encore vérifiée : la connexion à Travelpayouts a échoué.") else JSONObject.NULL
                             volsSend(t, ok().put("warning", warn).put("config", vols.public()))
                         }

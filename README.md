@@ -37,7 +37,7 @@ The browser UI (toolbar, side panels, new-tab page) is HTML rendered in its own 
 - **Phone ↔ PC sync** (off by default): bookmarks (three-way merge, deletions included), history, scan reading positions and open tabs, exchanged directly over the local network. Pairing uses an X25519 key exchange with a commitment and a 6-digit code compared on both screens; every exchange is then encrypted with ChaCha20-Poly1305. No server, nothing goes through the Internet.
 - **Passive site security check**: warnings for exposed database errors, passwords sent without encryption, libraries with known CVEs, end-of-life server software. No probe is ever sent to the site.
 - **Scan library**: follow a series, get notified of new chapters, resume where you stopped (chapter and scroll position).
-- **Cheap flights** (plane button): finds every airport within a radius of your city and shows prices directly (Aviasales data through the Travelpayouts API, with your own key, encrypted for your account), a price calendar and price-drop alerts.
+- **Cheap flights** (plane button): finds every airport within a radius of your city and shows prices directly (Aviasales data through the Travelpayouts API, with your own free key, encrypted for your account), a price calendar and price-drop alerts. Without a key, the search opens on Aviasales.
 - **PC cleaning and tuning** (Windows): temporary files, caches, startup programs, power plan, restore point.
 - **Windows taskbar integration**: jump list (new tab, private tab, flights, library, read later), download progress on the taskbar button.
 - **Address bar** with suggestions while typing (open tabs, bookmarks, history, full-text search of visited pages, commands, search keywords like `yt cats`).

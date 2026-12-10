@@ -19,6 +19,8 @@ pub struct Store {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub token_protected: String,
     pub marker: String,
+    /// numéro du projet Travelpayouts (« trs ») : avec l'identifiant, liens partenaires officiels
+    pub trs: String,
     pub alerts: Vec<Value>,
     /// dernière vérification des alertes (ms)
     pub checked: u64,
@@ -27,7 +29,7 @@ pub struct Store {
 impl Store {
     /// Ce que la page peut savoir : la clé elle-même n'en sort jamais.
     pub fn public(&self) -> Value {
-        json!({"hasToken": !self.token.is_empty(), "marker": self.marker, "alerts": self.alerts, "checked": self.checked})
+        json!({"hasToken": !self.token.is_empty(), "marker": self.marker, "trs": self.trs, "alerts": self.alerts, "checked": self.checked})
     }
     /// Faut-il revérifier les alertes ?
     pub fn due(&self, now_ms: u64) -> bool {
@@ -55,6 +57,11 @@ pub fn valid_token(t: &str) -> bool {
 /// Identifiant partenaire (« marker ») : facultatif, uniquement des chiffres.
 pub fn valid_marker(m: &str) -> bool {
     m.is_empty() || (m.len() <= 12 && m.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Numéro du projet Travelpayouts (« trs ») : facultatif, uniquement des chiffres.
+pub fn valid_project(p: &str) -> bool {
+    valid_marker(p)
 }
 
 /// Lettres, chiffres, tirets (dates) et soulignés (« departure_at »).
@@ -247,6 +254,7 @@ mod tests {
         assert!(!valid_token("court"));
         assert!(!valid_token("0123456789abcdef0123456789abcde\n"));
         assert!(valid_marker("") && valid_marker("123456") && !valid_marker("12a"));
+        assert!(valid_project("") && valid_project("584651") && !valid_project("58&u=x"));
     }
 
     #[test]

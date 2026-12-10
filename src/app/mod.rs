@@ -275,7 +275,7 @@ pub enum Ev {
     /// réponse prête pour la page « Vols » (onglet, JSON)
     VolsReply(u32, String),
     /// clé Travelpayouts vérifiée (onglet, n° de requête, clé, identifiant partenaire, résultat)
-    VolsToken(u32, u64, String, String, Result<(), String>),
+    VolsToken(u32, u64, String, String, String, Result<(), String>),
     /// alertes de prix vérifiées (page qui l'a demandé, résultats bruts par alerte)
     VolsChecked(Option<(u32, u64)>, Vec<(String, Option<String>)>),
     /// lecteur vidéo en iframe repéré : lui injecter ses propres règles (onglet, adresse du lecteur)
@@ -1841,7 +1841,7 @@ impl App {
             Ev::Vols(id, source, msg) => self.on_vols(id, &source, &msg),
             Ev::ScanDone(id, json) => self.scans_post(id, &json),
             Ev::VolsReply(id, json) => self.vols_post(id, &json),
-            Ev::VolsToken(id, rid, token, marker, res) => {
+            Ev::VolsToken(id, rid, token, marker, trs, res) => {
                 let warn = match &res {
                     Ok(()) => None,
                     Err(e) if e.starts_with("refus") => {
@@ -1853,6 +1853,7 @@ impl App {
                 };
                 self.vols.token = token;
                 self.vols.marker = marker;
+                self.vols.trs = trs;
                 self.save_vols();
                 self.vols_post(id, &json!({"id": rid, "ok": true, "warning": warn, "config": self.vols.public()}).to_string());
             }
@@ -5869,12 +5870,23 @@ impl App {
             "setToken" => {
                 let token = m["token"].as_str().unwrap_or("").trim().to_string();
                 let marker = m["marker"].as_str().unwrap_or("").trim().to_string();
+                let trs = m["trs"].as_str().unwrap_or("").trim().to_string();
+                if !rustngo::flights::valid_marker(&marker) {
+                    return self.vols_post(id, &reply(false, json!({"error": "L'identifiant partenaire ne contient que des chiffres."})));
+                }
+                if !rustngo::flights::valid_project(&trs) {
+                    return self.vols_post(id, &reply(false, json!({"error": "Le numéro du projet ne contient que des chiffres."})));
+                }
+                // clé laissée vide : on garde la clé enregistrée et on change seulement l'identifiant et le projet
+                if token.is_empty() && !self.vols.token.is_empty() {
+                    self.vols.marker = marker;
+                    self.vols.trs = trs;
+                    self.save_vols();
+                    return self.vols_post(id, &reply(true, json!({"config": self.vols.public()})));
+                }
                 if !rustngo::flights::valid_token(&token) {
                     let e = "Cette clé n'a pas le bon format : une suite de lettres et de chiffres (32 en général), copiée depuis Travelpayouts.";
                     return self.vols_post(id, &reply(false, json!({"error": e})));
-                }
-                if !rustngo::flights::valid_marker(&marker) {
-                    return self.vols_post(id, &reply(false, json!({"error": "L'identifiant partenaire ne contient que des chiffres."})));
                 }
                 let p = self.proxy.clone();
                 std::thread::spawn(move || {
@@ -5883,7 +5895,7 @@ impl App {
                         Ok(_) => Ok(()),
                         Err(e) => Err(e),
                     };
-                    let _ = p.send_event(Ev::VolsToken(id, rid, token, marker, res));
+                    let _ = p.send_event(Ev::VolsToken(id, rid, token, marker, trs, res));
                 });
             }
             "forgetToken" => {

@@ -2,6 +2,12 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.6.1 (10 décembre 2026) : Vols sans compte Travelpayouts
+
+- La page Vols marche sans compte Travelpayouts : la recherche « Un trajet » à dates précises s’ouvre sur Aviasales, avec les prix en direct. Avec une clé, les prix s’affichent toujours dans RustNgo.
+- Liens partenaires officiels de Travelpayouts quand l’identifiant partenaire et le numéro du projet sont renseignés (nouveau champ « Numéro du projet »).
+- L’identifiant partenaire et le numéro du projet se changent sans recoller la clé.
+
 ## 0.6.0 (10 décembre 2026) : RustNgo en anglais et en chinois
 
 - L’interface existe maintenant en anglais et en chinois simplifié, en plus du français : RustNgo prend la langue du système, et Réglages › Langue permet d’en choisir une autre.

@@ -56,6 +56,10 @@ class VolsStore(ctx: Context) {
     var marker: String
         get() = p.getString("marker", "") ?: ""
         set(v) = p.edit().putString("marker", v).apply()
+    /** numéro du projet Travelpayouts (« trs ») : avec l'identifiant, liens partenaires officiels */
+    var trs: String
+        get() = p.getString("trs", "") ?: ""
+        set(v) = p.edit().putString("trs", v).apply()
     var alerts: String
         get() = p.getString("alerts", "[]") ?: "[]"
         set(v) = p.edit().putString("alerts", v).apply()
@@ -72,7 +76,7 @@ class VolsStore(ctx: Context) {
     fun alertCount() = try { JSONArray(alerts).length() } catch (_: Exception) { 0 }
 
     /** Ce que la page peut savoir : la clé elle-même n'en sort jamais. */
-    fun public(): JSONObject = JSONObject().put("hasToken", token.isNotEmpty()).put("marker", marker)
+    fun public(): JSONObject = JSONObject().put("hasToken", token.isNotEmpty()).put("marker", marker).put("trs", trs)
         .put("alerts", try { JSONArray(alerts) } catch (_: Exception) { JSONArray() }).put("checked", checked)
 
     /** Vérification des alertes toutes les 6 heures, comme sous Windows. */

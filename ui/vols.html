@@ -48,7 +48,7 @@ button.link{font:inherit;border:0;background:none;color:var(--brand-2);cursor:po
 .setup h2{margin:0 0 6px}
 .setup ol{margin:8px 0 14px;padding-left:20px}
 .setup li{margin:4px 0}
-.setup .row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) auto;gap:10px}
+.setup .row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.2fr) minmax(0,1.2fr) auto;gap:10px}
 .setup .msg{margin:10px 0 0;font-size:14px}
 .status{display:flex;gap:10px;align-items:center;color:var(--muted);margin:0 0 12px;min-height:1.5em}
 .spin{width:16px;height:16px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--brand);animation:spin .8s linear infinite;flex:none}
@@ -158,7 +158,7 @@ details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
 
   <section class="card setup" id="setup" hidden aria-labelledby="setupTitle">
     <h2 id="setupTitle">Connecter votre clé Travelpayouts</h2>
-    <p class="hint" id="setupWhy" style="margin:0">À faire une seule fois : la clé permet à RustNgo de lire les prix relevés par Aviasales.</p>
+    <p class="hint" id="setupWhy" style="margin:0">Facultatif, à faire une seule fois : avec cette clé gratuite, RustNgo lit les prix relevés par Aviasales et les affiche ici, avec le calendrier des prix et les alertes.</p>
     <ol>
       <li>Sur <a href="https://app.travelpayouts.com/" target="_blank" rel="noopener">app.travelpayouts.com</a>, ouvrez votre profil (icône en bas à gauche), onglet <b>API token</b>, et copiez la clé.</li>
       <li>Vérifiez que vous avez rejoint le programme <b>Aviasales</b>.</li>
@@ -167,8 +167,10 @@ details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
     <div class="row">
       <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Clé API (32 lettres et chiffres)" aria-label="Clé API Travelpayouts">
       <input id="marker" inputmode="numeric" autocomplete="off" placeholder="Identifiant partenaire (facultatif)" aria-label="Identifiant partenaire Travelpayouts (facultatif)">
+      <input id="trs" inputmode="numeric" autocomplete="off" placeholder="Numéro du projet (facultatif)" aria-label="Numéro du projet Travelpayouts (facultatif)">
       <button class="primary" type="button" id="saveToken">Enregistrer la clé</button>
     </div>
+    <p class="hint" style="margin:10px 0 0">Identifiant partenaire et numéro du projet : facultatifs, pour que Travelpayouts vous compte les réservations faites depuis cette page. Tous deux sont visibles dans votre tableau de bord Travelpayouts. Avec les deux, les liens passent par les liens partenaires officiels de Travelpayouts.</p>
     <p class="hint" style="margin:10px 0 0">La clé reste sur cet appareil. Elle n'apparaît jamais dans cette page et n'est envoyée qu'à Travelpayouts.</p>
     <p class="msg" id="tokenMsg" role="status"></p>
   </section>
@@ -229,7 +231,7 @@ details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
       <button class="primary" type="submit" id="search">Chercher les prix</button>
       <p class="err" id="err" role="alert"></p>
     </div>
-    <p class="keyline" id="keyline" hidden>Clé Travelpayouts enregistrée. <button type="button" class="link" id="changeKey">Changer la clé</button></p>
+    <p class="keyline" id="keyline" hidden><span id="keyText">Clé Travelpayouts enregistrée.</span> <button type="button" class="link" id="changeKey">Changer la clé</button></p>
   </form>
 
   <section id="results" hidden aria-labelledby="resTitle">
@@ -595,7 +597,7 @@ function refresh() { if (S.q) renderAll(); }
 function showError(m) { $('err').textContent = m || ''; }
 
 /* ---------- état ---------- */
-let CFG = { hasToken: false, marker: '', alerts: [], checked: 0 };
+let CFG = { hasToken: false, marker: '', trs: '', alerts: [], checked: 0 };
 const S = { q: null, mode: 'route', offers: [], dests: [], fetched: new Set(), cal: null, busy: false, calSeq: 0, searchSeq: 0 };
 const radio = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value;
 const setRadio = (name, v) => { const r = document.querySelector(`input[name="${name}"][value="${v}"]`); if (r) r.checked = true; };
@@ -614,28 +616,37 @@ function setStatus(text, busy) {
 }
 
 /* ---------- clé ---------- */
+// La clé est facultative : sans elle, la recherche s'ouvre sur Aviasales ; avec elle, les prix s'affichent ici.
 function renderSetup(message, isError) {
-  const need = bridge.ok && (!CFG.hasToken || message !== undefined);
+  const need = bridge.ok && message !== undefined;
   $('setup').hidden = !need;
-  $('keyline').hidden = !(bridge.ok && CFG.hasToken);
+  $('keyline').hidden = !bridge.ok;
+  $('keyText').textContent = CFG.hasToken
+    ? 'Clé Travelpayouts enregistrée.'
+    : 'Sans clé, la recherche « Un trajet » à dates précises s’ouvre sur Aviasales. Avec une clé Travelpayouts gratuite, les prix s’affichent ici, avec le calendrier des prix et les alertes.';
+  $('changeKey').textContent = CFG.hasToken ? 'Changer la clé' : 'Connecter une clé';
+  $('search').textContent = CFG.hasToken ? 'Chercher les prix' : 'Voir les vols sur Aviasales';
+  $('token').placeholder = CFG.hasToken ? 'Nouvelle clé (vide : garder la clé actuelle)' : 'Clé API (32 lettres et chiffres)';
   $('tokenMsg').textContent = message || '';
   $('tokenMsg').style.color = isError ? '#d93025' : 'var(--ok)';
   if (CFG.marker && !$('marker').value) $('marker').value = CFG.marker;
+  if (CFG.trs && !$('trs').value) $('trs').value = CFG.trs;
 }
 
 $('saveToken').addEventListener('click', async () => {
-  const token = $('token').value.trim(), marker = $('marker').value.trim();
-  if (!token) { renderSetup('Collez d\'abord la clé.', true); return; }
+  const token = $('token').value.trim(), marker = $('marker').value.trim(), trs = $('trs').value.trim();
+  if (!token && !CFG.hasToken) { renderSetup('Collez d\'abord la clé.', true); return; }
+  if (trs && !marker) { renderSetup('Le numéro du projet va avec l’identifiant partenaire : ajoutez aussi l’identifiant.', true); return; }
   $('saveToken').disabled = true;
   $('tokenMsg').style.color = 'var(--muted)';
   $('tokenMsg').textContent = 'Vérification de la clé auprès de Travelpayouts…';
-  const r = await bridge.call('setToken', { token, marker });
+  const r = await bridge.call('setToken', { token, marker, trs });
   $('saveToken').disabled = false;
   if (!r.ok) { renderSetup(r.error || 'La clé n\'a pas pu être enregistrée.', true); return; }
   CFG = r.config;
   $('token').value = '';
   renderSetup();
-  toast(r.warning || 'Clé enregistrée : vous pouvez chercher des vols.');
+  toast(r.warning || (token ? 'Clé enregistrée : vous pouvez chercher des vols.' : 'Réglages enregistrés.'));
   $('from').focus();
 });
 $('changeKey').addEventListener('click', () => { renderSetup(''); $('token').focus(); });
@@ -788,7 +799,7 @@ async function runSearch() {
   if (S.busy) return;
   showError('');
   if (!bridge.ok) { showError('Cette page fonctionne dans RustNgo : ouvrez-la avec le bouton ✈ de la barre.'); return; }
-  if (!CFG.hasToken) { renderSetup(); $('setup').scrollIntoView({ behavior: 'smooth', block: 'start' }); showError('Ajoutez d\'abord votre clé Travelpayouts (une seule fois).'); return; }
+  if (!CFG.hasToken) { await openOnAviasales(); return; }
   S.busy = true;
   $('search').disabled = true;
   try {
@@ -817,6 +828,20 @@ async function runSearch() {
     $('search').disabled = false;
     renderAll();
   }
+}
+
+/** Sans clé : la recherche s'ouvre sur Aviasales, dans un nouvel onglet (prix en direct). */
+async function openOnAviasales() {
+  const q = await readForm();
+  if (!q) return;
+  if (q.mode !== 'route' || q.when !== 'date') {
+    showError('Sans clé Travelpayouts, seule la recherche « Un trajet » à dates précises est possible : elle s’ouvre sur Aviasales.');
+    return;
+  }
+  const from = origins.find((o) => o.on) || origins[0];
+  const url = bookUrl({ origin: cityOf(from.a[0]), dest: q.dests[0], dep: q.dep, ret: q.rt ? q.ret : '' });
+  bridge.call('open', { url }, 3000);
+  toast('Recherche ouverte sur Aviasales, dans un nouvel onglet.');
 }
 
 function handleError(e) {
@@ -1049,8 +1074,17 @@ function bookUrl(o) {
     const dm = (s) => s.slice(8, 10) + s.slice(5, 7);
     u = `https://www.aviasales.com/search/${o.origin}${dm(o.dep)}${o.dest}${o.ret ? dm(o.ret) : ''}${n}`;
   }
-  if (CFG.marker) u += (u.includes('?') ? '&' : '?') + 'marker=' + encodeURIComponent(CFG.marker);
-  return u;
+  return partnerUrl(u);
+}
+
+/** Lien partenaire : lien officiel de Travelpayouts avec l'identifiant et le numéro du projet,
+ *  sinon l'identifiant seul ajouté à l'adresse, sinon l'adresse telle quelle. */
+function partnerUrl(u) {
+  if (!CFG.marker) return u;
+  if (CFG.trs) {
+    return 'https://tp.media/r?campaign_id=100&marker=' + encodeURIComponent(CFG.marker) + '&p=4114&trs=' + encodeURIComponent(CFG.trs) + '&u=' + encodeURIComponent(u);
+  }
+  return u + (u.includes('?') ? '&' : '?') + 'marker=' + encodeURIComponent(CFG.marker);
 }
 
 function logo(code) {
