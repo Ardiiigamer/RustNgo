@@ -1336,6 +1336,10 @@ fn analyze_image(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrE
     }
     let eng = get_engine(engines, lang).ok_or("lecture indisponible")?;
     let mut lines = recognize(&eng, img, &bands)?;
+    let dbg = std::env::var("RUSTNGO_OCR_DEBUG").is_ok();
+    if dbg {
+        eprintln!("OCR 1re lecture : {:?}", lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>());
+    }
     // relecture de chaque bulle, agrandie : moins de lettres mal lues, lignes oubliées retrouvées.
     // Elle s'arrête d'elle-même pour que l'image reste sous les 2 secondes.
     let md = max_dim() as f32;
@@ -1365,7 +1369,11 @@ fn analyze_image(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrE
             continue; // relecture plus pauvre : on garde la première
         }
         let (q0, q1) = (scans::ocr_quality(lang, &old_text), scans::ocr_quality(lang, &new_text));
-        if q1 > q0 || (q1 == q0 && n1 > n0) {
+        // une relecture qui corrige quelques lettres, oui ; une qui remplace le texte par autre chose, non
+        if (q1 > q0 || (q1 == q0 && n1 > n0)) && scans::rereading_fixes(&old_text, &new_text) {
+            if dbg {
+                eprintln!("OCR relecture : {old_text:?} → {new_text:?}");
+            }
             lines.retain(|l| !inside(l));
             lines.extend(new);
             tm.reread += 1;
@@ -1394,8 +1402,12 @@ fn analyze_image(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrE
         let (old_text, new_text) = (join(lines.iter().filter(|l| inside(l)).collect()), join(new.iter().collect()));
         let (n0, n1) = (count(&old_text), count(&new_text));
         let (q0, q1) = (scans::ocr_quality(lang, &old_text), scans::ocr_quality(lang, &new_text));
-        // gardée si elle trouve plus de lettres, lues proprement
-        if n1 >= n0 + 2 && q1 >= q0 && q1 >= 1.0 {
+        // gardée si elle trouve plus de lettres, lues proprement, sans perdre ce qui était déjà lu
+        // (la relecture d'une bulle hérissée peut lire ses pointes comme des lettres)
+        if dbg {
+            eprintln!("OCR bulle oubliée {:?} : {old_text:?} → {new_text:?}", m.r);
+        }
+        if scans::rereading_keeps(&old_text, &new_text) && n1 >= n0 + 2 && q1 >= q0 && q1 >= 1.0 {
             lines.retain(|l| !inside(l));
             lines.extend(new);
             tm.reread += 1;

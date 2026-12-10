@@ -664,8 +664,18 @@ fn scans_script(nonce: &str) -> String {
     bridge(rustngo::i18n::localize_script(&SCANS_JS.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into()))))
 }
 
+#[cfg(windows)]
+fn bridge_html(s: String) -> String {
+    s
+}
+
+#[cfg(target_os = "linux")]
+fn bridge_html(s: String) -> String {
+    wv2::bridge_html(&s)
+}
+
 fn vols_html(nonce: &str) -> String {
-    bridge(VOLS_HTML.replace("__NONCE__", nonce).replace("__AIRPORTS__", &AIRPORTS_JSON.replace("</", "<\\/")))
+    bridge_html(VOLS_HTML.replace("__NONCE__", nonce).replace("__AIRPORTS__", &AIRPORTS_JSON.replace("</", "<\\/")))
 }
 
 fn display_url(url: &str) -> String {

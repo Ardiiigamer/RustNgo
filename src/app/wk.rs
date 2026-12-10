@@ -30,6 +30,18 @@ pub fn bridge(js: &str) -> String {
     format!("{BRIDGE_JS}\n{}", js.replace("window.chrome && window.chrome.webview", "window.__rngwv"))
 }
 
+/// Page HTML de RustNgo (Vols) : le pont doit être dans un élément <script> (du texte avant <!doctype>
+/// s'afficherait en haut de la page).
+pub fn bridge_html(html: &str) -> String {
+    let html = html.replace("window.chrome && window.chrome.webview", "window.__rngwv");
+    // page chargée depuis la mémoire (adresse about:blank) : WebKit n'y pose pas les scripts de début de
+    // document, le pont est donc écrit dans la page elle-même, en tête
+    match html.find("<head>") {
+        Some(i) => format!("{}<script>{BRIDGE_JS}</script>{}", &html[..i + 6], &html[i + 6..]),
+        None => format!("<script>{BRIDGE_JS}</script>{html}"),
+    }
+}
+
 /// Script posé dans chaque cadre : messagerie entre la page et RustNgo.
 const BRIDGE_JS: &str = r#"(() => {
   const mh = window.webkit && window.webkit.messageHandlers;
@@ -103,6 +115,12 @@ fn state(wv: &Wv) -> Rc<St> {
         STATES.with(|m| m.borrow_mut().remove(&k));
         DL_ROUTES.with(|m| m.borrow_mut().remove(&k));
     });
+    // mise au point : messages de la console des pages écrits sur la sortie standard
+    if std::env::var("RUSTNGO_JS_CONSOLE").is_ok() {
+        if let Some(s) = webkit2gtk::WebViewExt::settings(wv) {
+            webkit2gtk::SettingsExt::set_enable_write_console_messages_to_stdout(&s, true);
+        }
+    }
     if let Some(ucm) = wv.user_content_manager() {
         ucm.register_script_message_handler("rngmsg");
         ucm.register_script_message_handler("rngdom");

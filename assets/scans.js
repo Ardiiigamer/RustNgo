@@ -593,6 +593,27 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
 
   const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
 
+  // Cadres où poser le texte dans la bulle retrouvée, centrés sur elle et loin de son trait :
+  // un encadré garde une petite marge ; dans un ovale, des rectangles inscrits plus ou moins larges
+  // (une ligne longue ou plusieurs lignes courtes), le plus lisible est gardé.
+  function shapeBoxes(s) {
+    if (!s.bubble || !s.shape) return null;
+    const [x, y, w, h] = s.shape;
+    if (w < 8 || h < 8) return null;
+    const cx = x + w / 2, cy = y + h / 2;
+    if (s.kind === 'narration' || (s.fill || 0) >= 0.96) {
+      const m = Math.max(3, Math.min(w, h) * 0.08);
+      return [[x + m, y + m, w - 2 * m, h - 2 * m]];
+    }
+    // bulle hérissée : ses pointes rentrent vers le centre, il faut plus de marge
+    const r = s.kind === 'cri' ? 0.8 : 0.9;
+    const a = (w / 2) * r, b = (h / 2) * r;
+    return [45, 35, 55, 25, 65].map((deg) => {
+      const t = (deg * Math.PI) / 180, hw = a * Math.cos(t), hh = b * Math.sin(t);
+      return [cx - hw, cy - hh, 2 * hw, 2 * hh];
+    });
+  }
+
   function fit(el, maxSize) {
     // plus grande taille de police qui tient dans la bulle
     let lo = Math.max(4, Math.min(6, maxSize * 0.6)), hi = Math.max(lo + 1, Math.min(maxSize, 64));
@@ -626,8 +647,18 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       cover.className = 'rngs-cover';
       const [cx, cy, cw, ch] = s.cover;
       // même couleur que la bulle : la forme ne se voit pas, seuls les coins comptent (lettres d'origine)
-      const rad = s.kind === 'narration' ? '2px' : '10%';
-      cover.style.cssText = `left:${cx * k}px!important;top:${cy * k}px!important;width:${cw * k}px!important;height:${ch * k}px!important;background:${s.shade ? `linear-gradient(to right,${rgb(s.shade[2])},${rgb(s.shade[3])})` : rgb(s.bg)}!important;border-radius:${rad}!important;`;
+      let rad = s.kind === 'narration' ? '2px' : '10%';
+      let [vx, vy, vw, vh] = [cx, cy, cw, ch];
+      // bulle unie retrouvée : tout son intérieur est repeint (aussi les points de suspension ou les bouts
+      // de lettres que la lecture n'a pas vus), sans toucher au trait
+      if (s.bubble && s.shape && !s.shade && s.kind !== 'libre') {
+        const [sx, sy, sw, sh] = s.shape;
+        const rect = s.kind === 'narration' || (s.fill || 0) >= 0.96;
+        const r = rect ? 0.97 : s.kind === 'cri' ? 0.84 : 0.96;
+        [vx, vy, vw, vh] = [sx + (sw * (1 - r)) / 2, sy + (sh * (1 - r)) / 2, sw * r, sh * r];
+        rad = rect ? '4px' : '50%';
+      }
+      cover.style.cssText = `left:${vx * k}px!important;top:${vy * k}px!important;width:${vw * k}px!important;height:${vh * k}px!important;background:${s.shade ? `linear-gradient(to right,${rgb(s.shade[2])},${rgb(s.shade[3])})` : rgb(s.bg)}!important;border-radius:${rad}!important;`;
       if (s.kind === 'libre') cover.style.setProperty('filter', 'blur(2px)', 'important');
       if (s.shade) {
         // ombre de la bulle : le haut fondu sur le bas, chaque bord allant d'un coin à l'autre
@@ -673,7 +704,29 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       const upperKind = s.kind !== 'narration';
       const orig = b.size * k * (upperKind ? 1.35 : 1.0);
       const start = Math.max(Math.min(9, orig * 1.1), orig * (s.kind === 'cri' ? 1.15 : 1.0));
+      const boxes = shapeBoxes(s);
+      const size = () => parseFloat(t.style.getPropertyValue('font-size')) || 0;
+      const put = (r) => {
+        t.style.setProperty('left', r[0] * k + 'px', 'important');
+        t.style.setProperty('top', r[1] * k + 'px', 'important');
+        t.style.setProperty('width', r[2] * k + 'px', 'important');
+        t.style.setProperty('height', r[3] * k + 'px', 'important');
+      };
       const place = () => {
+        if (boxes) {
+          // bulle retrouvée : le cadre qui donne les plus grandes lettres, centré dans la bulle
+          t.style.setProperty('padding', '0px', 'important');
+          let best = null, bestSize = -1;
+          for (const r of boxes) {
+            put(r);
+            fit(t, start);
+            if (size() > bestSize + 0.25) { best = r; bestSize = size(); }
+          }
+          put(best);
+          fit(t, start);
+          if (bestSize >= Math.min(9, start * 0.6)) return;
+          t.style.setProperty('padding', pad + 'px', 'important');
+        }
         t.style.setProperty('left', ax * k + 'px', 'important');
         t.style.setProperty('top', ay * k + 'px', 'important');
         t.style.setProperty('width', aw * k + 'px', 'important');

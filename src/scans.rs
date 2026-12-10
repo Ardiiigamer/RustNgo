@@ -230,7 +230,8 @@ fn make_block(mut g: Vec<&Line>, lang: Lang) -> Option<Block> {
     let y1 = g.iter().map(|l| l.y + l.h).fold(f32::MIN, f32::max);
     let mut sizes: Vec<f32> = g.iter().map(|l| l.size()).collect();
     sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let size = sizes[sizes.len() / 2];
+    // médiane basse : une ligne mal mesurée (boîte trop haute) ne grossit pas une bulle de deux lignes
+    let size = sizes[(sizes.len() - 1) / 2];
     // Vertical : colonnes hautes, ou caractères isolés empilés dans une forme haute et étroite.
     let tall = g.iter().filter(|l| l.vertical()).count();
     let singles = g.iter().filter(|l| l.text.chars().filter(|c| !c.is_whitespace()).count() <= 2).count();
@@ -770,7 +771,12 @@ pub fn ocr_quality(lang: Lang, text: &str) -> f32 {
             Lang::Ja => kn + han,
             _ => han,
         };
-        return n * good - n * (1.0 - good) * 1.5;
+        // lettres coréennes isolées (« ㅎ ») et barres (« | ») : des traits du dessin lus comme du texte ;
+        // la ponctuation ne compte pas (une lecture bruitée en ajoute beaucoup)
+        let stray = text.chars().filter(|c| ('\u{3131}'..='\u{318E}').contains(c) || *c == '|').count() as f32;
+        let letters = text.chars().filter(|c| c.is_alphanumeric()).count() as f32;
+        let n = if lang == Lang::Ko { letters } else { n };
+        return n * good - n * (1.0 - good) * 1.5 - stray * 4.0;
     }
     let mut score = 0.0;
     for w in text.split_whitespace() {
@@ -876,6 +882,8 @@ fn caps_normalize(s: &str) -> String {
 fn clean_text(s: &str, lang: Lang) -> String {
     let mut t = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if lang == Lang::En {
+        // apostrophe typographique (« IT’S ») : la même que l'apostrophe droite pour le dictionnaire
+        t = t.replace(['’', '‘'], "'");
         t = t.trim_start_matches(['•', '·', '*', '|', '_', '¦']).trim().to_string();
         // « IHourLater » (légende collée) → « 1 Hour Later »
         static CAMEL: OnceLock<(Regex, Regex)> = OnceLock::new();
@@ -1050,6 +1058,12 @@ pub struct Style {
     /// épaisseur des traits rapportée à la taille des lettres (0 : non mesurée)
     #[serde(skip)]
     pub weight: f32,
+    /// intérieur de la bulle retrouvée (x, y, largeur, hauteur) et part qu'il occupe dans ce rectangle
+    /// (≈ 0,78 pour un ovale, ≈ 1 pour un encadré) : le français est centré dans la forme, loin du trait
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<[f32; 4]>,
+    #[serde(default)]
+    pub fill: f32,
 }
 
 /// Styles de toutes les bulles d'une page. Le lettrage d'une page est le même d'une bulle à l'autre :
@@ -1204,9 +1218,13 @@ pub fn analyze(img: &Img, b: &Block, page_size: f32) -> Style {
     let mut cover = grow([b.x, b.y, b.w, b.h], cp, w, h);
     // bulle blanche ou encadré de narration uni : on retrouve ses bords pour y loger le français
     let outer: [f32; 4];
+    let mut shape: Option<[f32; 4]> = None;
+    let mut shape_fill = 0.0f32;
     let (area, bubble) = if kind != "libre" && (lbg > 200.0 || kind == "narration") {
         match bubble_region(img, b, bg) {
             Some((r, raw, fill)) => {
+                shape = Some(raw);
+                shape_fill = fill;
                 // tout l'intérieur uni de la bulle, sans jamais toucher son trait (les coins d'une bulle ovale sont exclus)
                 let u = union(r, cover);
                 let g = safe_grow(img, u, bg, raw[2].max(raw[3]));
@@ -1253,9 +1271,13 @@ pub fn analyze(img: &Img, b: &Block, page_size: f32) -> Style {
     let shade = if kind == "libre" {
         None
     } else {
-        corners(img, cover).filter(|c| (0..4).any(|i| (i + 1..4).any(|j| dist(c[i], c[j]) >= 20.0)))
+        corners(img, cover)
+            .filter(|c| (0..4).any(|i| (i + 1..4).any(|j| dist(c[i], c[j]) >= 20.0)))
+            // bulle claire dont un coin du cache tombe sur le dessin (bulle hérissée, ovale étroit) :
+            // ce n'est pas une ombre, le cache reste de la couleur de la bulle
+            .filter(|c| !(bubble && lbg > 200.0 && c.iter().any(|x| lum(*x) < 110.0)))
     };
-    Style { kind: kind.into(), bg, fg, outline, bold: bold || kind == "cri", cover, area, bubble, outer, shade, weight }
+    Style { kind: kind.into(), bg, fg, outline, bold: bold || kind == "cri", cover, area, bubble, outer, shade, weight, shape, fill: shape_fill }
 }
 
 fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
@@ -1359,9 +1381,13 @@ pub fn missed_bubbles(img: &Img, lines: &[Line], max: usize) -> Vec<Missed> {
             dark[gy * gw + gx] = l < 110.0;
         }
     }
-    // encre déjà lue : le rectangle de chaque ligne, un peu élargi (jambages, ponctuation)
+    // encre déjà lue : le rectangle de chaque ligne, un peu élargi (jambages, ponctuation). Une « ligne »
+    // démesurée (bruit lu sur tout un pan du dessin) ne couvre rien : elle cacherait une vraie bulle.
+    let mut hs: Vec<f32> = lines.iter().map(|l| l.h).collect();
+    hs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let tall = hs.get(hs.len() / 2).copied().unwrap_or(0.0) * 3.5;
     let mut read = vec![false; n];
-    for l in lines {
+    for l in lines.iter().filter(|l| l.h <= tall.max(60.0)) {
         let (mx, my) = (l.h * 0.5, l.h * 0.3);
         let gx0 = ((l.x - mx).max(0.0) as usize / s).min(gw);
         let gy0 = ((l.y - my).max(0.0) as usize / s).min(gh);
@@ -1482,6 +1508,40 @@ pub fn missed_bubbles(img: &Img, lines: &[Line], max: usize) -> Vec<Missed> {
     found
 }
 
+/// La relecture d'une bulle garde-t-elle ce que la première lecture y avait trouvé ? (au moins 85 % des
+/// lettres, dans l'ordre). Une bulle hérissée relue peut voir ses pointes comme des lettres et perdre
+/// les vraies : cette relecture-là est écartée.
+pub fn rereading_keeps(old: &str, new: &str) -> bool {
+    rereading_keeps_at(old, new, 85)
+}
+
+/// Relecture d'une bulle déjà lue (pour corriger des lettres) : elle peut en changer quelques-unes, pas
+/// remplacer le texte (80 % des lettres gardées, 60 % pour un texte très court comme « ANP » → AND).
+pub fn rereading_fixes(old: &str, new: &str) -> bool {
+    let n = old.chars().filter(|c| c.is_alphanumeric()).count();
+    rereading_keeps_at(old, new, if n >= 8 { 80 } else { 60 })
+}
+
+/// Même chose avec le pourcentage de lettres à garder.
+pub fn rereading_keeps_at(old: &str, new: &str, percent: usize) -> bool {
+    let flat = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect::<Vec<char>>();
+    let (a, b) = (flat(old), flat(new));
+    if a.is_empty() {
+        return true;
+    }
+    // plus longue sous-suite commune (textes courts : quelques centaines de lettres au plus)
+    let mut row = vec![0usize; b.len() + 1];
+    for ca in &a {
+        let mut diag = 0;
+        for (j, cb) in b.iter().enumerate() {
+            let up = row[j + 1];
+            row[j + 1] = if ca == cb { diag + 1 } else { up.max(row[j]) };
+            diag = up;
+        }
+    }
+    row[b.len()] * 100 >= a.len() * percent
+}
+
 pub fn bubble_region(img: &Img, b: &Block, bg: [u8; 3]) -> Option<([f32; 4], [f32; 4], f32)> {
     let m = (b.w.max(b.h) * 1.2).max(b.size * 4.0);
     let wx0 = (b.x - m).max(0.0) as usize;
@@ -1578,12 +1638,17 @@ pub fn bubble_region(img: &Img, b: &Block, bg: [u8; 3]) -> Option<([f32; 4], [f3
     let (mut minx, mut miny, mut maxx, mut maxy) = (usize::MAX, usize::MAX, 0usize, 0usize);
     let mut touches = [0usize; 4];
     let mut count = 0usize;
+    // étendue de chaque rangée et de chaque colonne : le corps de la bulle, sans sa queue
+    let (mut rx0, mut rx1) = (vec![usize::MAX; wh], vec![0usize; wh]);
     while let Some((x, y)) = stack.pop() {
         count += 1;
         minx = minx.min(x);
         miny = miny.min(y);
         maxx = maxx.max(x);
         maxy = maxy.max(y);
+        let ly = y - wy0;
+        rx0[ly] = rx0[ly].min(x);
+        rx1[ly] = rx1[ly].max(x);
         if x == wx0 {
             touches[0] += 1;
         }
@@ -1636,7 +1701,22 @@ pub fn bubble_region(img: &Img, b: &Block, bg: [u8; 3]) -> Option<([f32; 4], [f3
     let x1 = (rr[0] + rr[2]).max(b.x + b.w);
     let y1 = (rr[1] + rr[3]).max(b.y + b.h);
     let fill = (count as f32 / ((bw + 1.0) * (bh + 1.0)).max(1.0) * 1.15).min(1.0);
-    Some(([x0, y0, x1 - x0, y1 - y0], [minx as f32, miny as f32, bw, bh], fill))
+    // corps de la bulle : les rangées et les colonnes assez larges (la queue, étroite, n'en fait pas partie) ;
+    // c'est autour de son centre que le français est posé
+    // (les rangées d'abord : une queue verticale est étroite ; puis les colonnes de ces rangées-là)
+    let widest = (0..wh).filter(|y| rx0[*y] != usize::MAX).map(|y| rx1[y] - rx0[y]).max().unwrap_or(0);
+    let rows: Vec<usize> = (0..wh).filter(|y| rx0[*y] != usize::MAX && (rx1[*y] - rx0[*y]) * 100 >= widest * 45).collect();
+    let body = match (rows.first(), rows.last()) {
+        (Some(&ra), Some(&rb)) => {
+            let ca = rows.iter().map(|y| rx0[*y]).min().unwrap_or(minx);
+            let cb = rows.iter().map(|y| rx1[*y]).max().unwrap_or(maxx);
+            let (bx0, bx1) = (ca.saturating_sub(r).max(minx), (cb + r).min(maxx));
+            let (by0, by1) = ((ra + wy0).saturating_sub(r).max(miny), (rb + wy0 + r).min(maxy));
+            [bx0 as f32, by0 as f32, (bx1 - bx0) as f32, (by1 - by0) as f32]
+        }
+        _ => [minx as f32, miny as f32, bw, bh],
+    };
+    Some(([x0, y0, x1 - x0, y1 - y0], body, fill))
 }
 
 // ------------------------------------------------------------------ traduction (premier jet)
@@ -3190,6 +3270,20 @@ mod tests {
     }
 
     #[test]
+    fn relecture_gardee() {
+        assert!(rereading_keeps("I'M HANSLER,", "I’M HANSLER, WHY?"));
+        assert!(rereading_keeps("WA... WHO THE HELL ARE YOU", "WH... WHO THE HELL ARE YOU PEOPLE...?"));
+        assert!(rereading_keeps("", "WH-WHAT THE—?!"));
+        // pointes d'une bulle hérissée lues comme des lettres, le début perdu
+        assert!(!rereading_keeps("조심해! 누가 따라오고 있어!", "소 이 즈 신 ㅎ |! , 누가 따라오고 있어! . 혈"));
+        // relecture qui corrige des lettres : acceptée ; qui remplace le texte : refusée
+        assert!(rereading_fixes("WHAT... IS COINC ON...", "WHAT... IS GOING ON..."));
+        assert!(rereading_fixes("ANP", "AND"));
+        assert!(!rereading_fixes("조심해! 누가 따라오 고 있어!", "소 이 즈 신 ㅎ |! , 누가 따라오고 있어! . 혈"));
+        assert!(ocr_quality(Lang::Ko, "조심해! 누가 따라오 고 있어!") > ocr_quality(Lang::Ko, "소 이 즈 신 ㅎ |! , 누가 따라오고 있어! . 혈"));
+    }
+
+    #[test]
     fn memoire() {
         let mut m = Memory::default();
         m.correct("site/serie", "지훈아, 어제 왜 안 왔어?", "Jihoon, pourquoi t'es pas venu hier ?", "Ji-hoon, pourquoi t'es pas venu hier ?");
@@ -3258,6 +3352,7 @@ mod tests {
         assert_eq!(clean_text("THEY KILLED THE MEN", Lang::En), "THEY KILLED THE MEN");
         assert_eq!(clean_text("IT'S NOT JUST US-THEY'VE BROKEN THROUGH", Lang::En), "IT'S NOT JUST US—THEY'VE BROKEN THROUGH");
         assert_eq!(clean_text("A WELL-KNOWN X-RAY", Lang::En), "A WELL-KNOWN X-RAY");
+        assert_eq!(clean_text("NOT JUST US-THEY’VE BROKEN", Lang::En), "NOT JUST US—THEY'VE BROKEN");
         assert_eq!(clean_text("DO-DON'T TELL ME..!!", Lang::En), "DO-DON'T TELL ME..!!");
         // trois lettres changées sur quatre : ce n'est plus une correction (« UGRC » ≠ HERE)
         assert_eq!(dict_fix("ugrc"), None);

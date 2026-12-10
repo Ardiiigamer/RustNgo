@@ -445,9 +445,11 @@ const bridge = (() => {
     const w = wait.get(m.id);
     if (w) { wait.delete(m.id); w(m); }
   };
-  if (window.chrome && window.chrome.webview) {
-    send = (s) => window.chrome.webview.postMessage(s);
-    window.chrome.webview.addEventListener('message', (e) => recv(e.data));
+  // messagerie de RustNgo (WebView2 ; sous Linux, la même ligne devient window.__rngwv)
+  const host = window.chrome && window.chrome.webview;
+  if (host) {
+    send = (s) => host.postMessage(s);
+    host.addEventListener('message', (e) => recv(e.data));
   } else if (window.RustNgoVols) {
     send = (s) => window.RustNgoVols.postMessage(s);
     window.RustNgoVols.onmessage = (e) => recv(e.data);

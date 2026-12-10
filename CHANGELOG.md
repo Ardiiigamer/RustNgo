@@ -2,6 +2,13 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.6.3 (10 décembre 2026) : Texte bien centré dans les bulles, page Vols sous Linux
+
+- Traduction des scans : le texte traduit est centré dans la bulle, lisible et loin de son contour. Dans une bulle ovale, RustNgo essaie plusieurs formes de texte et garde celle qui donne les plus grandes lettres ; dans une bulle hérissée, il garde plus de marge.
+- Traduction des scans : tout l’intérieur d’une bulle unie est repeint, aussi les points de suspension et les bouts de lettres que la lecture n’avait pas vus, et une bulle hérissée n’a plus de rectangle grisé sur ses pointes.
+- Traduction des scans : une relecture qui remplace le texte au lieu de le corriger est écartée (les pointes d’une bulle hérissée lues comme des lettres).
+- Linux : la page Vols pas chers fonctionne de nouveau. Ses réglages n’arrivaient pas jusqu’à elle et un morceau de script s’affichait en haut de la page.
+
 ## 0.6.2 (10 décembre 2026) : Bulles oubliées, bégaiements, lettres mieux lues
 
 - Traduction des scans : les bulles et les lignes que la lecture avait sautées sont retrouvées. Chaque bulle blanche où il reste de l’encre non lue est relue seule, agrandie, le dessin autour effacé (« I’M HANSLER, » lu sans le « WHY? » du dessous, « WH-WHAT THE—?! » pas lu du tout).
