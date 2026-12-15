@@ -53,6 +53,11 @@ footer{margin:10px 0 0 58px;color:var(--muted);font-size:12.5px}
 const CURRENT = '__VERSION__';
 // sujets : scans (traduction des scans), trad (sous-titres, pages, traducteur), pubs (bloqueur, pop-ups), vols, secu, nav (navigateur, confort)
 const V = [
+  { v: '0.9.0', d: '15 décembre 2026', t: 'Navigateur épuré : réglages rapides, page Paramètres, barre d’outils à la carte', s: ['nav'], i: [
+    'Le bouton ⚙ ouvre des réglages rapides sur le côté : couleur, mode sombre, barre de favoris, langue de traduction, bloqueur, mode économie, et des raccourcis vers les autres panneaux.',
+    'Tous les paramètres sont dans un onglet « Paramètres », rangés par thème (Général, Recherche, Apparence, Langue et traduction, Confidentialité, Bloqueur…), avec une recherche. On y arrive par « Tous les paramètres » ou par le menu ⋮. « Plus » à côté d’un thème des réglages rapides ouvre directement la bonne page.',
+    'Barre d’outils épurée et à la carte : nouveau menu ⋮ avec toutes les fonctions. Chaque bouton s’affiche ou se cache (menu ⋮ > Barre d’outils, clic droit sur un bouton, ou Paramètres > Apparence). Les boutons des téléchargements et de la traduction réapparaissent seuls quand ils servent.',
+  ] },
   { v: '0.8.1', d: '15 décembre 2026', t: 'Extensions plus faciles à installer, YouTube, traduction en turc et en chinois mieux écrite', s: ['nav', 'scans', 'pubs'], i: [
     'Extensions : le bouton « Ajouter à Chrome » du Chrome Web Store installe maintenant l’extension dans RustNgo, au lieu de lancer un téléchargement bloqué à 0 octet. Les grosses extensions passent aussi : AdBlock, avec ses 340 Mo de listes, était refusée.',
     'Extensions : sur la page d’une extension déjà installée, le bouton de la barre d’adresse indique « Installée dans RustNgo ✓ » et ouvre le menu des extensions.',

@@ -10,7 +10,7 @@ Site : <https://ardiiigamer.github.io/RustNgo/> · Téléchargement : [Windows](
 
 *[English version](README.md) · [中文简介](README.md#中文简介)*
 
-L'interface est en français, en anglais et en chinois : RustNgo suit la langue du système (Réglages > Langue pour la changer).
+L'interface est en français, en anglais et en chinois : RustNgo suit la langue du système (Paramètres > Langue et traduction pour la changer).
 
 <p align="center">
   <img src="docs/screenshots/scan-translation-fr.png" width="760" alt="Une page de BD coréenne en deux cases, à côté de la même page dont les trois bulles sont traduites en français par RustNgo">
@@ -43,10 +43,11 @@ L'interface est en français, en anglais et en chinois : RustNgo suit la langue 
 - **Traduction des scans** (bouton 文A) : les bulles des manhwa, manga, manhua et scans anglais sont lues sur l'image (OCR de Windows) et remplacées par leur traduction (français, anglais, chinois ou turc ; le turc passe par Google), à la taille et au style de l'original. Noms et clans gardés tels quels, corrections retenues pour toute la série, images AVIF prises en charge.
 - **Sous-titres et textes de page en français** : fichiers `.vtt`, `.srt` et `.ass`, pistes des vidéos, sous-titres affichés par les lecteurs ; bouton « Traduire le texte de la page ».
 - **Traducteur hors ligne sur le PC** (`rustngo-traducteur.exe`) : modèles OPUS-MT compressés, moteur ONNX Runtime, vers le français, l’anglais ou le chinois. Il prend le relais quand Google refuse, ou remplace Google entièrement (réglage « Service de traduction »). Les modèles se téléchargent une seule fois, version figée et vérifiée par empreinte SHA-256.
-- **Barre d'adresse** avec suggestions pendant la frappe (onglets ouverts, favoris, historique, commandes comme « réglages » ou « vols ») et recherche dans les onglets (`Ctrl+Maj+A`).
+- **Barre d'adresse** avec suggestions pendant la frappe (onglets ouverts, favoris, historique, commandes comme « paramètres » ou « vols ») et recherche dans les onglets (`Ctrl+Maj+A`).
+- **Interface épurée et à la carte** : une barre d'outils réduite à l'essentiel, un menu ⋮ avec toutes les fonctions, et chaque bouton à afficher ou cacher (clic droit sur un bouton, ou Paramètres > Apparence). Le bouton ⚙ ouvre des réglages rapides sur le côté ; tous les autres sont dans l'onglet **Paramètres**, rangés par thème avec une recherche, comme dans Chrome.
 - **Page Nouvel onglet** avec « Reprendre la lecture » (dernier chapitre de chaque série et où la lecture s'est arrêtée), favoris et sites les plus visités ; **plein écran** (`F11`).
 - **Page des nouveautés** et **mises à jour sans fermer à la main** : quand une nouvelle version est prête, RustNgo propose de redémarrer et rouvre les onglets.
-- **Navigateur par défaut** : un bouton dans les Réglages inscrit RustNgo auprès de Windows ; les liens cliqués dans les autres applications s'ouvrent dans un nouvel onglet.
+- **Navigateur par défaut** : un bouton dans les Paramètres inscrit RustNgo auprès de Windows ; les liens cliqués dans les autres applications s'ouvrent dans un nouvel onglet.
 - **Statistiques du bloqueur** (jour par jour, domaines les plus bloqués) et **« Lire plus tard »** : le texte d'un article gardé sur l'appareil, lisible sans connexion.
 - **Synchronisation PC ↔ téléphone (désactivée par défaut)** : favoris, historique, lectures de scans et onglets ouverts, échangés directement par le Wi-Fi de la maison. Association avec un code à 6 chiffres comparé sur les deux écrans (échange de clés X25519), puis chaque échange est chiffré (ChaCha20-Poly1305). Aucun serveur, rien ne passe par Internet.
 - **Assistant Claude (optionnel, désactivé par défaut)** : accès local uniquement (canal nommé Windows + jeton aléatoire), confirmation à chaque action, onglets privés et sites sensibles exclus.

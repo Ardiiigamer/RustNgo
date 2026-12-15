@@ -60,6 +60,7 @@ const SUGGEST_HTML: &str = include_str!("../../ui/suggest.html");
 const NEWTAB_HTML: &str = include_str!("../../ui/newtab.html");
 const VOLS_HTML: &str = include_str!("../../ui/vols.html");
 const NOUVEAUTES_HTML: &str = include_str!("../../ui/nouveautes.html");
+const REGLAGES_HTML: &str = include_str!("../../ui/reglages.html");
 const AIRPORTS_JSON: &str = include_str!("../../assets/airports.json");
 use rustngo::security::SECURITY_JS;
 const ICON_RGBA: &[u8] = include_bytes!("../../assets/icon64.rgba");
@@ -630,6 +631,8 @@ const NEWTAB: &str = "rustngo:newtab";
 const VOLS: &str = "rustngo:vols";
 /// Page des nouveautés (historique des versions)
 const NOUVEAUTES: &str = "rustngo:nouveautes";
+/// Tous les paramètres, dans un onglet (le bouton ⚙ ouvre seulement les réglages rapides sur le côté)
+const REGLAGES: &str = "rustngo:parametres";
 
 /// Pages intégrées à RustNgo (chargées en HTML, sans adresse web)
 /// Raccourci de la barre des tâches (« --tache=vols ») : transmis comme « rustngo:tache:vols ».
@@ -644,7 +647,7 @@ pub(crate) fn task_arg(a: &str) -> Option<String> {
 const LATER: &str = "rustngo:plustard:";
 
 fn is_internal(url: &str) -> bool {
-    url == NEWTAB || url == VOLS || url == NOUVEAUTES || url.starts_with(LATER)
+    url == NEWTAB || url == VOLS || url == NOUVEAUTES || url == REGLAGES || url.starts_with(LATER)
 }
 
 const SCANS_JS: &str = include_str!("../../assets/scans.js");
@@ -706,6 +709,10 @@ fn bridge_html(s: String) -> String {
 #[cfg(target_os = "linux")]
 fn bridge_html(s: String) -> String {
     wv2::bridge_html(&s)
+}
+
+fn reglages_html(nonce: &str) -> String {
+    bridge_html(REGLAGES_HTML.replace("__NONCE__", nonce))
 }
 
 fn vols_html(nonce: &str) -> String {
@@ -838,6 +845,8 @@ struct App {
     /// fenêtre d'une extension ouverte sous la barre (identifiant, vue)
     ext_popup: Option<(String, WebView)>,
     ext_blur: Option<(String, Instant)>,
+    /// section à montrer à l'ouverture de la page « Paramètres »
+    prefs_goto: String,
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     browser_args: String,
     bookmarks: Bookmarks,
@@ -1195,6 +1204,7 @@ pub fn main() {
         ext_msg: String::new(),
         ext_popup: None,
         ext_blur: None,
+        prefs_goto: String::new(),
         browser_args: browser_args.clone(),
         bookmarks,
         import_msg: String::new(),
@@ -1403,6 +1413,16 @@ impl App {
             let _ = s.reload();
         }
         self.refresh_newtabs();
+        // page « Paramètres » ouverte : refaite dans la nouvelle langue, sur la section de la langue
+        let html = rustngo::i18n::page(&reglages_html(&self.vols_nonce));
+        for t in self.tabs.iter().filter(|t| t.url == REGLAGES) {
+            if let Some(wv) = &t.wv {
+                let _ = wv.load_html(&html);
+            }
+        }
+        if self.tabs.iter().any(|t| t.url == REGLAGES) {
+            self.prefs_goto = "langue".into();
+        }
         // images de scans déjà traduites : dans l'ancienne langue
         if let Ok(mut c) = self.scans_images.lock() {
             *c = Default::default();
@@ -1627,6 +1647,7 @@ impl App {
         if self.panel_dirty {
             self.panel_dirty = false;
             self.push_panel();
+            self.push_prefs(None);
         }
     }
 
@@ -1765,6 +1786,10 @@ impl App {
                             } else if real == NOUVEAUTES {
                                 if let Some(wv) = &self.tabs[i].wv {
                                     let _ = wv.load_html(&rustngo::i18n::page(&NOUVEAUTES_HTML.replace("__VERSION__", env!("CARGO_PKG_VERSION"))));
+                                }
+                            } else if real == REGLAGES {
+                                if let Some(wv) = &self.tabs[i].wv {
+                                    let _ = wv.load_html(&rustngo::i18n::page(&reglages_html(&self.vols_nonce)));
                                 }
                             } else if let Some(lid) = real.strip_prefix(LATER) {
                                 let html = self.later_html(lid);
@@ -2493,6 +2518,106 @@ impl App {
             })
             .collect();
         json!({"on": cfg!(windows), "items": items, "busy": self.ext_busy, "message": self.ext_msg})
+    }
+
+    /// Nom affiché d'un bouton facultatif de la barre d'outils.
+    fn tb_label(b: &str) -> &'static str {
+        match b {
+            "priv" => "Navigation privée",
+            "extensions" => "Extensions",
+            "vols" => "Vols pas chers",
+            "scans" => "Traduire les scans",
+            "library" => "Bibliothèque de scans",
+            "bookmarks" => "Favoris",
+            "downloads" => "Téléchargements",
+            "history" => "Historique",
+            "system" => "Nettoyage et optimisation",
+            "claude" => "Accès Claude",
+            _ => "",
+        }
+    }
+
+    /// Affiche ou retire un bouton de la barre (l'ordre reste celui de la barre).
+    fn toggle_tb_button(&mut self, b: &str) {
+        let mut on: Vec<String> = self.settings.toolbar_buttons.clone();
+        if on.iter().any(|x| x == b) {
+            on.retain(|x| x != b);
+        } else {
+            on.push(b.to_string());
+        }
+        let ordered: Vec<&str> = rustngo::store::TOOLBAR_BUTTONS.iter().copied().filter(|x| on.iter().any(|o| o == x)).collect();
+        self.set_setting("toolbar_buttons", json!(ordered));
+        self.ui_dirty = true;
+    }
+
+    /// Menu ⋮ de la barre d'outils : toutes les fonctions, y compris celles dont le bouton est caché.
+    fn main_menu(&mut self, x: f64, y: f64) {
+        use sys::MenuItem as M;
+        let scans_on = self.tabs.get(self.active).map(|t| t.ts.scans_on.get()).unwrap_or(false);
+        let private = self.tabs.get(self.active).map(|t| t.private).unwrap_or(false);
+        let mut tools: Vec<M> = Vec::new();
+        for (i, b) in rustngo::store::TOOLBAR_BUTTONS.iter().enumerate() {
+            if *b == "extensions" && !cfg!(windows) {
+                continue;
+            }
+            tools.push(M::check(100 + i as u32, Self::tb_label(b), self.settings.toolbar_buttons.iter().any(|x| x == b)));
+        }
+        tools.push(M::Sep);
+        tools.push(M::new(130, "Remettre la barre d'origine"));
+        let mut items = vec![
+            M::new(1, "Nouvel onglet"),
+            M::check(2, "Navigation privée dans cet onglet", private),
+            M::Sep,
+            M::new(10, "Historique"),
+            M::new(11, "Téléchargements"),
+            M::new(12, "Favoris"),
+            M::new(13, "Bibliothèque de scans"),
+        ];
+        if cfg!(windows) {
+            items.push(M::new(14, "Extensions"));
+        }
+        items.extend([
+            M::Sep,
+            M::check(20, "Traduire les scans", scans_on),
+            M::new(21, "Mode lecture"),
+            M::new(22, "Rechercher dans la page"),
+            M::new(23, "Vols pas chers"),
+            M::Sep,
+            M::new(30, "Nettoyage et optimisation"),
+            M::new(31, "Synchronisation avec le téléphone"),
+            M::new(32, "Accès Claude"),
+            M::Sep,
+            M::Sub { label: rustngo::i18n::tr("Barre d'outils"), items: tools },
+            M::new(40, "Paramètres"),
+            M::new(41, "Nouveautés"),
+        ]);
+        match self.popup(&items, x, y, false) {
+            1 => self.action("newTab"),
+            2 => self.action("togglePrivate"),
+            10 => self.toggle_panel("history"),
+            11 => self.toggle_panel("downloads"),
+            12 => self.toggle_panel("bookmarks"),
+            13 => self.toggle_panel("library"),
+            14 => self.toggle_panel("extensions"),
+            20 => self.action("scans"),
+            21 => self.action("reader"),
+            22 => self.action("find"),
+            23 => self.action("vols"),
+            30 => self.toggle_panel("system"),
+            31 => self.toggle_panel("sync"),
+            32 => self.toggle_panel("claude"),
+            40 => self.open_settings(""),
+            41 => self.action("nouveautes"),
+            130 => {
+                self.set_setting("toolbar_buttons", json!(rustngo::store::toolbar_default()));
+                self.ui_dirty = true;
+            }
+            n if (100..100 + rustngo::store::TOOLBAR_BUTTONS.len() as u32).contains(&n) => {
+                let b = rustngo::store::TOOLBAR_BUTTONS[(n - 100) as usize];
+                self.toggle_tb_button(b);
+            }
+            _ => {}
+        }
     }
 
     /// Barre de favoris affichée ? (réglage : toujours, sur les nouveaux onglets, jamais)
@@ -3594,6 +3719,11 @@ impl App {
         let _ = self.toolbar.evaluate_script(&js);
         for wv in [&self.sidebar, &self.panel, &self.suggest].into_iter().flatten() {
             let _ = wv.evaluate_script(&js);
+        }
+        for t in self.tabs.iter().filter(|t| t.url == REGLAGES) {
+            if let Some(wv) = &t.wv {
+                let _ = wv.evaluate_script(&js);
+            }
         }
     }
 
@@ -4865,6 +4995,7 @@ impl App {
                 }
             }
             "history" | "downloads" | "settings" | "shield" | "system" | "claude" | "bookmarks" | "sync" => self.toggle_panel(a),
+            "allSettings" => self.open_settings(""),
             "nextTab" => {
                 let n = (self.active + 1) % self.tabs.len();
                 self.show_tab(n);
@@ -5211,13 +5342,14 @@ impl App {
             "claudeOn": self.settings.claude_enabled, "claudePending": self.claude.pending.len(),
             "groups": self.groups, "vertical": self.settings.vertical_tabs,
             "chapter": a.chapter.as_ref().filter(|_| !a.private).map(|c| json!({"followed": self.library.is_followed(&c.series), "name": c.name, "num": c.num})),
-            "unread": self.library.unread_total(), "reader": a.reader, "article": a.article,
+            "unread": self.library.unread_total(), "reader": a.reader, "article": a.article && a.url.starts_with("http"),
             "eco": self.eco_active(), "maximized": self.window.is_maximized(), "nativeFrame": cfg!(target_os = "linux"),
             "syncOn": self.settings.sync_enabled, "syncAsk": self.phone_asking(),
             "zoom": if (a.zoom - 1.0).abs() < 0.005 { 0 } else { (a.zoom * 100.0).round() as i64 },
             "find": if self.find_open { json!({"q": self.find_q, "i": self.find_res.0, "n": self.find_res.1}) } else { Value::Null },
             "bm": bm_state,
             "ext": ext_state,
+            "tb": self.settings.toolbar_buttons,
         });
         let js = format!("U({state})");
         let _ = self.toolbar.evaluate_script(&js);
@@ -5292,6 +5424,21 @@ impl App {
                 if let Some(d) = dir {
                     if !self.window.is_maximized() {
                         let _ = self.window.drag_resize_window(d);
+                    }
+                }
+            }
+            // menu ⋮ : tout ce qui n'est pas dans la barre
+            "mainMenu" => self.main_menu(m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0)),
+            // clic droit sur un bouton facultatif de la barre
+            "tbMenu" => {
+                let b = m["b"].as_str().unwrap_or("").to_string();
+                if rustngo::store::TOOLBAR_BUTTONS.contains(&b.as_str()) {
+                    use sys::MenuItem as M;
+                    let items = [M::new(1, "Retirer de la barre d'outils"), M::Sep, M::new(2, "Personnaliser la barre d'outils…")];
+                    match self.popup(&items, m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0), false) {
+                        1 => self.toggle_tb_button(&b),
+                        2 => self.open_settings("apparence"),
+                        _ => {}
                     }
                 }
             }
@@ -5717,8 +5864,12 @@ impl App {
     }
 
     fn panel_data(&self) -> Value {
+        self.panel_data_for(&self.panel_kind)
+    }
+
+    fn panel_data_for(&self, kind: &str) -> Value {
         let active = self.tabs.get(self.active);
-        match self.panel_kind.as_str() {
+        match kind {
             "downloads" => {
                 let items: Vec<&Download> = self.downloads.items.iter().rev().collect();
                 json!({"items": items, "recycle": self.settings.use_recycle_bin})
@@ -5831,6 +5982,49 @@ impl App {
         }
     }
 
+    /// Page « Paramètres » ouverte dans un onglet : mêmes données que le panneau des réglages.
+    /// `goto` : section à montrer (ouverte depuis les réglages rapides ou le menu).
+    fn push_prefs(&mut self, only: Option<u32>) {
+        let goto = std::mem::take(&mut self.prefs_goto);
+        let ids: Vec<u32> = self.tabs.iter().filter(|t| t.url == REGLAGES && only.map(|o| o == t.id).unwrap_or(true)).map(|t| t.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let mut data = self.panel_data_for("settings");
+        if !goto.is_empty() {
+            data["goto"] = json!(goto);
+        }
+        let js = format!("window.P&&P('settings',{data})");
+        for id in ids {
+            if let Some(wv) = self.idx_of(id).and_then(|i| self.tabs[i].wv.as_ref()) {
+                let _ = wv.evaluate_script(&js);
+            }
+        }
+    }
+
+    fn prefs_ready(&mut self, id: u32) {
+        self.push_prefs(Some(id));
+        let a = &self.settings.accent;
+        let ok = a.len() == 7 && a.starts_with('#') && a[1..].chars().all(|c| c.is_ascii_hexdigit());
+        if let Some(wv) = self.idx_of(id).and_then(|i| self.tabs[i].wv.as_ref()) {
+            let _ = wv.evaluate_script(&format!("window.ACC&&ACC({})", json!(if ok { a.as_str() } else { "" })));
+        }
+    }
+
+    /// Ouvre (ou ramène) l'onglet « Paramètres », à une section si besoin ; les réglages rapides se ferment.
+    fn open_settings(&mut self, section: &str) {
+        if self.panel_kind == "settings" {
+            self.close_panel();
+        }
+        self.prefs_goto = section.to_string();
+        if let Some(i) = self.tabs.iter().position(|t| t.url == REGLAGES) {
+            self.show_tab(i);
+            self.push_prefs(None);
+        } else {
+            self.open_tab(REGLAGES, false, true, true);
+        }
+    }
+
     fn push_panel(&mut self) {
         if let Some(p) = &self.panel {
             let js = format!("P({},{})", json!(self.panel_kind), self.panel_data());
@@ -5850,6 +6044,10 @@ impl App {
             "jsError" => debug_log(&self.paths, &format!("panneau : {}", m["m"])),
             "i18nMissing" => debug_log(&self.paths, &format!("à traduire (panneau) : {}", m["list"])),
             "close" => self.close_panel(),
+            "openSettings" => {
+                let section = m["section"].as_str().unwrap_or("").to_string();
+                self.open_settings(&section);
+            }
             "open" => {
                 let url = m["url"].as_str().unwrap_or("").to_string();
                 self.navigate(&url, m["newTab"].as_bool().unwrap_or(false));
@@ -6002,7 +6200,9 @@ impl App {
             }
             "showPanel" => {
                 let name = m["name"].as_str().unwrap_or("").to_string();
-                if ["sync", "settings"].contains(&name.as_str()) && name != self.panel_kind {
+                // liens des réglages rapides et de la page Paramètres vers les autres panneaux
+                let known = ["sync", "settings", "history", "downloads", "bookmarks", "library", "extensions", "system", "claude"];
+                if known.contains(&name.as_str()) && name != self.panel_kind {
                     self.toggle_panel(&name);
                 }
             }
@@ -6270,6 +6470,9 @@ impl App {
         let phone_changed = old.sync_enabled != s.sync_enabled;
         let lang_changed = old.language != s.language;
         let _ = save_json(&self.paths.settings(), &self.settings);
+        // réglages rapides, page « Paramètres » et barre (boutons affichés) suivent le changement
+        self.panel_dirty = true;
+        self.ui_dirty = true;
         if rebuild_filters {
             self.start_filters(false);
         }
@@ -6654,7 +6857,21 @@ impl App {
             return;
         }
         let Some(i) = self.idx_of(id) else { return };
-        if self.tabs[i].url != VOLS || !(source.is_empty() || source.starts_with("about:") || source.starts_with("data:")) {
+        let internal_source = source.is_empty() || source.starts_with("about:") || source.starts_with("data:");
+        if self.tabs[i].url == REGLAGES && internal_source {
+            // page « Paramètres » : jeton de la session, puis le même traitement que le panneau
+            if let Ok(m) = serde_json::from_str::<Value>(msg) {
+                if m["n"].as_str() == Some(self.vols_nonce.as_str()) {
+                    if m["t"].as_str() == Some("ready") {
+                        self.prefs_ready(id);
+                    } else {
+                        self.on_panel(msg);
+                    }
+                }
+            }
+            return;
+        }
+        if self.tabs[i].url != VOLS || !internal_source {
             return;
         }
         let Ok(m) = serde_json::from_str::<Value>(msg) else { return };

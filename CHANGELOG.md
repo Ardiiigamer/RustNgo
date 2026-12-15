@@ -1,6 +1,12 @@
 # Journal des versions
 
-Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
+Le même contenu s'affiche dans RustNgo : menu ⋮ > « Nouveautés ».
+
+## 0.9.0 (15 décembre 2026) : Navigateur épuré : réglages rapides, page Paramètres, barre d’outils à la carte
+
+- Le bouton ⚙ ouvre des réglages rapides sur le côté : couleur, mode sombre, barre de favoris, langue de traduction, bloqueur, mode économie, et des raccourcis vers les autres panneaux.
+- Tous les paramètres sont dans un onglet « Paramètres », rangés par thème (Général, Recherche, Apparence, Langue et traduction, Confidentialité, Bloqueur…), avec une recherche. On y arrive par « Tous les paramètres » ou par le menu ⋮. « Plus » à côté d’un thème des réglages rapides ouvre directement la bonne page.
+- Barre d’outils épurée et à la carte : nouveau menu ⋮ avec toutes les fonctions. Chaque bouton s’affiche ou se cache (menu ⋮ > Barre d’outils, clic droit sur un bouton, ou Paramètres > Apparence). Les boutons des téléchargements et de la traduction réapparaissent seuls quand ils servent.
 
 ## 0.8.1 (15 décembre 2026) : Extensions plus faciles à installer, YouTube, traduction en turc et en chinois mieux écrite
 

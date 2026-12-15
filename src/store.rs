@@ -53,6 +53,9 @@ pub struct Settings {
     /// barre de favoris sous la barre d'adresse : "always", "newtab" (sur les nouveaux onglets), "never"
     #[serde(default = "bar_default")]
     pub bookmarks_bar: String,
+    /// boutons facultatifs affichés dans la barre d'outils (les autres restent dans le menu ⋮)
+    #[serde(default = "toolbar_default")]
+    pub toolbar_buttons: Vec<String>,
     /// langue vers laquelle les scans et les pages sont traduits : "" (celle de l'interface), "fr", "en", "zh", "tr"
     #[serde(default)]
     pub scans_target: String,
@@ -328,6 +331,7 @@ impl Default for Settings {
             translator: "auto".into(),
             scans_target: String::new(),
             bookmarks_bar: bar_default(),
+            toolbar_buttons: toolbar_default(),
             discard_after_min: 30,
             cache_max_mb: 250,
             history_days: 30,
@@ -548,7 +552,8 @@ pub fn bare_url(url: &str) -> &str {
 
 /// Commandes de RustNgo accessibles depuis la barre (nom, action, panneau ?).
 const COMMANDS: &[(&str, &str)] = &[
-    ("Réglages", "panel:settings"),
+    ("Paramètres", "allSettings"),
+    ("Réglages rapides", "panel:settings"),
     ("Historique", "panel:history"),
     ("Téléchargements", "panel:downloads"),
     ("Favoris", "panel:bookmarks"),
@@ -590,10 +595,12 @@ pub fn omnibox(q: &str, tabs: &[(u32, String, String)], favs: &[Bookmark], hist:
     }
     // commandes : chaque mot tapé commence un mot du nom (« tele » → Téléchargements)
     if !tabs_only && fq.chars().count() >= 3 {
+        // nom français ou nom dans la langue de l'interface (« settings » trouve Paramètres)
         for (name, act) in COMMANDS {
-            let words: Vec<String> = fold(name).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect();
+            let shown = crate::i18n::tr(name);
+            let words: Vec<String> = format!("{} {}", fold(name), fold(&shown)).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect();
             if toks.iter().all(|t| words.iter().any(|w| w.starts_with(t))) {
-                out.push(Sugg { kind: "cmd", title: name.to_string(), url: String::new(), tab: None, act: act.to_string() });
+                out.push(Sugg { kind: "cmd", title: shown, url: String::new(), tab: None, act: act.to_string() });
             }
         }
     }
@@ -795,6 +802,14 @@ impl Downloads {
 
 fn bar_default() -> String {
     "newtab".into()
+}
+
+/// Boutons facultatifs de la barre d'outils, dans l'ordre d'affichage.
+pub const TOOLBAR_BUTTONS: [&str; 10] = ["priv", "extensions", "vols", "scans", "library", "bookmarks", "downloads", "history", "system", "claude"];
+
+/// Barre d'outils de départ, épurée : le reste est dans le menu ⋮.
+pub fn toolbar_default() -> Vec<String> {
+    ["extensions", "scans", "library", "downloads"].iter().map(|s| s.to_string()).collect()
 }
 
 // ---------------------------------------------------------------- Favoris
@@ -1202,6 +1217,8 @@ mod tests {
         assert!(s.iter().any(|x| x.url.contains("wikipedia")));
         let s = omnibox("telech", &tabs, &favs, &h, false, 8);
         assert_eq!(s[1].act, "panel:downloads");
+        let s = omnibox("param", &tabs, &favs, &h, false, 8);
+        assert_eq!(s[1].act, "allSettings");
         // adresse tapée
         assert_eq!(omnibox("atsu.moe", &tabs, &favs, &h, false, 8)[0].kind, "go");
         // recherche dans les onglets : rien d'autre

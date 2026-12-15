@@ -905,7 +905,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
   $('etude').onchange = () => { send('etude', { on: $('etude').checked }); };
   $('subs').onchange = () => { send('subs', { on: $('subs').checked }); };
   // une langue sans traducteur sur le PC (turc) avec le réglage « traducteur du PC seulement »
-  const targetNote = (r) => showMsg(r && r.offline === false && r.localOnly ? _t("Le traducteur du PC ne connaît pas cette langue : règle le service de traduction sur Auto ou Google (Réglages > Performances).") : '');
+  const targetNote = (r) => showMsg(r && r.offline === false && r.localOnly ? _t("Le traducteur du PC ne connaît pas cette langue : règle le service de traduction sur Auto ou Google (⚙ > Traduction).") : '');
   // nouvelle langue d'arrivée : les bulles et le texte de la page sont retraduits, sans recharger
   const applyLang = (code) => {
     if (code) { LANG = code; FRENCH = LANG === 'fr'; }

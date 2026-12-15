@@ -10,7 +10,7 @@ Download: [Windows](https://github.com/Ardiiigamer/RustNgo/releases/latest/downl
 
 *[Version française](README.fr.md) · [中文简介](#中文简介)*
 
-The interface is available in **English, French and Chinese (Simplified)**. RustNgo follows the system language; you can change it in Settings > Language.
+The interface is available in **English, French and Chinese (Simplified)**. RustNgo follows the system language; you can change it in Settings > Language and translation.
 
 <p align="center">
   <img src="docs/screenshots/scan-translation-en.png" width="760" alt="A two-panel Korean comic page next to the same page with its three speech bubbles translated into English by RustNgo">
@@ -57,6 +57,7 @@ The browser UI (toolbar, side panels, new-tab page) is HTML rendered in its own 
 - **Cheap flights** (plane button): finds every airport within a radius of your city and shows prices directly (Aviasales data through the Travelpayouts API, with your own free key, encrypted for your account), a price calendar and price-drop alerts. Without a key, the search opens on Aviasales.
 - **PC cleaning and tuning** (Windows): temporary files, caches, startup programs, power plan, restore point.
 - **Windows taskbar integration**: jump list (new tab, private tab, flights, library, read later), download progress on the taskbar button.
+- **A clean, customizable interface**: a slim toolbar, a ⋮ menu with every feature, and buttons you can show or hide (right-click a button, or Settings > Appearance). The ⚙ button opens quick settings on the side; everything else is in a **Settings** tab, sorted by topic with a search box, as in Chrome.
 - **Address bar** with suggestions while typing (open tabs, bookmarks, history, full-text search of visited pages, commands, search keywords like `yt cats`).
 - **Bookmarks bar** (always, only on new tabs, or never): folders open as menus with "Open all", drag and drop to reorder, edit name/address/folder, site icons. **Bookmarks and history import** from Chrome, Edge, Brave or Vivaldi, bar included.
 - **Chrome and Edge extensions** (Windows): open an extension's page on the Chrome Web Store or Edge Add-ons and click "Add to RustNgo" in the address bar (the Chrome Web Store's own "Add to Chrome" button works too). The package is downloaded from the store, unpacked and loaded through WebView2's extension API with its original ID (so Proton Pass, uBlock Origin, Video Speed Controller… work as usual). Toolbar buttons open the extension's popup; an Extensions panel enables, pins, configures or removes them, or loads an unpacked extension. Not available on Linux (WebKitGTK has no extension support).

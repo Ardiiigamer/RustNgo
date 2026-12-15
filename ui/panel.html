@@ -40,6 +40,15 @@ label.chk input{margin-top:2px;accent-color:var(--accent);width:16px;height:16px
 .bgc.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 .bgc.img{background:var(--field)}
 .snip mark{background:rgba(245,179,1,.35);color:inherit;border-radius:3px;padding:0 1px}
+/* réglages rapides */
+.allset{display:flex;justify-content:space-between;align-items:center;width:100%;height:38px;margin:4px 0 6px;font-weight:600}
+.allset span:last-child{font-size:20px;line-height:1}
+.qh{display:flex;align-items:center;justify-content:space-between;margin:16px 0 0}
+.qh h2{margin:0}
+.lnk{height:auto;padding:2px 4px;border:0;background:none;color:var(--accent);font-size:12px}
+.lnk:hover{text-decoration:underline}
+.qlinks{display:flex;flex-wrap:wrap;gap:6px}
+.note a{color:var(--accent)}
 /* bibliothèque de scans */
 .lib{display:flex;gap:12px;padding:12px;margin:8px 0;background:var(--card);border:1px solid var(--border);border-radius:12px}
 .lib.new{border-color:var(--accent)}
@@ -157,7 +166,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const size = (b) => { if (!b) return '0 o'; const u = ['o', 'Ko', 'Mo', 'Go', 'To']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(1).replace('.', ',') : b) + ' ' + u[i]; };
 const ago = (ms) => { const s = (Date.now() - ms) / 1000; if (s < 60) return "à l'instant"; if (s < 3600) return 'il y a ' + Math.floor(s / 60) + ' min'; if (s < 86400) return 'il y a ' + Math.floor(s / 3600) + ' h'; return 'il y a ' + Math.floor(s / 86400) + ' j'; };
 function ACC(c) { if (c) document.documentElement.style.setProperty('--accent', c); else document.documentElement.style.removeProperty('--accent'); }
-const TITLES = { extensions: 'Extensions', library: 'Bibliothèque de scans', bookmarks: 'Favoris', downloads: 'Téléchargements', history: 'Historique', shield: 'Bloqueur et cookies', settings: 'Réglages', system: 'Nettoyage et optimisation', claude: 'Accès Claude', sync: 'Synchronisation avec le téléphone' };
+const TITLES = { extensions: 'Extensions', library: 'Bibliothèque de scans', bookmarks: 'Favoris', downloads: 'Téléchargements', history: 'Historique', shield: 'Bloqueur et cookies', settings: 'Réglages rapides', system: 'Nettoyage et optimisation', claude: 'Accès Claude', sync: 'Synchronisation avec le téléphone' };
 let KIND = '', D = {};
 $('close').onclick = () => send({ t: 'close' });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ t: 'close' }); });
@@ -517,271 +526,69 @@ R.shield = () => {
   $('upd').onclick = (e) => { e.target.disabled = true; e.target.textContent = 'Mise à jour…'; send({ t: 'updateLists' }); };
 };
 
-// ------------------------------------------------------------ Réglages
-const SCHEMA = [
-  ['Langue', [
-    ['language', 'select', 'Langue de l’interface', [['auto', 'Comme le système'], ['fr', 'Français'], ['en', 'English'], ['zh', '中文（简体）']]],
-  ]],
-  ['Onglets et navigation', [
-    ['vertical_tabs', 'check', 'Onglets sur le côté (dans une barre à gauche)'],
-    ['mouse_gestures', 'check', 'Gestes de souris : clic droit maintenu et glisser (← retour, → avancer, ↓ nouvel onglet, ↓→ fermer l’onglet, ↑↓ actualiser, ↑ haut de la page)'],
-    ['search_keywords', 'keywords', 'Mots-clés de recherche'],
-    ['shortcuts', 'shortcuts', 'Raccourcis clavier'],
-  ]],
-  ['Apparence', [
-    ['accent', 'accent', 'Couleur de l’interface'],
-    ['newtab_bg', 'newtab', 'Fond de la page Nouvel onglet'],
+// ------------------------------------------------------------ Réglages rapides
+// Le bouton ⚙ ouvre l'essentiel ici ; tout le reste est dans l'onglet « Paramètres ».
+const ACCENTS = [['', 'Bleu (d’origine)'], ['#7c3aed', 'Violet'], ['#db2777', 'Rose'], ['#dc2626', 'Rouge'], ['#ea580c', 'Orange'], ['#16a34a', 'Vert'], ['#0d9488', 'Turquoise'], ['#475569', 'Ardoise']];
+const QUICK = [
+  ['Apparence', 'apparence', [
+    ['accent', 'accent', 'Couleur'],
     ['dark_mode', 'select', 'Mode sombre des sites', [['off', 'Non'], ['auto', LINUX ? 'Comme le système' : 'Comme Windows'], ['on', 'Toujours']]],
-    ['', 'note', 'Les sites qui ont leur propre thème sombre le prennent ; les autres sont assombris (images et vidéos gardent leurs couleurs). Un site en particulier : panneau du bouclier, ou Alt+Maj+D.'],
+    ['bookmarks_bar', 'select', 'Barre de favoris', [['always', 'Toujours affichée'], ['newtab', 'Seulement sur les nouveaux onglets'], ['never', 'Jamais']]],
+    ['vertical_tabs', 'check', 'Onglets sur le côté'],
   ]],
-  ['Système', [
-    ['eco_mode', 'select', 'Mode économie (onglets en arrière-plan endormis plus tôt, vidéos plus légères)', [['off', 'Non'], ['battery', 'Sur batterie seulement'], ['on', 'Toujours']]],
-    ['auto_update', 'check', 'Installer les nouvelles versions de RustNgo publiées sur GitHub (vérifiées avant installation, avec ton accord pour redémarrer)'],
-    ['', 'system', ''],
+  ['Traduction', 'langue', [
+    ['scans_target', 'select', 'Traduire vers', [['', 'La langue de l’interface'], ['fr', 'Français'], ['en', 'English'], ['zh', '中文'], ['tr', 'Türkçe (en ligne)']]],
+    ['translator', 'select', 'Service de traduction', [['auto', 'Google, puis le PC (recommandé)'], ['local', 'Traducteur du PC uniquement'], ['online', 'Google uniquement']]],
   ]],
-  ['Général', [
-    ['search_engine', 'select', 'Moteur de recherche', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo'], ['qwant', 'Qwant'], ['bing', 'Bing'], ['ecosia', 'Ecosia'], ['brave', 'Brave Search']]],
-    ['homepage', 'text', "Page d'accueil"],
-    ['restore_session', 'check', 'Rouvrir les onglets au démarrage'],
-  ]],
-  ['Performances', [
-    ['suspend_after_min', 'select', 'Mettre en veille les onglets inactifs après', [[1, '1 min'], [2, '2 min'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [0, 'Jamais']]],
-    ['discard_after_min', 'select', 'Libérer la mémoire des onglets inactifs après', [[15, '15 min'], [30, '30 min'], [60, '1 h'], [180, '3 h'], [0, 'Jamais']]],
-    ['light_video', 'check', 'Vidéos légères : format que la carte graphique décode elle-même (nouveaux onglets)'],
-    ['translator', 'select', 'Service de traduction (scans, sous-titres, pages)', [['auto', 'Google, puis le traducteur du PC si Google refuse (recommandé)'], ['local', 'Traducteur du PC uniquement : sans limite, rien ne sort de l’ordinateur'], ['online', 'Google uniquement']]],
-    ['', 'note', 'Avec Google, les textes à traduire (bulles, sous-titres, textes de la page) lui sont envoyés, sans tes cookies ni ton compte. Le traducteur du PC garde tout sur l’ordinateur. En navigation privée, rien n’est gardé sur le disque.'],
-    ['scans_target', 'select', 'Traduire les scans, les pages et les sous-titres vers', [['', 'La langue de l’interface'], ['fr', 'Français'], ['en', 'English'], ['zh', '中文'], ['tr', 'Türkçe (en ligne : le traducteur du PC n’a pas de modèle turc)']]],
-    ['subs_fr', 'check', 'Sous-titres des vidéos traduits dans la langue de traduction (dans toutes les vidéos qui en ont)'],
-    ['preload_links', 'check', 'Préparer la page suivante quand la souris reste sur un lien (nouveaux onglets)'],
-    ['cache_max_mb', 'select', 'Taille maximale du cache (au prochain démarrage)', [[100, '100 Mo'], [250, '250 Mo'], [500, '500 Mo'], [1000, '1 Go'], [0, 'Automatique']]],
-  ]],
-  ['Confidentialité et cookies', [
-    ['tracking_prevention', 'select', 'Protection anti-pistage', [['balanced', 'Équilibrée (recommandée)'], ['strict', 'Stricte'], ['off', 'Désactivée']]],
-    ['hide_cookie_banners', 'check', 'Masquer les bandeaux « Accepter les cookies »'],
-    ['history_text', 'check', 'Retrouver les pages visitées par un mot de leur texte (gardé sur ce PC seulement ; jamais en navigation privée, ni sur les messageries, banques, sites administratifs et pages de connexion)'],
-    ['history_days', 'select', "Conserver l'historique", [[0, 'Session seulement (rien sur le disque)'], [1, '1 jour'], [7, '7 jours'], [30, '30 jours'], [90, '90 jours'], [-1, 'Toujours']]],
-    ['clear_cookies_on_exit', 'check', 'Supprimer les cookies à la fermeture, sauf sites de confiance'],
-    ['trusted_sites', 'list', 'Sites de confiance (un par ligne, ex. : google.com)'],
-    ['clear_cache_on_exit', 'check', 'Vider le cache à la fermeture'],
-  ]],
-  ['Téléchargements', [
-    ['downloads_clean_days', 'select', 'Nettoyer automatiquement les fichiers téléchargés', [[0, 'Jamais'], [1, 'Après 1 jour'], [7, 'Après 7 jours'], [30, 'Après 30 jours']]],
-    ['private_downloads_delete', 'check', 'Effacer les téléchargements privés à la fin de la session privée'],
-    ['use_recycle_bin', 'check', 'Envoyer à la Corbeille plutôt que supprimer définitivement'],
-  ]],
-  ['Bloqueur', [
+  ['Protection', 'bloqueur', [
     ['adblock_enabled', 'check', 'Bloquer les pubs et les pisteurs'],
-    ['adblock_youtube', 'check', 'Module anti-pubs YouTube'],
-    ['sponsorblock', 'check', 'YouTube : passer les passages sponsorisés et les rappels « abonne-toi » signalés par la communauté SponsorBlock (seule une empreinte partielle de la vidéo est envoyée, pas la vidéo regardée)'],
-    ['adblock_images', 'check', 'Filtrer aussi les images, vidéos et polices (plus complet, un peu plus lent)'],
-    ['security_checks', 'check', 'Analyser la sécurité des sites et avertir en cas de faille'],
-    ['adblock_allowlist', 'list', 'Sites où le bloqueur est désactivé'],
+    ['hide_cookie_banners', 'check', 'Masquer les bandeaux de cookies'],
+    ['tracking_prevention', 'select', 'Anti-pistage', [['balanced', 'Équilibré (recommandé)'], ['strict', 'Strict'], ['off', 'Désactivé']]],
+  ]],
+  ['Énergie', 'performances', [
+    ['eco_mode', 'select', 'Mode économie', [['off', 'Non'], ['battery', 'Sur batterie seulement'], ['on', 'Toujours']]],
   ]],
 ];
-const defaultBrowserCard = () => {
-  const d = D.defaultBrowser || {};
-  if (d.isDefault) return '<div class="card"><b>RustNgo est ton navigateur par défaut.</b><p class="note">Les liens ouverts depuis tes autres applications s\'ouvrent ici, dans un nouvel onglet.</p></div>';
-  return `<div class="card"><b>Navigateur par défaut</b><p class="note">${LINUX ? 'Ouvre dans RustNgo les liens cliqués dans tes mails, documents et autres applications. RustNgo est aussi ajouté au menu des applications.' : `Ouvre dans RustNgo les liens cliqués dans tes mails, documents et autres applications. Windows te demandera de confirmer : choisis RustNgo dans la page qui s'ouvre${d.registered ? '' : ' (pour « Navigateur web », ou pour « http » et « https »)'}.`}</p><div class="row"><button class="primary" id="makeDefault">Faire de RustNgo mon navigateur par défaut</button></div></div>`;
-};
-const bindDefault = () => { const b = $('makeDefault'); if (b) b.onclick = () => { b.disabled = true; b.textContent = LINUX ? 'Réglage en cours…' : 'Ouverture des paramètres Windows…'; send({ t: 'makeDefault' }); }; };
-
+const QUICK_LINKS = [['history', 'Historique'], ['downloads', 'Téléchargements'], ['bookmarks', 'Favoris'], ['library', 'Bibliothèque de scans'], ['extensions', 'Extensions'], ['system', 'Nettoyage du PC'], ['sync', 'Téléphone'], ['claude', 'Accès Claude']];
 R.settings = (first) => {
   const s = D.settings;
   if (!first) {
-    const box = $('defb');
-    if (box) { box.innerHTML = defaultBrowserCard(); bindDefault(); }
-    const sb = $('sysb');
-    if (sb) {
-      const keep = sb.querySelector('.vers') ? sb.querySelector('.vers').scrollTop : 0;
-      sb.innerHTML = systemHtml(); bindSystem();
-      const v = sb.querySelector('.vers'); if (v) v.scrollTop = keep;
-      const au = document.querySelector('[data-k="auto_update"]'); if (au) au.checked = !!s.auto_update;
+    // changé ailleurs (page Paramètres, raccourci) : les champs suivent
+    for (const el of document.querySelectorAll('[data-k]')) {
+      if (el === document.activeElement) continue;
+      const k = el.dataset.k;
+      if (el.type === 'checkbox') el.checked = !!s[k]; else el.value = s[k] == null ? '' : String(s[k]);
     }
+    for (const x of document.querySelectorAll('[data-acc]')) x.classList.toggle('on', (s.accent || '') === x.dataset.acc);
     return;
   }
-  let h = `<div id="defb">${defaultBrowserCard()}</div>`;
-  h += `<div class="card"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span><b>Synchroniser avec le téléphone</b><br><span class="note">Favoris, historique, lectures de scans et onglets, par ton Wi-Fi</span></span><button class="small" id="gosync">Ouvrir</button></div></div>`;
-  for (const [title, fields] of SCHEMA) {
-    h += `<h2>${title}</h2><div class="card">`;
+  let h = '<button class="primary allset" id="allset"><span>Tous les paramètres</span><span aria-hidden="true">›</span></button>';
+  for (const [title, section, fields] of QUICK) {
+    h += `<div class="qh"><h2>${esc(title)}</h2><button class="lnk" data-more="${section}">Plus</button></div><div class="card">`;
     for (const [k, type, label, opts] of fields) {
-      if (type === 'note') h += `<p class="note">${esc(label)}</p>`;
-      else if (type === 'check') h += `<label class="chk"><input type="checkbox" data-k="${k}" ${s[k] ? 'checked' : ''}>${esc(label)}</label>`;
+      if (type === 'check') h += `<label class="chk"><input type="checkbox" data-k="${k}" ${s[k] ? 'checked' : ''}>${esc(label)}</label>`;
       else if (type === 'select') h += `<div class="field"><span>${esc(label)}</span><select data-k="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(s[k]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
-      else if (type === 'text') h += `<div class="field"><span>${esc(label)}</span><input type="text" data-k="${k}" value="${esc(s[k])}"></div>`;
-      else if (type === 'list') h += `<div class="field"><span>${esc(label)}</span><textarea data-k="${k}" spellcheck="false">${esc((s[k] || []).join('\n'))}</textarea></div>`;
-      else if (type === 'keywords') h += `<div class="field"><span>${esc(label)}</span><p class="note">Tape le mot-clé, une espace, puis ce que tu cherches : « yt chat » cherche « chat » sur YouTube. Dans l’adresse, %s marque l’endroit de la recherche.</p><div id="kwl"></div><div class="row"><button class="small" id="kwadd">Ajouter un mot-clé</button><button class="small" id="kwreset">Remettre ceux d’origine</button></div></div>`;
-      else if (type === 'accent') h += `<div class="field"><span>${esc(label)}</span><div class="sw">${ACCENTS.map(([c, n]) => `<button class="swc${(s.accent || '') === c ? ' on' : ''}" data-acc="${c}" title="${n}" style="background:${c || '#2563eb'}"></button>`).join('')}<label class="swc pick" title="Autre couleur"><input type="color" id="acc" value="${esc(s.accent || '#2563eb')}"></label></div></div>`;
-      else if (type === 'newtab') h += `<div class="field"><span>${esc(label)}</span><div class="sw">${BGS.map(([v, n, css]) => `<button class="bgc${(s.newtab_bg || '') === v ? ' on' : ''}" data-bg="${v}" title="${n}" style="background:${css}">${v ? '' : 'Aucun'}</button>`).join('')}<button class="bgc img${s.newtab_bg === 'image' ? ' on' : ''}" id="bgimg" title="Une image de ton PC">Image…</button></div></div>`;
-      else if (type === 'system') h += `<div id="sysb">${systemHtml()}</div>
-        <div class="field"><span>Sauvegarde</span><p class="note">Un fichier avec tes réglages, favoris, séries suivies, lectures en cours et onglets, à garder ou à restaurer sur un autre PC. Les mots de passe des sites et les clés secrètes n’y sont jamais.</p>
-        <label class="chk"><input type="checkbox" id="bkhist">Avec l’historique</label><div class="row"><button class="small primary" id="bkexp">Créer une sauvegarde</button><button class="small" id="bkimp">Restaurer une sauvegarde…</button></div></div>`;
-      else if (type === 'shortcuts') h += `<div class="field"><span>${esc(label)}</span><p class="note">« + » puis appuie sur les touches voulues. Une touche déjà prise par une autre action lui est retirée.</p><div id="scl"></div><div class="row"><button class="small" id="screset">Remettre ceux d’origine</button></div></div>`;
+      else if (type === 'accent') h += `<div class="field"><span>${esc(label)}</span><div class="sw">${ACCENTS.map(([c, n]) => `<button class="swc${(s.accent || '') === c ? ' on' : ''}" data-acc="${c}" title="${n}" style="background:${c || '#2563eb'}"></button>`).join('')}</div></div>`;
     }
     h += '</div>';
   }
-  h += `<p class="note">RustNgo ${esc(D.version)} · moteur Edge WebView2 ${esc(D.engine)}<br>Données : <code>${esc(D.dataDir)}</code></p>`;
-  h += '<div class="row"><button id="news">Voir les nouveautés</button></div>';
+  h += `<h2>Raccourcis</h2><div class="qlinks">${QUICK_LINKS.filter(([k]) => k !== 'extensions' || !LINUX).map(([k, l]) => `<button class="small" data-go="${k}">${esc(l)}</button>`).join('')}</div>`;
+  h += `<p class="note">RustNgo ${esc(D.version)} · <a href="#" id="news">Nouveautés</a></p>`;
   $('main').innerHTML = h;
-  bindDefault();
-  $('gosync').onclick = () => send({ t: 'showPanel', name: 'sync' });
-  $('news').onclick = () => send({ t: 'nouveautes' });
-  renderKeywords();
-  renderShortcuts();
+  $('allset').onclick = () => send({ t: 'openSettings' });
+  for (const b of document.querySelectorAll('[data-more]')) b.onclick = () => send({ t: 'openSettings', section: b.dataset.more });
+  for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => send({ t: 'showPanel', name: b.dataset.go });
+  $('news').onclick = (e) => { e.preventDefault(); send({ t: 'nouveautes' }); };
   for (const b of document.querySelectorAll('[data-acc]')) b.onclick = () => { s.accent = b.dataset.acc; send({ t: 'set', key: 'accent', value: s.accent }); ACC(s.accent); for (const x of document.querySelectorAll('[data-acc]')) x.classList.toggle('on', x === b); };
-  const acc = $('acc');
-  if (acc) acc.onchange = () => { s.accent = acc.value; send({ t: 'set', key: 'accent', value: acc.value }); ACC(acc.value); for (const x of document.querySelectorAll('[data-acc]')) x.classList.remove('on'); };
-  for (const b of document.querySelectorAll('[data-bg]')) b.onclick = () => { s.newtab_bg = b.dataset.bg; send({ t: 'set', key: 'newtab_bg', value: s.newtab_bg }); for (const x of document.querySelectorAll('.bgc')) x.classList.toggle('on', x === b); };
-  const bi = $('bgimg');
-  if (bi) bi.onclick = () => send({ t: 'newtabImage' });
-  bindSystem();
-  const be = $('bkexp');
-  if (be) be.onclick = () => send({ t: 'backupExport', history: $('bkhist').checked });
-  const bm = $('bkimp');
-  if (bm) bm.onclick = () => send({ t: 'backupImport' });
   for (const el of document.querySelectorAll('[data-k]')) {
     el.addEventListener('change', () => {
       const k = el.dataset.k;
-      let v;
-      if (el.type === 'checkbox') v = el.checked;
-      else if (el.tagName === 'TEXTAREA') v = el.value.split('\n').map((x) => x.trim()).filter(Boolean);
-      else if (typeof s[k] === 'number') v = Number(el.value);
-      else v = el.value;
+      const v = el.type === 'checkbox' ? el.checked : typeof s[k] === 'number' ? Number(el.value) : el.value;
       s[k] = v;
       send({ t: 'set', key: k, value: v });
     });
   }
 };
-
-const ACCENTS = [['', 'Bleu (d’origine)'], ['#7c3aed', 'Violet'], ['#db2777', 'Rose'], ['#dc2626', 'Rouge'], ['#ea580c', 'Orange'], ['#16a34a', 'Vert'], ['#0d9488', 'Turquoise'], ['#475569', 'Ardoise']];
-const BGS = [['', 'Aucun', 'var(--field)'], ['aurore', 'Aurore', 'linear-gradient(135deg,#1e3a8a,#7c3aed 55%,#db2777)'], ['ocean', 'Océan', 'linear-gradient(160deg,#0f766e,#0369a1 60%,#1e3a8a)'], ['foret', 'Forêt', 'linear-gradient(160deg,#14532d,#3f6212 55%,#a16207)'], ['crepuscule', 'Crépuscule', 'linear-gradient(170deg,#7c2d12,#c2410c 40%,#facc15)'], ['ardoise', 'Ardoise', 'linear-gradient(160deg,#0f172a,#334155)']];
-
-// ------------------------------------------------------------ Mots-clés de recherche
-function systemHtml() {
-  return `<div class="row"><button class="small" id="updnow" ${D.updBusy ? 'disabled' : ''}>${D.updBusy ? 'Vérification…' : 'Vérifier les mises à jour'}</button><span class="note">Version ${esc(D.version)}${D.eco ? ' · mode économie actif' + (D.battery ? ' (sur batterie)' : '') : ''}</span></div>${versionsHtml()}`;
-}
-function bindSystem() {
-  const un = $('updnow');
-  if (un) un.onclick = () => { un.disabled = true; un.textContent = 'Vérification…'; send({ t: 'checkUpdate' }); };
-  const vl = $('vlist');
-  if (vl) vl.onclick = () => { vl.disabled = true; vl.textContent = 'Chargement…'; send({ t: 'listVersions' }); };
-  const up = $('unpin');
-  if (up) up.onclick = () => { up.disabled = true; send({ t: 'unpin' }); };
-  for (const b of document.querySelectorAll('[data-ver]')) b.onclick = () => {
-    for (const x of document.querySelectorAll('[data-ver]')) x.disabled = true;
-    b.textContent = 'Téléchargement…';
-    send({ t: 'installVersion', tag: b.dataset.ver });
-  };
-}
-
-// Liste des versions publiées sur GitHub : pour en installer une autre, y compris plus ancienne.
-function verNum(t) { return String(t || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0); }
-function verCmp(a, b) { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; }
-function versionsHtml() {
-  let h = '<div class="field"><span>Versions</span>';
-  if (D.pin) h += `<p class="note warn">Tu utilises la version ${esc(D.pin)}, choisie à la main : les mises à jour automatiques sont en pause pour qu’elle ne soit pas remplacée.</p><div class="row"><button class="small primary" id="unpin">Revenir aux mises à jour automatiques</button></div>`;
-  else h += '<p class="note">Tu peux installer une autre version publiée, plus récente ou plus ancienne, si une nouveauté ne te plaît pas. Le fichier est vérifié avant installation.</p>';
-  const V = D.versions;
-  if (!V) h += `<div class="row"><button class="small" id="vlist" ${D.versionsBusy ? 'disabled' : ''}>${D.versionsBusy ? 'Chargement…' : 'Voir les versions disponibles'}</button></div>`;
-  else if (V.error) h += `<p class="note">Liste indisponible : ${esc(V.error)}.</p><div class="row"><button class="small" id="vlist">Réessayer</button></div>`;
-  else if (!V.length) h += '<p class="note">Aucune version n’est encore publiée sur GitHub.</p><div class="row"><button class="small" id="vlist">Actualiser</button></div>';
-  else {
-    h += '<ul class="vers">';
-    for (const v of V) {
-      const c = verCmp(v.tag, D.version);
-      const what = c === 0 ? '<span class="vcur">Installée</span>' : `<button class="small${c > 0 ? ' primary' : ''}" data-ver="${esc(v.tag)}" ${D.updBusy ? 'disabled' : ''}>${D.installing === v.tag ? 'Téléchargement…' : c > 0 ? 'Mettre à jour' : 'Revenir à cette version'}</button>`;
-      h += `<li><div><b>${esc(v.tag)}</b>${v.prerelease ? ' <span class="vpre">version d’essai</span>' : ''}<span class="note">${esc(v.date)}</span>${v.notes ? `<p class="note vn">${esc(v.notes.split('\n').filter(Boolean).slice(0, 2).join(' — '))}</p>` : ''}</div>${what}</li>`;
-    }
-    h += '</ul>';
-  }
-  return h + '</div>';
-}
-
-function renderKeywords() {
-  const box = $('kwl');
-  if (!box) return;
-  const list = D.settings.search_keywords || [];
-  box.innerHTML = list.map((k, i) => `<div class="kw" data-i="${i}"><input data-f="kw" value="${esc(k.kw)}" placeholder="yt" title="Mot-clé"><input data-f="name" value="${esc(k.name)}" placeholder="Nom du site">
-    <input class="u" data-f="url" value="${esc(k.url)}" placeholder="https://site.fr/recherche?q=%s" spellcheck="false"><button class="del small" title="Retirer">✕</button></div>`).join('');
-  const save = () => {
-    const out = [];
-    let ok = true;
-    for (const row of box.querySelectorAll('.kw')) {
-      const v = (f) => row.querySelector(`[data-f="${f}"]`);
-      const kw = v('kw').value.trim().toLowerCase(), name = v('name').value.trim(), url = v('url').value.trim();
-      const kwOk = /^[^\s]{1,12}$/.test(kw), urlOk = /^https?:\/\/\S+$/.test(url) && url.includes('%s');
-      v('kw').classList.toggle('bad', !kwOk);
-      v('url').classList.toggle('bad', !urlOk);
-      if (!kwOk || !urlOk) { ok = false; continue; }
-      out.push({ kw, name: name || kw, url });
-    }
-    if (!ok) return;
-    D.settings.search_keywords = out;
-    send({ t: 'set', key: 'search_keywords', value: out });
-  };
-  for (const inp of box.querySelectorAll('input')) inp.addEventListener('change', save);
-  for (const b of box.querySelectorAll('.del')) b.onclick = () => { b.closest('.kw').remove(); save(); };
-  $('kwadd').onclick = () => { D.settings.search_keywords = [...list, { kw: '', name: '', url: '' }]; renderKeywords(); const r = box.lastElementChild; if (r) r.querySelector('input').focus(); };
-  $('kwreset').onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => { D.settings.search_keywords = D.keywordDefaults; send({ t: 'set', key: 'search_keywords', value: D.keywordDefaults }); renderKeywords(); });
-}
-
-// ------------------------------------------------------------ Raccourcis clavier
-const VKN = { 8: 'Retour arrière', 9: 'Tab', 13: 'Entrée', 27: 'Échap', 32: 'Espace', 33: 'Page préc.', 34: 'Page suiv.', 35: 'Fin', 36: 'Début', 37: '←', 38: '↑', 39: '→', 40: '↓', 45: 'Inser', 46: 'Suppr',
-  186: ';', 187: '=', 188: ',', 189: '-', 190: '.', 191: '/', 192: '²', 219: '(', 220: '\\', 221: ')', 222: '\'' };
-const keyName = (c) => {
-  const p = c.split('+'), vk = +p.pop();
-  const tr = window.__tr || ((x) => x);
-  const n = VKN[vk] ? tr(VKN[vk]) : (vk >= 112 && vk <= 135 ? 'F' + (vk - 111) : vk >= 96 && vk <= 105 ? tr('Pavé') + ' ' + (vk - 96) : vk >= 48 && vk <= 90 ? String.fromCharCode(vk) : tr('Touche') + ' ' + vk);
-  return [...p.map((m) => tr({ ctrl: 'Ctrl', shift: 'Maj', alt: 'Alt' }[m])), n].join('+');
-};
-const comboOk = (c) => {
-  const p = c.split('+'), vk = +p[p.length - 1], mods = p.slice(0, -1);
-  if (mods.length === 1 && mods[0] === 'ctrl' && [65, 67, 86, 88, 89, 90].includes(vk)) return false;
-  return (vk >= 112 && vk <= 135) || mods.some((m) => m !== 'shift');
-};
-let REC = null;
-function effKeys() {
-  const over = D.settings.shortcuts || {};
-  const m = {};
-  for (const d of D.shortcutDefs) m[d.action] = over[d.action] ? [...over[d.action]] : [...d.keys];
-  return m;
-}
-function saveKeys(eff) {
-  const over = {};
-  for (const d of D.shortcutDefs) if (JSON.stringify(eff[d.action]) !== JSON.stringify(d.keys)) over[d.action] = eff[d.action];
-  D.settings.shortcuts = over;
-  send({ t: 'set', key: 'shortcuts', value: over });
-}
-function renderShortcuts(msg) {
-  const box = $('scl');
-  if (!box) return;
-  const eff = effKeys();
-  box.innerHTML = D.shortcutDefs.map((d) => `<div class="sc"><span class="l">${esc(d.label)}</span>${eff[d.action].map((k) => `<span class="key">${esc(keyName(k))}<button data-del="${d.action}" data-k="${k}" title="Retirer">✕</button></span>`).join('')}
-    <button class="add${REC === d.action ? ' rec' : ''}" data-rec="${d.action}">${REC === d.action ? 'Appuie sur les touches…' : '+'}</button>${msg && msg.a === d.action ? `<span class="warn">${esc(msg.t)}</span>` : ''}</div>`).join('');
-  for (const b of box.querySelectorAll('[data-del]')) b.onclick = () => { const e = effKeys(); e[b.dataset.del] = e[b.dataset.del].filter((k) => k !== b.dataset.k); saveKeys(e); renderShortcuts(); };
-  for (const b of box.querySelectorAll('[data-rec]')) b.onclick = () => { REC = REC === b.dataset.rec ? null : b.dataset.rec; renderShortcuts(); };
-  $('screset').onclick = (e) => confirmBtn(e.target, 'Confirmer ?', () => { D.settings.shortcuts = {}; send({ t: 'set', key: 'shortcuts', value: {} }); renderShortcuts(); });
-}
-document.addEventListener('keydown', (e) => {
-  if (!REC) return;
-  if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
-  e.preventDefault();
-  e.stopPropagation();
-  const a = REC;
-  if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey) { REC = null; renderShortcuts(); return; }
-  const c = (e.ctrlKey ? 'ctrl+' : '') + (e.shiftKey ? 'shift+' : '') + (e.altKey ? 'alt+' : '') + e.keyCode;
-  if (!comboOk(c)) {
-    const edit = /^ctrl\+(65|67|86|88|89|90)$/.test(c);
-    renderShortcuts({ a, t: edit ? keyName(c) + ' sert déjà à copier, coller ou annuler dans le texte : choisis d’autres touches.' : keyName(c) + ' seule sert à écrire : ajoute Ctrl ou Alt, ou choisis une touche F1 à F12.' });
-    return;
-  }
-  const eff = effKeys();
-  let moved = '';
-  for (const d of D.shortcutDefs) if (d.action !== a && eff[d.action].includes(c)) { eff[d.action] = eff[d.action].filter((k) => k !== c); moved = d.label; }
-  if (!eff[a].includes(c)) eff[a].push(c);
-  REC = null;
-  saveKeys(eff);
-  renderShortcuts(moved ? { a, t: keyName(c) + ' était pris par « ' + moved + ' » : il lui a été retiré.' } : null);
-}, true);
 
 // ------------------------------------------------------------ Système
 R.system = (first) => { if (window.RS) window.RS(first); else $('main').innerHTML = '<div class="empty">Module en préparation.</div>'; };
