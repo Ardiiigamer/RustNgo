@@ -402,6 +402,9 @@ struct TabShared {
     blocked: Cell<u32>,
     seen: Cell<u32>,
     script_id: RefCell<Option<String>>,
+    /// numéro du script de page demandé en dernier : un ajout qui se termine après une nouvelle
+    /// navigation (redirection youtube.com → www.youtube.com) est retiré au lieu de s'accumuler
+    script_gen: Cell<u64>,
     /// page partie avant que le bloqueur soit prêt (démarrage) : rechargée quand il arrive,
     /// sinon elle n'aurait ni ses scriptlets ni ses règles de page (YouTube, anti-anti-bloqueurs)
     bare: Cell<bool>,
@@ -4077,6 +4080,7 @@ impl App {
                 if let Some(old) = ts.script_id.borrow_mut().take() {
                     wv2::remove_doc_script(sender, &old);
                 }
+                ts.script_gen.set(ts.script_gen.get().wrapping_add(1));
                 #[cfg(target_os = "linux")]
                 if uri.starts_with("http") {
                     wv2::set_site_blocking(sender, sh.active_for(&uri));
@@ -4110,8 +4114,15 @@ impl App {
                     return;
                 }
                 let ts2 = ts.clone();
+                let gen = ts.script_gen.get();
+                let wv = sender.clone();
                 wv2::add_doc_script(sender, &js, move |sid| {
-                    *ts2.script_id.borrow_mut() = sid;
+                    if ts2.script_gen.get() == gen {
+                        *ts2.script_id.borrow_mut() = sid;
+                    } else if let Some(sid) = sid {
+                        // une autre navigation a commencé entre-temps : ce script n'est plus le bon
+                        wv2::remove_doc_script(&wv, &sid);
+                    }
                 });
             });
         }

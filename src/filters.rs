@@ -298,8 +298,10 @@ pub fn scriptlets_for(engine: &Engine, url: &str) -> Option<String> {
         return None;
     }
     let host = serde_json::to_string(&crate::util::host_of(url)).ok()?;
+    // une seule fois par document et par site : une page qui recevrait deux fois les mêmes
+    // scriptlets empilerait deux couches de chaque fonction remplacée
     Some(format!(
-        "(function(){{const h=location.hostname.replace(/^www\\./,'');const e={host};if(h!==e&&!h.endsWith('.'+e))return;\n{}\n}})();",
+        "(function(){{const h=location.hostname.replace(/^www\\./,'');const e={host};if(h!==e&&!h.endsWith('.'+e))return;const k=Symbol.for('rng.scriptlets');const d=window[k]||(()=>{{const o={{}};try{{Object.defineProperty(window,k,{{value:o}});}}catch(x){{}}return o;}})();if(d[e])return;d[e]=1;\n{}\n}})();",
         res.injected_script
     ))
 }

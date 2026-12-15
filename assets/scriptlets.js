@@ -1,6 +1,9 @@
 /// rng-helpers.fn
-// JSON.parse d'origine : « json-prune » remplace celui de la page, les réponses sont lues avec celui-ci
+// JSON.parse et JSON.stringify d'origine : les scriptlets en remplacent plusieurs couches ; leur travail
+// interne passe par ceux-ci, sinon chaque couche rappelle toutes les autres (une copie déclenchait
+// des milliers d'appels et figeait YouTube)
 const rngParse = JSON.parse;
+const rngStringify = JSON.stringify;
 function rngPattern(s) {
   if (s === undefined || s === null || s === '') return { test: () => true, any: true };
   s = String(s);
@@ -159,13 +162,13 @@ function rngXhrEdit(match, edit) {
           if (type !== '' && type !== 'text' && type !== 'json') return v;
           if (i.out === undefined) {
             let text = '';
-            try { text = type === 'json' ? JSON.stringify(v) : String(v); } catch (e) { return v; }
+            try { text = type === 'json' ? rngStringify(v) : String(v); } catch (e) { return v; }
             const out = edit(text);
             i.out = out === null || out === undefined ? text : out;
             i.changed = i.out !== text;
           }
           if (!i.changed) return v;
-          if (type === 'json' && prop === 'response') { try { return JSON.parse(i.out); } catch (e) { return v; } }
+          if (type === 'json' && prop === 'response') { try { return rngParse(i.out); } catch (e) { return v; } }
           return i.out;
         },
       }),
@@ -183,13 +186,13 @@ function rngJsonq(q) {
     s = s.trim();
     if (s.startsWith('repl(') && s.endsWith(')')) {
       try {
-        const r = JSON.parse(s.slice(5, -1));
+        const r = rngParse(s.slice(5, -1));
         const src = String(r.regex).replace(/\u0008/g, '\\b');
         return { repl: rngRegex(/^\/.+\/[a-z]*$/s.test(src) ? src : '/' + src + '/'), with: String(r.replacement || '') };
       } catch (e) { return undefined; }
     }
     if (/^\/.+\/[a-z]*$/s.test(s)) return { re: rngRegex(s) };
-    try { return { value: JSON.parse(s) }; } catch (e) { return { value: s }; }
+    try { return { value: rngParse(s) }; } catch (e) { return { value: s }; }
   };
   while (i < q.length) {
     const rest = q.slice(i);
@@ -242,7 +245,8 @@ function rngJsonq(q) {
     return false;
   };
   return {
-    apply(root) {
+    // `dry` : dit seulement si la requête vise quelque chose (sans rien modifier)
+    apply(root, dry) {
       // ensemble courant : [parent, clé, valeur]
       let cur = [[null, null, root]];
       for (const s of steps) {
@@ -272,6 +276,7 @@ function rngJsonq(q) {
         if (!cur.length) return false;
       }
       if (!op) return false;
+      if (dry) return true;
       let changed = false;
       for (const [parent, key, v] of cur) {
         if (op.merge) {
@@ -497,7 +502,7 @@ function jsonPruneFetchResponse(prune = '', need = '', ...extra) {
   const o = rngOpts(extra);
   const prune1 = rngPruner(prune, need);
   rngFetchEdit(rngRequestMatcher(o.propsToMatch), (text) => {
-    try { const j = rngParse(text); return prune1(j) ? JSON.stringify(j) : null; } catch (e) { return null; }
+    try { const j = rngParse(text); return prune1(j) ? rngStringify(j) : null; } catch (e) { return null; }
   });
 }
 
@@ -507,7 +512,7 @@ function jsonPruneXhrResponse(prune = '', need = '', ...extra) {
   const o = rngOpts(extra);
   const prune1 = rngPruner(prune, need);
   rngXhrEdit(rngRequestMatcher(o.propsToMatch), (text) => {
-    try { const j = rngParse(text); return prune1(j) ? JSON.stringify(j) : null; } catch (e) { return null; }
+    try { const j = rngParse(text); return prune1(j) ? rngStringify(j) : null; } catch (e) { return null; }
   });
 }
 
@@ -557,7 +562,13 @@ function replaceNodeText(nodeName = '', pattern = '', replacement = '', ...extra
     }
   });
   obs.observe(document, { childList: true, subtree: true });
-  if (o.quitAfter !== undefined) setTimeout(() => obs.disconnect(), Math.max(0, parseInt(o.quitAfter, 10) || 0));
+  // comme uBlock : surveillance arrêtée quand le document est prêt, sauf « stay » ou « quitAfter »
+  if (o.stay) return;
+  const quit = () => {
+    const after = parseInt(o.quitAfter, 10) || 0;
+    if (after > 0) setTimeout(() => obs.disconnect(), after); else obs.disconnect();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', quit, { once: true }); else quit();
 }
 
 /// trusted-edit-inbound-object.js
@@ -573,9 +584,12 @@ function editInboundObject(chain = '', argPos = '', jsonq = '') {
       const a = args[pos];
       if (!busy && a !== null && typeof a === 'object') {
         busy = true;
+        // copie seulement si la requête vise l'objet : la plupart des appels ne sont pas concernés
         try {
-          const copy = JSON.parse(JSON.stringify(a));
-          if (q.apply(copy)) { args = Array.from(args); args[pos] = copy; }
+          if (q.apply(a, true)) {
+            const copy = rngParse(rngStringify(a));
+            if (q.apply(copy)) { args = Array.from(args); args[pos] = copy; }
+          }
         } catch (e) {}
         busy = false;
       }
@@ -590,20 +604,28 @@ function preventDomBypass(chain = '', prop = '') {
   const at = rngOwner(chain);
   if (!at) return;
   // une page qui récupère une fonction neuve dans une iframe vide reçoit celle de la page
+  // (comme uBlock : seulement l'élément ajouté, et seulement une iframe vide ou du même document)
   at[0][at[1]] = new Proxy(at[0][at[1]], {
     apply(t, self, args) {
       const r = Reflect.apply(t, self, args);
-      try {
-        const n = args[0];
-        const frames = n instanceof HTMLIFrameElement ? [n] : n && n.querySelectorAll ? Array.from(n.querySelectorAll('iframe')) : [];
-        for (const f of frames) {
-          const w = f.contentWindow;
+      for (const n of args) {
+        if (!(n instanceof HTMLIFrameElement)) continue;
+        try {
+          const w = n.contentWindow;
           if (!w) continue;
-          for (const k of prop ? [prop] : ['fetch', 'XMLHttpRequest', 'JSON']) {
-            try { Object.defineProperty(w, k, { value: window[k], configurable: true, writable: true }); } catch (e) {}
+          const href = w.location.href;
+          if (href !== 'about:blank' && href !== location.href) continue;
+          if (prop) {
+            const path = prop.split('.');
+            let mine = window;
+            let theirs = w;
+            for (const k of path.slice(0, -1)) { mine = mine[k]; theirs = theirs[k]; }
+            theirs[path[path.length - 1]] = mine[path[path.length - 1]];
+          } else {
+            Object.defineProperty(n, 'contentWindow', { value: window });
           }
-        }
-      } catch (e) {}
+        } catch (e) {}
+      }
       return r;
     },
   });
