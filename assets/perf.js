@@ -39,7 +39,16 @@
       if (HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules') && !document.querySelector('script[type="speculationrules"]')) {
         const s = document.createElement('script');
         s.type = 'speculationrules';
-        s.textContent = JSON.stringify({
+        // pages à « Trusted Types » (YouTube…) : le texte d'un script passe par une règle, sinon il est refusé
+        const asScript = (t) => {
+          try {
+            if (window.trustedTypes && window.trustedTypes.createPolicy) {
+              return window.trustedTypes.createPolicy('rng-' + Math.random().toString(36).slice(2, 8), { createScript: (x) => x }).createScript(t);
+            }
+          } catch (e) {}
+          return t;
+        };
+        s.text = asScript(JSON.stringify({
           prefetch: [{
             source: 'document',
             where: { and: [
@@ -49,7 +58,7 @@
             ] },
             eagerness: 'moderate',
           }],
-        });
+        }));
         (document.head || document.documentElement).appendChild(s);
       }
     } catch (e) {}

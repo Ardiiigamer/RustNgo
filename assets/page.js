@@ -431,6 +431,49 @@
   };
   if (onYT) setInterval(sbTick, 400);
 
+  /* ---------- YouTube : mur « Les bloqueurs de publicité ne respectent pas… » ---------- */
+  // Si YouTube coupe quand même la lecture, on ne laisse pas l'utilisateur coincé : réessayer avec
+  // des listes fraîches (leurs correctifs changent souvent), ou autoriser les pubs sur YouTube.
+  let wallSeen = '';
+  const wallTick = () => {
+    if (!CFG.ytwall) return;
+    const id = ytId();
+    if (!id || id === wallSeen) return;
+    const link = document.querySelector('#error-screen a[href*="answer/3037019"], yt-playability-error-supported-renderers a[href*="answer/3037019"], .ytp-error a[href*="answer/3037019"]');
+    if (!link) return;
+    wallSeen = id;
+    post('ytwall', { id });
+    if (document.getElementById('rng-ytwall')) return;
+    const host = document.createElement('div');
+    host.id = 'rng-ytwall';
+    host.style.cssText = 'all:initial;position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:2147483647';
+    const sh = host.attachShadow({ mode: 'closed' });
+    const box = document.createElement('div');
+    box.style.cssText = 'display:grid;grid-template-columns:1fr auto;gap:10px 8px;align-items:start;width:min(560px,90vw);font:500 13.5px "Segoe UI",system-ui,sans-serif;color:#fff;background:rgba(20,22,28,.95);padding:12px 10px 12px 16px;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.4)';
+    const text = document.createElement('span');
+    text.style.cssText = 'line-height:1.4;padding-top:3px';
+    text.textContent = _t('YouTube a repéré le bloqueur de RustNgo et coupe la lecture.');
+    const mk = (label, primary, op) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.style.cssText = `font:600 13px "Segoe UI",system-ui,sans-serif;color:#fff;background:${primary ? '#2563eb' : 'rgba(255,255,255,.14)'};border:0;border-radius:8px;padding:7px 12px;cursor:pointer`;
+      b.onclick = () => { post(op, { id }); host.remove(); };
+      return b;
+    };
+    const close = document.createElement('button');
+    close.textContent = '×';
+    close.title = _t('Fermer');
+    close.style.cssText = 'font:600 16px system-ui;color:#fff;background:none;border:0;cursor:pointer;padding:2px 6px';
+    close.onclick = () => host.remove();
+    const row = document.createElement('div');
+    row.style.cssText = 'grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:8px';
+    row.append(mk(_t('Réessayer avec des listes à jour'), true, 'ytretry'), mk(_t('Autoriser les pubs sur YouTube'), false, 'ytallow'));
+    box.append(text, close, row);
+    sh.appendChild(box);
+    document.documentElement.appendChild(host);
+  };
+  if (onYT) setInterval(wallTick, 1000);
+
   /* ---------- capture d'une zone : on la trace à la souris ---------- */
   const zone = () => {
     if (document.getElementById('rng-zone')) return;

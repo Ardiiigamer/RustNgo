@@ -53,12 +53,13 @@ footer{margin:10px 0 0 58px;color:var(--muted);font-size:12.5px}
 const CURRENT = '__VERSION__';
 // sujets : scans (traduction des scans), trad (sous-titres, pages, traducteur), pubs (bloqueur, pop-ups), vols, secu, nav (navigateur, confort)
 const V = [
-  { v: '0.8.0', d: '15 décembre 2026', t: 'Extensions plus faciles à installer, YouTube, traduction en turc et en chinois mieux écrite', s: ['nav', 'scans', 'pubs'], i: [
+  { v: '0.8.1', d: '15 décembre 2026', t: 'Extensions plus faciles à installer, YouTube, traduction en turc et en chinois mieux écrite', s: ['nav', 'scans', 'pubs'], i: [
     'Extensions : le bouton « Ajouter à Chrome » du Chrome Web Store installe maintenant l’extension dans RustNgo, au lieu de lancer un téléchargement bloqué à 0 octet. Les grosses extensions passent aussi : AdBlock, avec ses 340 Mo de listes, était refusée.',
     'Extensions : sur la page d’une extension déjà installée, le bouton de la barre d’adresse indique « Installée dans RustNgo ✓ » et ouvre le menu des extensions.',
     'Téléchargements : « Annuler » arrête aussi un téléchargement bloqué, qui peut ensuite être retiré de la liste.',
     'Barre d’adresse : elle affiche toujours l’adresse de la page, même après un clic dans la barre puis dans la page.',
     'YouTube : le bloqueur reprend la méthode des listes de uBlock Origin contre le message « Les bloqueurs de publicité ne respectent pas les conditions d’utilisation » (réponses du lecteur sans pubs, contexte de lecture accepté par YouTube). Les listes se mettent à jour chaque jour : leurs correctifs pour YouTube changent souvent.',
+    'YouTube : si la lecture est coupée malgré tout, RustNgo l’indique dans la page et propose de réessayer avec des listes téléchargées à l’instant, ou d’autoriser les pubs sur YouTube. Une page ouverte au démarrage avant le bloqueur est rechargée dès qu’il est prêt : elle n’avait pas ses correctifs.',
     'Gestionnaire des tâches de Windows : après un redémarrage (mise à jour comprise), les processus WebView2 de l’ancienne fenêtre encore ouverts au bout de 6 secondes sont fermés, et ceux de la nouvelle fenêtre restent groupés sous RustNgo.',
     'Scans : nouvelles polices dessinées à la main, avec toutes les lettres du turc (ğ, ı, İ, ş) et du français, et une police chinoise (ZCOOL KuaiLe) chargée seulement quand on traduit vers le chinois. Majuscules turques justes (i → İ, ı → I), ponctuation chinoise jamais en début de ligne.',
     'Scans : un mot n’est plus coupé en deux dans une bulle quand il peut tenir entier en écrivant à peine plus petit (« Namgung’un » reste d’un seul tenant).',

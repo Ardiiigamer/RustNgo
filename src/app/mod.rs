@@ -329,6 +329,8 @@ pub enum Ev {
 #[derive(Default)]
 pub struct Shared {
     engine: RefCell<Option<Arc<Engine>>>,
+    /// vrai quand le moteur des listes est là (au démarrage, seul le moteur des règles intégrées l'est)
+    engine_full: Cell<bool>,
     popups: RefCell<HashSet<String>>,
     adblock: Cell<bool>,
     youtube: Cell<bool>,
@@ -399,6 +401,11 @@ struct TabShared {
     blocked: Cell<u32>,
     seen: Cell<u32>,
     script_id: RefCell<Option<String>>,
+    /// page partie avant que le bloqueur soit prêt (démarrage) : rechargée quand il arrive,
+    /// sinon elle n'aurait ni ses scriptlets ni ses règles de page (YouTube, anti-anti-bloqueurs)
+    bare: Cell<bool>,
+    /// taille des scriptlets injectés dans la page (journal : un site qui en manque se voit)
+    scriptlet_bytes: Cell<usize>,
     /// Domaines tiers contactés par la page : (requêtes, bloquées)
     domains: RefCell<HashMap<String, (u32, u32)>>,
     /// En-têtes HTTP du document affiché (contrôle de sécurité)
@@ -1796,10 +1803,11 @@ impl App {
                         debug_log(
                             &self.paths,
                             &format!(
-                                "page {} : {} requêtes vues, {} bloquées (total appels {}, réponses {}), moteur {} | filtre réseau : PAC {}×, {} connexions, {} coupées",
+                                "page {} : {} requêtes vues, {} bloquées, scriptlets {} Ko (total appels {}, réponses {}), moteur {} | filtre réseau : PAC {}×, {} connexions, {} coupées",
                                 if t.private { "(onglet privé)".to_string() } else { host_of(&url) },
                                 t.ts.seen.get(),
                                 t.ts.blocked.get(),
+                                t.ts.scriptlet_bytes.get() / 1024,
                                 wv2::RAW_REQUESTS.load(std::sync::atomic::Ordering::Relaxed),
                                 wv2::RAW_RESPONSES.load(std::sync::atomic::Ordering::Relaxed),
                                 if self.shared.engine.borrow().is_some() { "chargé" } else { "absent" },
@@ -2038,10 +2046,24 @@ impl App {
                 let engine = Arc::new(*engine);
                 self.filt.set_engine(engine.clone());
                 *self.shared.engine.borrow_mut() = Some(engine);
+                self.shared.engine_full.set(true);
                 if std::mem::take(&mut self.reload_on_engine) {
                     if let Some(wv) = self.active_wv() {
                         let _ = wv.reload();
                     }
+                }
+                // pages ouvertes au démarrage avant le bloqueur : rechargées pour recevoir leurs scriptlets
+                let mut redone = 0;
+                for t in &self.tabs {
+                    if t.ts.bare.replace(false) {
+                        if let Some(wv) = &t.wv {
+                            let _ = wv.reload();
+                            redone += 1;
+                        }
+                    }
+                }
+                if redone > 0 {
+                    debug_log(&self.paths, &format!("bloqueur prêt : {redone} page(s) ouverte(s) avant lui rechargée(s)"));
                 }
                 if !popups.is_empty() {
                     let mut set = filters::popup_domains(&[]);
@@ -2824,7 +2846,8 @@ impl App {
     fn page_cfg(&self) -> Value {
         let s = &self.settings;
         // sous Windows, le mode sombre est celui de Chromium (images intactes) : la page n'inverse plus ses couleurs
-        json!({"gestures": s.mouse_gestures, "dark": {"mode": s.dark_mode, "on": s.dark_on, "off": s.dark_off, "native": cfg!(windows)}, "copy": s.copy_sites, "sb": s.sponsorblock})
+        json!({"gestures": s.mouse_gestures, "dark": {"mode": s.dark_mode, "on": s.dark_on, "off": s.dark_off, "native": cfg!(windows)}, "copy": s.copy_sites, "sb": s.sponsorblock,
+               "ytwall": s.adblock_enabled && s.adblock_youtube})
     }
 
     fn page_script(&self) -> String {
@@ -2935,6 +2958,28 @@ impl App {
             "reader" => {
                 if !m["on"].as_bool().unwrap_or(true) {
                     self.reader_off(i);
+                }
+            }
+            // YouTube coupe la lecture malgré les correctifs : noté, et deux issues proposées dans la page
+            "ytwall" => {
+                let age = std::fs::metadata(self.paths.filters().join("ublock-quick-fixes.txt"))
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .map(|d| format!("{} h", d.as_secs() / 3600))
+                    .unwrap_or_else(|| "absentes".into());
+                debug_log(&self.paths, &format!("youtube : mur anti-bloqueur affiché (scriptlets {} Ko, listes uBlock de {age})", self.tabs[i].ts.scriptlet_bytes.get() / 1024));
+            }
+            "ytretry" => {
+                // listes téléchargées à nouveau, puis la page est rechargée quand le moteur arrive
+                self.tabs[i].ts.bare.set(true);
+                self.start_filters(true);
+            }
+            "ytallow" => {
+                let mut list = self.settings.adblock_allowlist.clone();
+                if !list.iter().any(|p| host_matches("youtube.com", p)) {
+                    list.push("youtube.com".into());
+                    self.set_setting("adblock_allowlist", json!(list));
                 }
             }
             "article" => {
@@ -3916,6 +3961,7 @@ impl App {
                     return;
                 }
                 let mut js = String::new();
+                ts.bare.set(!sh.engine_full.get() && uri.starts_with("http"));
                 if let Some(engine) = sh.engine.borrow().as_ref() {
                     if let Some(s) = filters::scriptlets_for(engine, &uri) {
                         js.push('\n');
@@ -3925,6 +3971,10 @@ impl App {
                 if sh.youtube.get() && host_matches(&host_of(&uri), "youtube.com") {
                     js.push('\n');
                     js.push_str(filters::YOUTUBE_JS);
+                }
+                ts.scriptlet_bytes.set(js.len());
+                if std::env::var_os("RUSTNGO_DEBUG_SCRIPTLETS").is_some() {
+                    eprintln!("scriptlets {uri} : {} octets, listes {}", js.len(), sh.engine_full.get());
                 }
                 if js.is_empty() {
                     return;
