@@ -21,11 +21,81 @@ pub enum Lang {
     En,
 }
 
+// ------------------------------------------------------------------ langue d'arrivée
+
+/// Langue vers laquelle les scans (et le texte des pages) sont traduits : celle de l'interface, ou une
+/// autre choisie dans le panneau des scans (le turc, qui n'est pas une langue de l'interface).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Fr,
+    En,
+    Zh,
+    Tr,
+}
+
+/// 0 : langue de l'interface ; sinon la langue choisie
+static TARGET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+impl Target {
+    pub const CHOICES: [Target; 4] = [Target::Fr, Target::En, Target::Zh, Target::Tr];
+    pub fn code(self) -> &'static str {
+        match self {
+            Target::Fr => "fr",
+            Target::En => "en",
+            Target::Zh => "zh",
+            Target::Tr => "tr",
+        }
+    }
+    /// Code de Google Traduction
+    pub fn google(self) -> &'static str {
+        match self {
+            Target::Zh => "zh-CN",
+            t => t.code(),
+        }
+    }
+    /// Le traducteur du PC (modèles OPUS-MT) sait-il traduire vers cette langue ?
+    pub fn offline(self) -> bool {
+        self != Target::Tr
+    }
+    fn of_interface() -> Target {
+        match crate::i18n::current() {
+            crate::i18n::Lang::Fr => Target::Fr,
+            crate::i18n::Lang::En => Target::En,
+            crate::i18n::Lang::Zh => Target::Zh,
+        }
+    }
+}
+
+/// Langue d'arrivée en ce moment.
+pub fn target() -> Target {
+    match TARGET.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Target::Fr,
+        2 => Target::En,
+        3 => Target::Zh,
+        4 => Target::Tr,
+        _ => Target::of_interface(),
+    }
+}
+
+/// Choix du réglage : "" (langue de l'interface), "fr", "en", "zh" ou "tr".
+pub fn set_target(code: &str) {
+    let v = Target::CHOICES.iter().position(|t| t.code() == code).map(|i| i as u8 + 1).unwrap_or(0);
+    TARGET.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Réglage en cours : "" si la langue d'arrivée suit l'interface.
+pub fn target_choice() -> &'static str {
+    match TARGET.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => "",
+        _ => target().code(),
+    }
+}
+
 impl Lang {
     pub const ALL: [Lang; 4] = [Lang::Ko, Lang::Ja, Lang::Zh, Lang::En];
-    /// Les scans sont-ils déjà dans la langue de l'interface ? (anglais lu en anglais, chinois en chinois)
-    pub fn same_as_interface(self) -> bool {
-        matches!((self, crate::i18n::current()), (Lang::En, crate::i18n::Lang::En) | (Lang::Zh, crate::i18n::Lang::Zh))
+    /// Les scans sont-ils déjà dans la langue d'arrivée ? (anglais lu en anglais, chinois en chinois)
+    pub fn same_as_target(self) -> bool {
+        matches!((self, target()), (Lang::En, Target::En) | (Lang::Zh, Target::Zh))
     }
     /// Code pour la page et le traducteur
     pub fn code(self) -> &'static str {
@@ -1773,7 +1843,7 @@ fn enc(s: &str) -> String {
 
 /// Adresse de traduction Google (service sans compte) vers le français.
 pub fn google_url(lang: Lang, text: &str) -> String {
-    format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl={}&tl={}&dt=t&q={}", lang.google(), crate::i18n::current().google(), enc(text))
+    format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl={}&tl={}&dt=t&q={}", lang.google(), target().google(), enc(text))
 }
 
 /// Texte traduit d'une réponse de Google (morceaux de phrase recollés).
@@ -1790,7 +1860,7 @@ pub fn parse_google(body: &str) -> Option<String> {
 
 /// Second service de Google (celui de l'extension Chrome) : une traduction par texte envoyé.
 pub fn google_url_multi(lang: Lang, texts: &[&str]) -> String {
-    let mut u = format!("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={}&tl={}", lang.google(), crate::i18n::current().google());
+    let mut u = format!("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={}&tl={}", lang.google(), target().google());
     for t in texts {
         u.push_str("&q=");
         u.push_str(&enc(t));
@@ -2253,7 +2323,7 @@ fn token(i: usize) -> String {
 /// Remplace les termes du glossaire par des repères. Renvoie le texte et les termes français à remettre.
 pub fn protect(lang: Lang, text: &str) -> (String, Vec<String>) {
     // le glossaire donne des termes français : seulement quand on traduit en français
-    if crate::i18n::current() != crate::i18n::Lang::Fr {
+    if target() != Target::Fr {
         return (text.to_string(), Vec::new());
     }
     let mut out = text.to_string();
@@ -2648,7 +2718,7 @@ pub fn known_short(lang: Lang, src: &str) -> bool {
 
 /// Traduction maison d'une réplique courte : en français seulement (sinon c'est Google qui traduit).
 pub fn short(lang: Lang, src: &str) -> Option<String> {
-    if crate::i18n::current() != crate::i18n::Lang::Fr {
+    if target() != Target::Fr {
         return None;
     }
     short_fr(lang, src)
@@ -3005,7 +3075,7 @@ pub fn adapt(lang: Lang, src: &str, google: &str, kind: &str, series: Option<&Se
         return Translated { raw: google.to_string(), fr: fr.clone(), from: "memoire".into() };
     }
     // autre langue que le français : la traduction de Google, avec les noms choisis pour la série
-    if crate::i18n::current() != crate::i18n::Lang::Fr {
+    if target() != Target::Fr {
         let mut t = google.trim().to_string();
         if let Some(s) = series {
             for (a, b) in &s.names {

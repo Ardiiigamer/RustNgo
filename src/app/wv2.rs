@@ -694,6 +694,20 @@ pub fn on_zoom(ctrl: &ICoreWebView2Controller, f: impl Fn(f64) + 'static) {
     }
 }
 
+/// La vue perd le focus (clic dans une autre vue) : sert à refermer la fenêtre d'une extension.
+pub fn on_lost_focus(ctrl: &ICoreWebView2Controller, f: impl Fn() + 'static) {
+    let mut token = 0i64;
+    unsafe {
+        let _ = ctrl.add_LostFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                f();
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
 fn finder(wv: &Wv) -> Option<ICoreWebView2Find> {
     unsafe { wv.cast::<ICoreWebView2_28>().ok()?.Find().ok() }
 }
@@ -785,4 +799,130 @@ pub fn cdp(wv: &Wv, method: &str, params: &str, cb: impl FnOnce(Option<String>) 
             })),
         );
     }
+}
+
+// ------------------------------------------------------------------ extensions de Chrome et d'Edge
+
+/// Profil qui porte les extensions (celui des onglets normaux).
+fn ext_profile(wv: &Wv) -> Option<ICoreWebView2Profile7> {
+    profile(wv)?.cast::<ICoreWebView2Profile7>().ok()
+}
+
+fn ext_info(e: &ICoreWebView2BrowserExtension) -> (String, String, bool) {
+    unsafe {
+        let (mut id, mut name) = (PWSTR::null(), PWSTR::null());
+        let _ = e.Id(&mut id);
+        let _ = e.Name(&mut name);
+        let mut on = BOOL::default();
+        let _ = e.IsEnabled(&mut on);
+        (take_pwstr(id), take_pwstr(name), on.as_bool())
+    }
+}
+
+/// Installe une extension décompressée : `done` reçoit (identifiant, nom) ou la raison du refus.
+pub fn ext_add(wv: &Wv, dir: &std::path::Path, done: impl FnOnce(std::result::Result<(String, String), String>) + 'static) {
+    let Some(p) = ext_profile(wv) else {
+        done(Err(rustngo::i18n::tr("WebView2 trop ancien pour les extensions (mettre à jour Microsoft Edge WebView2)")));
+        return;
+    };
+    let done = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(done) as Box<dyn FnOnce(std::result::Result<(String, String), String>)>)));
+    let d2 = done.clone();
+    let r = unsafe {
+        p.AddBrowserExtension(
+            &HSTRING::from(dir.as_os_str()),
+            &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |res, ext| {
+                let out: std::result::Result<(String, String), String> = match (res, ext) {
+                    (Ok(()), Some(e)) => {
+                        let (id, name, _) = ext_info(&e);
+                        Ok((id, name))
+                    }
+                    (Err(e), _) => Err(ext_error(&e)),
+                    (Ok(()), None) => Err(rustngo::i18n::tr("extension refusée")),
+                };
+                if let Some(f) = d2.borrow_mut().take() {
+                    f(out);
+                }
+                Ok(())
+            })),
+        )
+    };
+    if let Err(e) = r {
+        if let Some(f) = done.borrow_mut().take() {
+            f(Err(ext_error(&e)));
+        }
+    }
+}
+
+fn ext_error(e: &windows::core::Error) -> String {
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NOT_SUPPORTED, E_ACCESSDENIED};
+    let c = e.code();
+    use rustngo::i18n::{tr, trf};
+    if c == ERROR_NOT_SUPPORTED.to_hresult() {
+        tr("extensions désactivées dans WebView2 (redémarrer RustNgo)")
+    } else if c == ERROR_FILE_NOT_FOUND.to_hresult() {
+        tr("manifest.json introuvable ou invalide")
+    } else if c == E_ACCESSDENIED {
+        tr("un fichier de l'extension porte un nom réservé (commençant par « _ »)")
+    } else {
+        trf("WebView2 refuse l'extension ({})", &[&e.message()])
+    }
+}
+
+/// Extensions installées dans le profil : (identifiant, nom, active).
+pub fn ext_list(wv: &Wv, done: impl FnOnce(Vec<(String, String, bool)>) + 'static) {
+    let Some(p) = ext_profile(wv) else {
+        done(Vec::new());
+        return;
+    };
+    let _ = unsafe {
+        p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
+            let mut out = Vec::new();
+            if let (Ok(()), Some(l)) = (res, list) {
+                let mut n = 0u32;
+                let _ = l.Count(&mut n);
+                for i in 0..n {
+                    if let Ok(e) = l.GetValueAtIndex(i) {
+                        out.push(ext_info(&e));
+                    }
+                }
+            }
+            done(out);
+            Ok(())
+        })))
+    };
+}
+
+/// Agit sur une extension installée : l'activer, la désactiver ou la retirer.
+pub fn ext_act(wv: &Wv, id: &str, act: ExtAct) {
+    let Some(p) = ext_profile(wv) else { return };
+    let id = id.to_string();
+    let _ = unsafe {
+        p.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
+            if let (Ok(()), Some(l)) = (res, list) {
+                let mut n = 0u32;
+                let _ = l.Count(&mut n);
+                for i in 0..n {
+                    let Ok(e) = l.GetValueAtIndex(i) else { continue };
+                    if ext_info(&e).0 != id {
+                        continue;
+                    }
+                    match act {
+                        ExtAct::Enable(on) => {
+                            let _ = e.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(()))));
+                        }
+                        ExtAct::Remove => {
+                            let _ = e.Remove(&BrowserExtensionRemoveCompletedHandler::create(Box::new(|_| Ok(()))));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })))
+    };
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ExtAct {
+    Enable(bool),
+    Remove,
 }

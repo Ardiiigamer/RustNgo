@@ -322,7 +322,7 @@ impl App {
             let gone: HashSet<&String> = m.remove_local.iter().collect();
             self.bookmarks.items.retain(|b| !gone.contains(&b.url));
             for b in &m.add_local {
-                self.bookmarks.items.push(Bookmark { url: b.url.clone(), title: b.title.clone(), folder: String::new(), added: if b.ts > 0 { b.ts } else { now } });
+                self.bookmarks.items.push(Bookmark { url: b.url.clone(), title: b.title.clone(), folder: String::new(), added: if b.ts > 0 { b.ts } else { now }, icon: String::new() });
             }
             self.bookmarks.dirty = true;
             self.bookmarks.save(&self.paths.bookmarks());

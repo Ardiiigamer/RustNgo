@@ -7,8 +7,9 @@
   // textes dans la langue de l'interface (dictionnaire joint par RustNgo)
   const __D = typeof __I18N__ === 'object' ? __I18N__ : {};
   const _t = (s, ...a) => { let i = 0; return (__D[s] || s).replace(/\{(\d?)\}/g, (m, n) => { const v = n === '' ? a[i++] : a[+n]; return v == null ? '' : v; }); };
-  const LANG = '__LANG__';
-  const FRENCH = LANG === 'fr' || LANG.charAt(0) === '_';
+  // langue d'arrivée (celle de l'interface, ou une autre choisie dans le panneau : le turc)
+  let LANG = '__LANG__';
+  let FRENCH = LANG === 'fr' || LANG.charAt(0) === '_';
   const W = window.chrome && window.chrome.webview;
   if (!W) return;
 
@@ -96,6 +97,9 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       <option value="">${_t("Langue : auto")}</option><option value="ko">${_t("Coréen (manhwa)")}</option><option value="ja">${_t("Japonais (manga)")}</option><option value="zh">${_t("Chinois (manhua)")}</option><option value="en">${_t("Anglais")}</option>
     </select>
   </div>
+  <div class="row"><select id="to" aria-label="${_t("Traduire vers")}" title="${_t("Langue de la traduction")}">
+      <option value="">${_t("Vers la langue de l'interface")}</option><option value="fr">→ Français</option><option value="en">→ English</option><option value="zh">→ 中文</option><option value="tr">→ Türkçe</option>
+    </select></div>
   <div class="row"><button id="zone" title="${_t("Pour une bulle que RustNgo n'a pas traduite : entoure-la avec la souris")}">${_t("Entourer une bulle oubliée")}</button></div>
   <div class="row"><button id="page" aria-pressed="false" title="${_t("Traduit aussi les textes de la page (menus, résumés, commentaires)")}">${_t("Traduire le texte de la page")}</button></div>
   <label title="${_t("Pistes, fichiers et sous-titres affichés par les lecteurs vidéo")}"><input type="checkbox" id="subs" checked> ${_t("Sous-titres des vidéos en français")}</label>
@@ -853,7 +857,18 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
   };
   $('etude').onchange = () => { send('etude', { on: $('etude').checked }); };
   $('subs').onchange = () => { send('subs', { on: $('subs').checked }); };
+  // une langue sans traducteur sur le PC (turc) avec le réglage « traducteur du PC seulement »
+  const targetNote = (r) => showMsg(r && r.offline === false && r.localOnly ? _t("Le traducteur du PC ne connaît pas cette langue : règle le service de traduction sur Auto ou Google (Réglages > Performances).") : '');
+  $('to').onchange = async () => {
+    const r = await send('target', { code: $('to').value });
+    if (r && r.lang) { LANG = r.lang; FRENCH = LANG === 'fr'; }
+    missing = null;
+    targetNote(r);
+    retranslateAll();
+  };
   send('check', {}).then((r) => {
+    if (r && typeof r.target === 'string') $('to').value = r.target;
+    if (r) targetNote(r);
     if (r && typeof r.hint === 'string') HINT = r.hint;
     if (r && typeof r.etude === 'boolean') $('etude').checked = r.etude;
     if (r && typeof r.subs === 'boolean') $('subs').checked = r.subs;

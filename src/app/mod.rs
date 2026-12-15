@@ -232,6 +232,8 @@ const INFO_H: f64 = 44.0;
 const PANEL_W: f64 = 400.0;
 /// barre « Rechercher dans la page »
 const FIND_H: f64 = 40.0;
+/// barre de favoris, sous la barre d'adresse
+const BM_H: f64 = 30.0;
 /// barre d'onglets sur le côté
 const SIDE_W: f64 = 240.0;
 const UI_THROTTLE: Duration = Duration::from_millis(120);
@@ -253,6 +255,13 @@ pub enum Ev {
     NewTab(String),
     Action(String),
     Favicon(u32, String),
+    /// extension téléchargée et décompressée (ou la raison de l'échec)
+    ExtUnpacked(Result<rustngo::extensions::Installed, String>),
+    /// réponse de WebView2 à l'installation
+    ExtAdded(Result<(String, String), String>, rustngo::extensions::Installed),
+    /// extensions vues par WebView2 au démarrage (identifiant, nom, active)
+    ExtList(Vec<(String, String, bool)>),
+    ExtBlur(String),
     Audio(u32, bool),
     FullScreen(u32, bool),
     /// le filtre réseau a coupé une connexion
@@ -661,7 +670,9 @@ fn tr_script(nonce: &str, subs: bool) -> String {
 }
 
 fn scans_script(nonce: &str) -> String {
-    bridge(rustngo::i18n::localize_script(&SCANS_JS.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into()))))
+    // langue d'arrivée (peut différer de l'interface : le turc)
+    let js = SCANS_JS.replace("'__LANG__'", &format!("'{}'", rustngo::scans::target().code()));
+    bridge(rustngo::i18n::localize_script(&js.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into()))))
 }
 
 #[cfg(windows)]
@@ -792,6 +803,18 @@ struct App {
     diag_pages: u32,
     reload_on_engine: bool,
     own_env: bool,
+    /// barre de favoris affichée lors du dernier envoi à la barre d'outils
+    bm_shown: bool,
+    /// favori à modifier dans le panneau des favoris
+    bm_edit: Option<String>,
+    /// extensions de Chrome et d'Edge installées (Windows)
+    exts: Vec<rustngo::extensions::Installed>,
+    /// installation en cours, dernier message pour le panneau
+    ext_busy: bool,
+    ext_msg: String,
+    /// fenêtre d'une extension ouverte sous la barre (identifiant, vue)
+    ext_popup: Option<(String, WebView)>,
+    ext_blur: Option<(String, Instant)>,
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     browser_args: String,
     bookmarks: Bookmarks,
@@ -900,6 +923,7 @@ pub fn main() {
     let settings: Settings = load_json(&paths.settings());
     // langue de l'interface (avant de construire la moindre page)
     rustngo::i18n::set(rustngo::i18n::resolve(&settings.language, &sys::system_lang()));
+    rustngo::scans::set_target(&settings.scans_target);
     rustngo::i18n::set_debug(std::env::var_os("RUSTNGO_I18N_DEBUG").is_some());
     let settings_translator = settings.translator.clone();
 
@@ -1005,6 +1029,13 @@ pub fn main() {
         let _ = &mut ctx;
         new_builder()
     };
+    // extensions de Chrome et d'Edge : à demander à la création de l'environnement (toutes les vues
+    // qui partagent ce dossier de données doivent avoir le même réglage)
+    #[cfg(windows)]
+    let tb = {
+        use wry::WebViewBuilderExtWindows;
+        tb.with_browser_extensions_enabled(true)
+    };
     let toolbar = tb
         .with_additional_browser_args(args)
         .with_ui_protocol()
@@ -1046,6 +1077,7 @@ pub fn main() {
     let reading: rustngo::store::Reading = load_json(&paths.reading());
     let library: rustngo::library::Library = load_json(&paths.library());
     let bookmarks = Bookmarks::load(&paths.bookmarks());
+    let exts: Vec<rustngo::extensions::Installed> = load_json(&paths.extensions());
     let downloads = Downloads::load(&paths.downloads());
     shared.dl_next.set(downloads.next_id);
 
@@ -1133,6 +1165,13 @@ pub fn main() {
         diag_pages: 0,
         reload_on_engine: false,
         own_env: false,
+        bm_shown: false,
+        bm_edit: None,
+        exts,
+        ext_busy: false,
+        ext_msg: String::new(),
+        ext_popup: None,
+        ext_blur: None,
         browser_args: browser_args.clone(),
         bookmarks,
         import_msg: String::new(),
@@ -1183,6 +1222,13 @@ pub fn main() {
         app.save_vols(); // ancienne clé enregistrée en clair : chiffrée dès maintenant
     }
     app.start();
+    // extensions : ce que WebView2 a gardé dans le profil (les autres sont reposées)
+    if cfg!(windows) && !app.exts.is_empty() {
+        let p = app.proxy.clone();
+        wv2::ext_list(&app.toolbar.webview(), move |l| {
+            let _ = p.send_event(Ev::ExtList(l));
+        });
+    }
 
     event_loop.run(move |event, target, control_flow| {
         app.handle(event, target, control_flow);
@@ -1812,11 +1858,28 @@ impl App {
             Ev::Action(a) => self.action(&a),
             Ev::Favicon(id, uri) => {
                 if let Some(i) = self.idx_of(id) {
+                    // icône retenue pour la barre de favoris (pas en navigation privée)
+                    if !self.tabs[i].private && self.bookmarks.contains(&self.tabs[i].url) {
+                        let url = self.tabs[i].url.clone();
+                        self.bookmarks.set_icon(&url, &uri);
+                        self.bookmarks.save(&self.paths.bookmarks());
+                    }
                     self.tabs[i].favicon = uri;
                     self.ui_dirty = true;
                 }
             }
             Ev::FilterWake => {}
+            Ev::ExtUnpacked(r) => self.ext_unpacked(r),
+            Ev::ExtAdded(r, inst) => self.ext_added(r, inst),
+            Ev::ExtList(list) => self.ext_sync(list),
+            Ev::ExtBlur(id) => {
+                // clic ailleurs : la fenêtre de l'extension se referme, comme dans Chrome
+                if self.ext_popup.as_ref().map(|(p, _)| *p == id).unwrap_or(false) {
+                    self.ext_popup = None;
+                    self.ext_blur = Some((id, Instant::now()));
+                    self.ui_dirty = true;
+                }
+            }
             Ev::OpenUrls(urls) => {
                 let (tasks, urls): (Vec<String>, Vec<String>) = urls.into_iter().partition(|u| u.starts_with(TASK));
                 for t in &tasks {
@@ -2121,7 +2184,406 @@ impl App {
             return 0.0;
         }
         let tabs = if self.settings.vertical_tabs { 0.0 } else { TAB_H };
-        tabs + BAR_H + if self.find_open { FIND_H } else { 0.0 } + if self.info_visible() { INFO_H } else { 0.0 }
+        tabs + BAR_H + if self.bm_visible() { BM_H } else { 0.0 } + if self.find_open { FIND_H } else { 0.0 } + if self.info_visible() { INFO_H } else { 0.0 }
+    }
+
+    // -------------------------------------------------------------- Extensions (Windows)
+
+    /// Installe une extension depuis un lien du Chrome Web Store ou d'Edge Add-ons (ou son identifiant).
+    fn ext_install(&mut self, input: &str) {
+        if !cfg!(windows) {
+            self.ext_msg = rustngo::i18n::tr("Les extensions de Chrome et d'Edge ne marchent que dans la version Windows.");
+            self.panel_dirty = true;
+            return;
+        }
+        let Some((store, id)) = rustngo::extensions::store_id(input) else {
+            self.ext_msg = rustngo::i18n::tr("Lien non reconnu : colle l'adresse d'une extension du Chrome Web Store ou d'Edge Add-ons.");
+            self.panel_dirty = true;
+            return;
+        };
+        if self.ext_busy {
+            return;
+        }
+        self.ext_busy = true;
+        self.ext_msg = rustngo::i18n::tr("Téléchargement de l'extension…");
+        self.panel_dirty = true;
+        self.ui_dirty = true;
+        let dir = self.paths.extensions_dir().join(rustngo::extensions::folder_name(store, &id));
+        let proxy = self.proxy.clone();
+        let version = wry::webview_version().unwrap_or_else(|_| "131.0.0.0".into());
+        let _ = std::thread::Builder::new().name("extension".into()).spawn(move || {
+            use rustngo::extensions as x;
+            let r = (|| -> Result<x::Installed, String> {
+                let url = x::crx_url(store, &id, &version).ok_or_else(|| rustngo::i18n::tr("boutique inconnue"))?;
+                let (code, body) = sys::http_get_bytes(&url, &[], 200 * 1024 * 1024)?;
+                if code != 200 || body.is_empty() {
+                    return Err(rustngo::i18n::trf("la boutique répond {} (extension retirée, payante ou réservée à un pays ?)", &[&code]));
+                }
+                let (zip, key) = x::crx_parts(&body)?;
+                x::unpack(zip, &dir)?;
+                // la clé de l'éditeur garde à l'extension son identifiant de la boutique
+                if let Some(k) = key.filter(|k| x::id_of_key(k) == id) {
+                    x::set_manifest_key(&dir, &k)?;
+                }
+                let mut inst = x::read_manifest(&dir)?;
+                inst.store = Some(store);
+                inst.store_id = id.clone();
+                Ok(inst)
+            })();
+            let _ = proxy.send_event(Ev::ExtUnpacked(r));
+        });
+    }
+
+    /// Extension décompressée choisie sur le PC (fichier manifest.json de son dossier).
+    fn ext_load_folder(&mut self) {
+        #[cfg(windows)]
+        use tao::platform::windows::WindowExtWindows;
+        if !cfg!(windows) {
+            return;
+        }
+        let Some(file) = sys::pick_file(self.window.hwnd(), &rustngo::i18n::tr("Choisis le fichier manifest.json de l'extension"), &[("manifest.json", "manifest.json")]) else { return };
+        let Some(dir) = file.parent().map(|d| d.to_path_buf()) else { return };
+        let r = rustngo::extensions::read_manifest(&dir).map(|mut i| {
+            i.store = Some(rustngo::extensions::Store::Folder);
+            i
+        });
+        self.ext_busy = true;
+        self.ext_unpacked(r);
+    }
+
+    fn ext_unpacked(&mut self, r: Result<rustngo::extensions::Installed, String>) {
+        match r {
+            Err(e) => {
+                self.ext_busy = false;
+                self.ext_msg = rustngo::i18n::trf("Échec de l'installation : {}", &[&e]);
+            }
+            Ok(inst) => {
+                self.ext_msg = rustngo::i18n::trf("Installation de « {} »…", &[&inst.name]);
+                let p = self.proxy.clone();
+                let dir = inst.dir.clone();
+                wv2::ext_add(&self.toolbar.webview(), &dir, move |res| {
+                    let _ = p.send_event(Ev::ExtAdded(res, inst));
+                });
+            }
+        }
+        self.panel_dirty = true;
+        self.ui_dirty = true;
+    }
+
+    fn ext_added(&mut self, r: Result<(String, String), String>, mut inst: rustngo::extensions::Installed) {
+        self.ext_busy = false;
+        match r {
+            Ok((id, name)) => {
+                inst.id = id;
+                if !name.is_empty() && !name.starts_with("__MSG_") {
+                    inst.name = name;
+                }
+                // une mise à jour garde le réglage d'épinglage
+                let old = self.exts.iter().find(|e| e.id == inst.id || (!inst.store_id.is_empty() && e.store_id == inst.store_id)).cloned();
+                inst.pinned = old.as_ref().map(|o| o.pinned).unwrap_or(!inst.popup.is_empty());
+                self.exts.retain(|e| e.id != inst.id && (inst.store_id.is_empty() || e.store_id != inst.store_id));
+                self.ext_msg = rustngo::i18n::trf("Extension installée : {}", &[&inst.name]);
+                self.exts.push(inst);
+                let _ = save_json(&self.paths.extensions(), &self.exts);
+            }
+            Err(e) => self.ext_msg = rustngo::i18n::trf("Échec de l'installation : {}", &[&e]),
+        }
+        self.panel_dirty = true;
+        self.ui_dirty = true;
+    }
+
+    /// Au démarrage : WebView2 retire une extension dont les fichiers ont changé ; elle est reposée.
+    fn ext_sync(&mut self, list: Vec<(String, String, bool)>) {
+        let dirs: Vec<std::path::PathBuf> = self.exts.iter().filter(|e| !list.iter().any(|(id, _, _)| *id == e.id) && e.dir.join("manifest.json").is_file()).map(|e| e.dir.clone()).collect();
+        for e in self.exts.iter_mut() {
+            if let Some((_, _, on)) = list.iter().find(|(id, _, _)| *id == e.id) {
+                e.enabled = *on;
+            }
+        }
+        for dir in dirs {
+            if let Some(inst) = self.exts.iter().find(|e| e.dir == dir).cloned() {
+                let p = self.proxy.clone();
+                wv2::ext_add(&self.toolbar.webview(), &dir, move |res| {
+                    let _ = p.send_event(Ev::ExtAdded(res, inst));
+                });
+            }
+        }
+        self.ui_dirty = true;
+    }
+
+    fn ext_remove(&mut self, id: &str) {
+        let Some(i) = self.exts.iter().position(|e| e.id == id) else { return };
+        let e = self.exts.remove(i);
+        wv2::ext_act(&self.toolbar.webview(), id, wv2::ExtAct::Remove);
+        // le dossier décompressé par RustNgo (jamais un dossier choisi sur le PC)
+        if e.dir.starts_with(self.paths.extensions_dir()) {
+            let _ = std::fs::remove_dir_all(&e.dir);
+        }
+        if self.ext_popup.as_ref().map(|(p, _)| p == id).unwrap_or(false) {
+            self.ext_popup = None;
+        }
+        let _ = save_json(&self.paths.extensions(), &self.exts);
+        self.ext_msg = rustngo::i18n::trf("Extension retirée : {}", &[&e.name]);
+        self.panel_dirty = true;
+        self.ui_dirty = true;
+    }
+
+    /// Icône d'une extension (image en data:), pour la barre et le panneau.
+    fn ext_icon(e: &rustngo::extensions::Installed) -> String {
+        if e.icon.is_empty() || e.icon.contains("..") {
+            return String::new();
+        }
+        let path = e.dir.join(&e.icon);
+        let mime = if e.icon.ends_with(".svg") { "image/svg+xml" } else { "image/png" };
+        match std::fs::read(&path) {
+            Ok(b) if b.len() < 200_000 => format!("data:{mime};base64,{}", rustngo::util::b64_encode(&b)),
+            _ => String::new(),
+        }
+    }
+
+    /// Ouvre (ou referme) la fenêtre d'une extension sous la barre d'outils, à droite.
+    fn ext_popup_toggle(&mut self, id: &str) {
+        let same = self.ext_popup.as_ref().map(|(p, _)| p == id).unwrap_or(false);
+        self.ext_popup = None;
+        self.ui_dirty = true;
+        // le clic sur le bouton vient de la refermer (perte du focus) : ne pas la rouvrir aussitôt
+        let just_closed = self.ext_blur.take().map(|(p, t)| p == id && t.elapsed() < Duration::from_millis(400)).unwrap_or(false);
+        if same || just_closed {
+            return;
+        }
+        let Some(e) = self.exts.iter().find(|e| e.id == id) else { return };
+        if !e.enabled {
+            return;
+        }
+        let page = if !e.popup.is_empty() { e.popup.clone() } else { e.options.clone() };
+        if page.is_empty() {
+            self.ext_msg = rustngo::i18n::trf("« {} » n'a pas de fenêtre : elle agit directement dans les pages.", &[&e.name]);
+            self.toggle_panel("extensions");
+            return;
+        }
+        let url = format!("chrome-extension://{}/{}", e.id, page);
+        let (w, h) = self.client_size();
+        let top = self.top_height();
+        let (pw, ph) = (380.0f64.min(w - 16.0), (h - top - 8.0).clamp(120.0, 600.0));
+        let p = self.proxy.clone();
+        self.ext_popup = new_builder()
+            .with_environment(self.env.clone())
+            .with_url(&url)
+            .with_bounds(rect(w - pw - 8.0, top, pw, ph))
+            // un lien de la fenêtre d'extension s'ouvre dans un onglet (sauf les vraies fenêtres de connexion)
+            .with_new_window_req_handler(move |url, features| {
+                if features.size.is_some() || url.is_empty() || url == "about:blank" {
+                    NewWindowResponse::Allow
+                } else {
+                    let _ = p.send_event(Ev::NewTab(url));
+                    NewWindowResponse::Deny
+                }
+            })
+            .build_child(&self.window)
+            .ok()
+            .map(|v| {
+                let _ = v.focus();
+                let (p, ext) = (self.proxy.clone(), id.to_string());
+                wv2::on_lost_focus(&v.controller(), move || {
+                    let _ = p.send_event(Ev::ExtBlur(ext.clone()));
+                });
+                (id.to_string(), v)
+            });
+    }
+
+    /// Menu du bouton des extensions.
+    fn ext_menu(&mut self, x: f64, y: f64) {
+        use sys::MenuItem as M;
+        let list: Vec<(String, String, bool)> = self.exts.iter().map(|e| (e.id.clone(), e.name.clone(), e.enabled)).collect();
+        let mut items: Vec<M> = list.iter().enumerate().map(|(i, (_, name, on))| M::when(i as u32 + 1, name, *on)).collect();
+        if items.is_empty() {
+            items.push(M::when(9_000, "Aucune extension pour le moment", false));
+        }
+        items.push(M::Sep);
+        items.push(M::new(9_001, "Gérer les extensions…"));
+        items.push(M::new(9_002, "Chrome Web Store"));
+        items.push(M::new(9_003, "Edge Add-ons"));
+        let pick = self.popup(&items, x, y, false);
+        match pick {
+            9_001 => self.toggle_panel("extensions"),
+            9_002 => self.open_tab("https://chromewebstore.google.com/category/extensions", false, true, true),
+            9_003 => self.open_tab("https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home", false, true, true),
+            n if n >= 1 && (n as usize) <= list.len() => {
+                let id = list[n as usize - 1].0.clone();
+                self.ext_popup_toggle(&id);
+            }
+            _ => {}
+        }
+    }
+
+    /// Données des extensions pour le panneau.
+    fn ext_panel(&self) -> Value {
+        let items: Vec<Value> = self
+            .exts
+            .iter()
+            .map(|e| {
+                json!({"id": e.id, "name": e.name, "version": e.version, "store": e.store, "enabled": e.enabled, "pinned": e.pinned,
+                       "popup": !e.popup.is_empty(), "options": !e.options.is_empty(), "icon": Self::ext_icon(e)})
+            })
+            .collect();
+        json!({"on": cfg!(windows), "items": items, "busy": self.ext_busy, "message": self.ext_msg})
+    }
+
+    /// Barre de favoris affichée ? (réglage : toujours, sur les nouveaux onglets, jamais)
+    fn bm_visible(&self) -> bool {
+        if self.is_fullscreen() {
+            return false;
+        }
+        match self.settings.bookmarks_bar.as_str() {
+            "always" => true,
+            "never" => false,
+            _ => self.tabs.get(self.active).map(|t| t.url.is_empty() || t.url == NEWTAB || t.url == "about:blank").unwrap_or(false),
+        }
+    }
+
+    /// Ce que la barre de favoris affiche (pour la barre d'outils).
+    fn bm_json(&self) -> Value {
+        if !self.bm_visible() {
+            return Value::Null;
+        }
+        let items: Vec<Value> = self
+            .bookmarks
+            .bar()
+            .into_iter()
+            .take(200)
+            .map(|e| match e {
+                rustngo::store::BarEntry::Link { url, title, icon } => json!({"k": "l", "u": url, "t": title, "i": icon}),
+                rustngo::store::BarEntry::Folder { name, path } => json!({"k": "f", "n": name, "p": path}),
+            })
+            .collect();
+        json!({"items": items, "other": self.bookmarks.has_others()})
+    }
+
+    /// Ouvre un favori : dans l'onglet courant, un nouvel onglet ou un onglet privé.
+    fn bm_open(&mut self, url: &str, how: u8) {
+        if !url.starts_with("http") && !url.starts_with("file:") {
+            return;
+        }
+        match how {
+            1 => self.open_tab(url, false, true, true),
+            2 => self.open_tab(url, true, true, true),
+            3 => self.open_tab(url, false, false, true),
+            _ => self.navigate(url, false),
+        }
+    }
+
+    /// Menu natif d'un dossier de favoris (sous-dossiers en sous-menus), puis ouverture du choix.
+    fn bm_folder_menu(&mut self, roots: &[String], x: f64, y: f64) {
+        fn fill(b: &Bookmarks, path: &str, urls: &mut Vec<String>, depth: usize) -> Vec<sys::MenuItem> {
+            let v = b.folder(path);
+            let mut items = Vec::new();
+            if depth < 5 {
+                for f in &v.folders {
+                    let name = f.rsplit(" / ").next().unwrap_or(f);
+                    let sub = fill(b, f, urls, depth + 1);
+                    if !sub.is_empty() {
+                        items.push(sys::MenuItem::Sub { label: name.to_string(), items: sub });
+                    }
+                }
+            }
+            for (u, t) in v.links.iter().take(300) {
+                urls.push(u.clone());
+                let label: String = if t.trim().is_empty() { u.clone() } else { t.clone() };
+                items.push(sys::MenuItem::new(urls.len() as u32, &label.chars().take(70).collect::<String>()));
+            }
+            items
+        }
+        let mut urls: Vec<String> = Vec::new();
+        let mut items = Vec::new();
+        if roots.len() == 1 {
+            items = fill(&self.bookmarks, &roots[0], &mut urls, 0);
+        } else {
+            for r in roots {
+                let sub = fill(&self.bookmarks, r, &mut urls, 1);
+                if !sub.is_empty() {
+                    items.push(sys::MenuItem::Sub { label: rustngo::i18n::tr(r), items: sub });
+                }
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
+        let n = urls.len() as u32;
+        // tout ouvrir dans des onglets (dossier simple)
+        if roots.len() == 1 && n > 1 {
+            items.push(sys::MenuItem::Sep);
+            items.push(sys::MenuItem::new(10_000, &rustngo::i18n::trf("Tout ouvrir ({} onglets)", &[&n])));
+        }
+        let pick = self.popup(&items, x, y, false);
+        if pick == 10_000 {
+            for u in urls.iter().take(30) {
+                self.open_tab(u, false, false, true);
+            }
+        } else if pick >= 1 && pick <= n {
+            let u = urls[pick as usize - 1].clone();
+            self.bm_open(&u, 0);
+        }
+    }
+
+    /// Menu d'un favori de la barre (ou de la barre elle-même si `url` est vide).
+    fn bm_menu(&mut self, url: &str, x: f64, y: f64) {
+        use sys::MenuItem as M;
+        let mode = self.settings.bookmarks_bar.clone();
+        let mut items = Vec::new();
+        if !url.is_empty() {
+            items.extend([
+                M::new(1, "Ouvrir"),
+                M::new(2, "Ouvrir dans un nouvel onglet"),
+                M::new(3, "Ouvrir en navigation privée"),
+                M::Sep,
+                M::new(4, "Modifier…"),
+                M::new(5, "Retirer des favoris"),
+                M::Sep,
+            ]);
+        } else {
+            let can = self.tabs.get(self.active).map(|t| t.url.starts_with("http") && !self.bookmarks.contains(&t.url)).unwrap_or(false);
+            items.push(M::when(6, "Ajouter cette page à la barre", can));
+            items.push(M::Sep);
+        }
+        items.push(M::Sub {
+            label: rustngo::i18n::tr("Afficher la barre de favoris").to_string(),
+            items: vec![
+                M::check(11, "Toujours", mode == "always"),
+                M::check(12, "Seulement sur les nouveaux onglets", mode == "newtab"),
+                M::check(13, "Jamais", mode == "never"),
+            ],
+        });
+        items.push(M::new(14, "Gérer les favoris…"));
+        let pick = self.popup(&items, x, y, false);
+        match pick {
+            1 => self.bm_open(url, 0),
+            2 => self.bm_open(url, 3),
+            3 => self.bm_open(url, 2),
+            4 => {
+                self.bm_edit = Some(url.to_string());
+                if self.panel_kind != "bookmarks" || self.panel.is_none() {
+                    self.toggle_panel("bookmarks");
+                }
+                self.panel_dirty = true;
+            }
+            5 => {
+                self.bookmarks.remove(url);
+                self.bookmarks.save(&self.paths.bookmarks());
+                self.ui_dirty = true;
+                self.panel_dirty = true;
+            }
+            6 => self.toggle_star(),
+            11..=13 => {
+                let v = ["always", "newtab", "never"][(pick - 11) as usize];
+                self.set_setting("bookmarks_bar", json!(v));
+            }
+            14 => {
+                if self.panel_kind != "bookmarks" || self.panel.is_none() {
+                    self.toggle_panel("bookmarks");
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Largeur de la barre d'onglets sur le côté (0 sans elle).
@@ -2201,6 +2663,10 @@ impl App {
     fn layout(&mut self) {
         let (w, h) = self.client_size();
         let top = self.top_height();
+        if let Some((_, v)) = &self.ext_popup {
+            let (pw, ph) = (380.0f64.min(w - 16.0), (h - top - 8.0).clamp(120.0, 600.0));
+            let _ = v.set_bounds(rect(w - pw - 8.0, top, pw, ph));
+        }
         let _ = self.toolbar.set_bounds(rect(0.0, 0.0, w, top));
         if let Some(sb) = &self.sidebar {
             let side = self.side_width();
@@ -3295,7 +3761,8 @@ impl App {
         };
         #[cfg(windows)]
         let builder = if self.own_env {
-            WebViewBuilder::new_with_web_context(&mut own_ctx).with_additional_browser_args(self.browser_args.clone())
+            use wry::WebViewBuilderExtWindows;
+            WebViewBuilder::new_with_web_context(&mut own_ctx).with_additional_browser_args(self.browser_args.clone()).with_browser_extensions_enabled(true)
         } else {
             new_builder().with_environment(self.env.clone())
         };
@@ -3611,6 +4078,9 @@ impl App {
 
     /// Affiche l'onglet `i` (le crée s'il dort) et cache les autres.
     fn show_tab(&mut self, i: usize) {
+        if self.ext_popup.take().is_some() {
+            self.ui_dirty = true;
+        }
         if self.fs_page {
             // changer d'onglet quitte le plein écran de la vidéo
             self.fs_page = false;
@@ -4578,6 +5048,23 @@ impl App {
     }
 
     fn push_ui(&mut self) {
+        // la barre de favoris apparaît ou disparaît (nouvel onglet ↔ page) : hauteur de la barre d'outils
+        let bm = self.bm_visible();
+        if bm != self.bm_shown {
+            self.bm_shown = bm;
+            self.layout();
+        }
+        let bm_state = self.bm_json();
+        let ext_state = {
+            let url = self.tabs.get(self.active).map(|t| t.url.as_str()).unwrap_or("");
+            // page d'une extension dans une boutique, pas encore installée : bouton « Ajouter à RustNgo »
+            let store = cfg!(windows)
+                && rustngo::extensions::store_id(url).map(|(_, id)| !self.exts.iter().any(|e| e.store_id == id || e.id == id)).unwrap_or(false)
+                && !rustngo::extensions::is_id(url.trim());
+            let pins: Vec<Value> = self.exts.iter().filter(|e| e.pinned && e.enabled).map(|e| json!({"id": e.id, "name": e.name, "icon": Self::ext_icon(e)})).collect();
+            json!({"on": cfg!(windows), "pins": pins, "store": store, "busy": self.ext_busy,
+                   "open": self.ext_popup.as_ref().map(|(id, _)| id.clone()).unwrap_or_default()})
+        };
         let Some(a) = self.tabs.get(self.active) else { return };
         let tabs: Vec<Value> = self
             .tabs
@@ -4631,6 +5118,8 @@ impl App {
             "syncOn": self.settings.sync_enabled, "syncAsk": self.phone_asking(),
             "zoom": if (a.zoom - 1.0).abs() < 0.005 { 0 } else { (a.zoom * 100.0).round() as i64 },
             "find": if self.find_open { json!({"q": self.find_q, "i": self.find_res.0, "n": self.find_res.1}) } else { Value::Null },
+            "bm": bm_state,
+            "ext": ext_state,
         });
         let js = format!("U({state})");
         let _ = self.toolbar.evaluate_script(&js);
@@ -4706,6 +5195,89 @@ impl App {
                     if !self.window.is_maximized() {
                         let _ = self.window.drag_resize_window(d);
                     }
+                }
+            }
+            // extensions
+            "extMenu" => self.ext_menu(m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0)),
+            "extPopup" => {
+                let id = m["ext"].as_str().unwrap_or("").to_string();
+                self.ext_popup_toggle(&id);
+            }
+            "extInstall" => {
+                let u = m["u"].as_str().unwrap_or("").to_string();
+                self.ext_install(&u);
+                if self.panel_kind != "extensions" || self.panel.is_none() {
+                    self.toggle_panel("extensions");
+                }
+            }
+            // barre de favoris
+            "bmOpen" => {
+                let u = m["u"].as_str().unwrap_or("").to_string();
+                let how = m["how"].as_u64().unwrap_or(0) as u8;
+                self.bm_open(&u, how);
+            }
+            "bmFolder" => {
+                let p = m["p"].as_str().unwrap_or("").to_string();
+                self.bm_folder_menu(&[p], m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0));
+            }
+            "bmOther" => {
+                let roots = self.bookmarks.other_roots();
+                self.bm_folder_menu(&roots, m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0));
+            }
+            "bmMore" => {
+                // favoris de la barre qui ne tiennent pas dans la largeur
+                let from = m["from"].as_u64().unwrap_or(0) as usize;
+                let rest: Vec<rustngo::store::BarEntry> = self.bookmarks.bar().into_iter().skip(from).collect();
+                let mut urls = Vec::new();
+                let mut items = Vec::new();
+                for e in rest.iter().take(300) {
+                    match e {
+                        rustngo::store::BarEntry::Link { url, title, .. } => {
+                            urls.push(url.clone());
+                            let label = if title.trim().is_empty() { url.clone() } else { title.clone() };
+                            items.push(sys::MenuItem::new(urls.len() as u32, &label.chars().take(70).collect::<String>()));
+                        }
+                        rustngo::store::BarEntry::Folder { name, path } => {
+                            urls.push(format!("\u{1}{path}"));
+                            items.push(sys::MenuItem::new(urls.len() as u32, &format!("📁 {name}")));
+                        }
+                    }
+                }
+                let (x, y) = (m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0));
+                let pick = self.popup(&items, x, y, false) as usize;
+                if pick >= 1 && pick <= urls.len() {
+                    let u = urls[pick - 1].clone();
+                    match u.strip_prefix('\u{1}') {
+                        Some(path) => self.bm_folder_menu(&[path.to_string()], x, y),
+                        None => self.bm_open(&u, 0),
+                    }
+                }
+            }
+            "bmMenu" => {
+                let u = m["u"].as_str().unwrap_or("").to_string();
+                self.bm_menu(&u, m["x"].as_f64().unwrap_or(0.0), m["y"].as_f64().unwrap_or(0.0));
+            }
+            "bmMove" => {
+                let u = m["u"].as_str().unwrap_or("");
+                let before = m["before"].as_str().unwrap_or("");
+                if u != before {
+                    self.bookmarks.move_before(u, before);
+                    self.bookmarks.save(&self.paths.bookmarks());
+                    self.ui_dirty = true;
+                    self.panel_dirty = true;
+                }
+            }
+            "bmAdd" => {
+                // lien ou onglet déposé sur la barre
+                let u = m["u"].as_str().unwrap_or("").trim().to_string();
+                let title: String = m["title"].as_str().unwrap_or("").chars().take(200).collect();
+                if u.starts_with("http") && !self.bookmarks.contains(&u) {
+                    self.bookmarks.toggle(&u, if title.is_empty() { &u } else { &title }, now_ms());
+                    let before = m["before"].as_str().unwrap_or("");
+                    self.bookmarks.move_before(&u, before);
+                    self.bookmarks.save(&self.paths.bookmarks());
+                    self.ui_dirty = true;
+                    self.panel_dirty = true;
                 }
             }
             "tabMenu" => {
@@ -5001,6 +5573,7 @@ impl App {
     // -------------------------------------------------------------- Panneau latéral
 
     fn toggle_panel(&mut self, kind: &str) {
+        self.ext_popup = None;
         if self.panel.is_some() && self.panel_kind == kind {
             self.close_panel();
             return;
@@ -5115,6 +5688,7 @@ impl App {
                     Some(Err(e)) => json!({"error": e}),
                 },
             }),
+            "extensions" => self.ext_panel(),
             "bookmarks" => {
                 let local = sys::env_dir("LOCALAPPDATA", ".");
                 let browsers: Vec<&str> = rustngo::import::BROWSERS
@@ -5122,7 +5696,9 @@ impl App {
                     .filter(|(_, rel)| !rustngo::import::profiles(&local.join(rel)).is_empty())
                     .map(|(n, _)| *n)
                     .collect();
-                json!({"items": self.bookmarks.items, "browsers": browsers, "message": self.import_msg, "busy": self.import_busy, "later": self.later.items})
+                let edit = self.bm_edit.as_ref().and_then(|u| self.bookmarks.items.iter().find(|b| &b.url == u));
+                json!({"items": self.bookmarks.items, "browsers": browsers, "message": self.import_msg, "busy": self.import_busy, "later": self.later.items,
+                       "edit": edit, "folders": self.bookmarks.folders(), "bar": self.settings.bookmarks_bar, "barName": rustngo::store::BAR})
             }
             "library" => {
                 let now = now_ms();
@@ -5421,6 +5997,73 @@ impl App {
                     self.panel_dirty = true;
                 }
             }
+            "extInstall" => {
+                let u = m["u"].as_str().unwrap_or("").to_string();
+                self.ext_install(&u);
+            }
+            "extLoad" => self.ext_load_folder(),
+            "extToggle" => {
+                let ext = m["ext"].as_str().unwrap_or("").to_string();
+                let on = m["on"].as_bool().unwrap_or(true);
+                if let Some(e) = self.exts.iter_mut().find(|e| e.id == ext) {
+                    e.enabled = on;
+                    wv2::ext_act(&self.toolbar.webview(), &ext, wv2::ExtAct::Enable(on));
+                    let _ = save_json(&self.paths.extensions(), &self.exts);
+                }
+                self.panel_dirty = true;
+                self.ui_dirty = true;
+            }
+            "extPin" => {
+                let ext = m["ext"].as_str().unwrap_or("");
+                if let Some(e) = self.exts.iter_mut().find(|e| e.id == ext) {
+                    e.pinned = m["on"].as_bool().unwrap_or(true);
+                    let _ = save_json(&self.paths.extensions(), &self.exts);
+                }
+                self.panel_dirty = true;
+                self.ui_dirty = true;
+            }
+            "extRemove" => {
+                let ext = m["ext"].as_str().or(m["v"].as_str()).unwrap_or("").to_string();
+                self.ext_remove(&ext);
+            }
+            "extOpen" | "extOpenOptions" => {
+                let ext = m["ext"].as_str().or(m["v"].as_str()).unwrap_or("").to_string();
+                if t == "extOpenOptions" || m["page"].as_str() == Some("options") {
+                    if let Some(e) = self.exts.iter().find(|e| e.id == ext && !e.options.is_empty()) {
+                        let url = format!("chrome-extension://{}/{}", e.id, e.options);
+                        self.open_tab(&url, false, true, true);
+                    }
+                } else {
+                    self.ext_popup_toggle(&ext);
+                }
+            }
+            "bmEdit" => {
+                self.bm_edit = m["url"].as_str().filter(|u| !u.is_empty()).map(|u| u.to_string());
+                self.panel_dirty = true;
+            }
+            "bmSave" => {
+                let url = m["url"].as_str().unwrap_or("").to_string();
+                let title: String = m["title"].as_str().unwrap_or("").chars().take(300).collect();
+                let new_url = m["newUrl"].as_str().unwrap_or("").trim().to_string();
+                let folder: String = m["folder"].as_str().unwrap_or("").chars().take(200).collect();
+                let ok = (new_url.starts_with("http") || new_url.starts_with("file:")) && self.bookmarks.edit(&url, &title, &new_url, &folder);
+                if ok {
+                    self.bm_edit = None;
+                    self.bookmarks.save(&self.paths.bookmarks());
+                    self.ui_dirty = true;
+                    self.panel_dirty = true;
+                }
+                if let Some(p) = &self.panel {
+                    let _ = p.evaluate_script(&format!("window.bmSaved&&bmSaved({ok})"));
+                }
+            }
+            "bmBar" => {
+                let v = m["mode"].as_str().unwrap_or("newtab");
+                if ["always", "newtab", "never"].contains(&v) {
+                    self.set_setting("bookmarks_bar", json!(v));
+                    self.panel_dirty = true;
+                }
+            }
             "bmDel" => {
                 let url = m["url"].as_str().unwrap_or("").to_string();
                 self.bookmarks.remove(&url);
@@ -5468,6 +6111,7 @@ impl App {
         let old = std::mem::replace(&mut self.settings, new);
         let s = &self.settings;
         self.tr_mode.store(local::mode_of(&s.translator), std::sync::atomic::Ordering::Relaxed);
+        rustngo::scans::set_target(&s.scans_target);
         self.shared.adblock.set(s.adblock_enabled);
         #[cfg(target_os = "linux")]
         wv2::set_rules_enabled(s.adblock_enabled);
@@ -5490,6 +6134,9 @@ impl App {
         let index_changed = old.history_days != s.history_days || old.history_text != s.history_text;
         let rebuild_filters = old.hide_cookie_banners != s.hide_cookie_banners;
         let side_changed = old.vertical_tabs != s.vertical_tabs;
+        if old.bookmarks_bar != s.bookmarks_bar {
+            self.ui_dirty = true;
+        }
         let look_changed = old.accent != s.accent || old.newtab_bg != s.newtab_bg;
         let eco_changed = old.eco_mode != s.eco_mode;
         let page_changed = old.mouse_gestures != s.mouse_gestures
@@ -6038,6 +6685,16 @@ impl App {
                     let _ = w.text.send(ocr::TextJob { tab: id, rid, channel: "scans", work: ocr::TextWork::Texts { texts, spoken: false } });
                 }
             }
+            "target" => {
+                // langue d'arrivée choisie dans le panneau des scans ("" : celle de l'interface)
+                let code = m["code"].as_str().unwrap_or("");
+                let code = if rustngo::scans::Target::CHOICES.iter().any(|t| t.code() == code) { code } else { "" };
+                rustngo::scans::set_target(code);
+                self.settings.scans_target = code.to_string();
+                let _ = save_json(&self.paths.settings(), &self.settings);
+                let t = rustngo::scans::target();
+                self.scans_post(id, &reply(json!({"ok": true, "lang": t.code(), "offline": t.offline(), "localOnly": self.settings.translator == "local"})));
+            }
             "subs" => {
                 let on = m["on"].as_bool().unwrap_or(true);
                 self.settings.subs_fr = on;
@@ -6070,7 +6727,8 @@ impl App {
                 };
                 #[cfg(windows)]
                 let hint = "";
-                self.scans_post(id, &reply(json!({"available": langs, "etude": etude, "subs": self.settings.subs_fr, "hint": hint})));
+                self.scans_post(id, &reply(json!({"available": langs, "etude": etude, "subs": self.settings.subs_fr, "hint": hint,
+                    "target": rustngo::scans::target_choice(), "offline": rustngo::scans::target().offline(), "localOnly": self.settings.translator == "local"})));
             }
             "install" => {
                 // une demande à Windows toutes les deux minutes au plus (une page ne peut pas en enchaîner)

@@ -1046,7 +1046,7 @@ fn process(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrEngine>
     // image décodée par l'onglet (AVIF) : la traduction reste rangée sous l'adresse de l'image
     let key_src: &[u8] = if job.data.is_none() || job.url.starts_with("http") { job.url.as_bytes() } else { &bytes };
     // la version fait partie de la clé : une mise à jour qui lit mieux relit les pages
-    let ckey = format!("{:016x}-{}-{}", fnv(key_src), job.lang.map(|l| l.code()).unwrap_or("auto"), env!("CARGO_PKG_VERSION"));
+    let ckey = format!("{:016x}-{}-{}-{}", fnv(key_src), job.lang.map(|l| l.code()).unwrap_or("auto"), rustngo::scans::target().code(), env!("CARGO_PKG_VERSION"));
     let cfile = sh.cache.join(format!("{ckey}.json"));
     let analysis: Value = match std::fs::read_to_string(&cfile).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
         Some(mut v) => {
@@ -1107,7 +1107,7 @@ fn process(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrEngine>
     let lang = analysis["lang"].as_str().and_then(Lang::from_code).unwrap_or(Lang::En);
     let mut analysis = analysis;
     // scans déjà dans la langue de l'interface (anglais avec RustNgo en anglais…) : rien à traduire
-    if lang.same_as_interface() {
+    if lang.same_as_target() {
         analysis["blocks"] = json!([]);
         analysis["pending"] = json!(0);
         analysis["same"] = json!(true);
@@ -1258,7 +1258,7 @@ fn process_zone(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrEn
     // ajoutée à la traduction gardée de l'image : elle sera là au prochain passage (jamais en privé)
     let key_src: &[u8] = if job.data.is_none() || job.url.starts_with("http") { job.url.as_bytes() } else { &bytes };
     for pref in [job.lang.map(|l| l.code()).unwrap_or("auto"), "auto"].into_iter().filter(|_| !job.private) {
-        let cfile = sh.cache.join(format!("{:016x}-{}-{}.json", fnv(key_src), pref, env!("CARGO_PKG_VERSION")));
+        let cfile = sh.cache.join(format!("{:016x}-{}-{}-{}.json", fnv(key_src), pref, rustngo::scans::target().code(), env!("CARGO_PKG_VERSION")));
         if let Some(mut v) = std::fs::read_to_string(&cfile).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
             if let Some(arr) = v["blocks"].as_array_mut() {
                 arr.extend(found.iter().cloned());
@@ -1458,7 +1458,7 @@ fn analyze_image(job: &Job, sh: &Shared, engines: &mut HashMap<Lang, Option<OcrE
 /// à Google par paquets (noms et termes protégés).
 fn first_draft(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) -> Vec<Option<String>> {
     // déjà dans la langue de l'interface : rien à demander à Google
-    if lang.same_as_interface() {
+    if lang.same_as_target() {
         return vec![None; blocks.len()];
     }
     // une phrase coupée entre plusieurs bulles est traduite d'un seul tenant, puis répartie entre elles
@@ -1507,7 +1507,7 @@ fn draft_units(sh: &Shared, lang: Lang, blocks: &[scans::Block], persist: bool) 
     let prepared: Vec<String> = blocks.iter().map(|b| scans::sentence_case(lang, &b.text)).collect();
     let mut raw: Vec<Option<String>> = vec![None; blocks.len()];
     // la mémoire des phrases (sur le disque) est en français : seulement quand on traduit en français
-    let fr = rustngo::i18n::current() == rustngo::i18n::Lang::Fr;
+    let fr = rustngo::scans::target() == rustngo::scans::Target::Fr;
     let persist = persist && fr;
     if let (true, Ok(cache)) = (fr, sh.phrases.lock()) {
         for (i, p) in prepared.iter().enumerate() {
@@ -1573,6 +1573,20 @@ fn translate_batch(sh: &Shared, lang: Lang, parts: &[&str]) -> Option<Vec<String
     }
     // le traducteur du PC (modèles OPUS-MT) traduit vers la langue de l'interface (français, anglais, chinois)
     let Some(mode) = effective_mode(sh) else { return None };
+    // pas de modèle du PC pour cette langue (turc) : Google seulement, sauf si le réglage l'interdit
+    if !rustngo::scans::target().offline() {
+        if mode == super::local::LOCAL_ONLY {
+            no_offline_note(sh);
+            return None;
+        }
+        return match translate_batch_online(sh, lang, parts) {
+            Ok(v) => {
+                VIA.with(|x| x.set(x.get() | 1));
+                Some(v)
+            }
+            Err(_) => None,
+        };
+    }
     let on_pc = |sh: &Shared| {
         let r = local_batch(sh, lang.code(), parts);
         if r.is_some() {
@@ -1599,6 +1613,16 @@ fn translate_batch(sh: &Shared, lang: Lang, parts: &[&str]) -> Option<Vec<String
             on_pc(sh)
         }
         Err(_) => None,
+    }
+}
+
+/// Une ligne par minute au plus dans le journal : traducteur du PC seul, langue sans modèle.
+fn no_offline_note(sh: &Shared) {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if now >= LAST.load(std::sync::atomic::Ordering::Relaxed) + 60 {
+        LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+        (sh.log)(format!("scans : pas de traducteur du PC vers « {} » ; régler le traducteur sur Auto ou En ligne", rustngo::scans::target().code()));
     }
 }
 

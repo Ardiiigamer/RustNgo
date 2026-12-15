@@ -194,10 +194,10 @@ impl Local {
         let me = self.clone();
         let _ = std::thread::Builder::new().name("traducteur-prep".into()).spawn(move || {
             if let Some(v) = me.request(json!({"op": "status"}), Duration::from_secs(60)) {
-                let want = match rustngo::i18n::current() {
-                    rustngo::i18n::Lang::Fr => Some("en-fr"),
-                    rustngo::i18n::Lang::Zh => Some("en-zh"),
-                    rustngo::i18n::Lang::En => None,
+                let want = match rustngo::scans::target() {
+                    rustngo::scans::Target::Fr => Some("en-fr"),
+                    rustngo::scans::Target::Zh => Some("en-zh"),
+                    _ => None,
                 };
                 if let Some(m) = want.filter(|m| v["models"][*m].as_bool() == Some(false)) {
                     me.fetch(m);
@@ -209,8 +209,12 @@ impl Local {
     /// Traduit sur le PC. `src` : "auto", "en", "ko", "ja", "zh"…
     /// Renvoie pour chaque texte la traduction (None : déjà dans la langue de l'interface) et la langue détectée.
     pub fn translate(self: &Arc<Self>, src: &str, texts: &[&str]) -> Option<(Vec<Option<String>>, String)> {
-        // vers la langue de l'interface : français, anglais ou chinois
-        let tgt = rustngo::i18n::current().code();
+        // vers la langue d'arrivée : français, anglais ou chinois (pas de modèle pour le turc)
+        let target = rustngo::scans::target();
+        if !target.offline() {
+            return None;
+        }
+        let tgt = target.code();
         let r = self.request(json!({"op": "translate", "src": src, "tgt": tgt, "texts": texts}), Duration::from_secs(120))?;
         if r["ok"].as_bool() == Some(true) {
             // traducteur d'avant la 0.6.1 (mis à jour seulement avec l'archive complète) : il ignore la

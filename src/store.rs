@@ -50,6 +50,12 @@ pub struct Settings {
     pub subs_fr: bool,
     /// service de traduction : "auto" (Google puis le traducteur local), "local", "online"
     pub translator: String,
+    /// barre de favoris sous la barre d'adresse : "always", "newtab" (sur les nouveaux onglets), "never"
+    #[serde(default = "bar_default")]
+    pub bookmarks_bar: String,
+    /// langue vers laquelle les scans et les pages sont traduits : "" (celle de l'interface), "fr", "en", "zh", "tr"
+    #[serde(default)]
+    pub scans_target: String,
     pub discard_after_min: u32,
     pub cache_max_mb: u32,
     // Confidentialité
@@ -320,6 +326,8 @@ impl Default for Settings {
             preload_links: true,
             subs_fr: true,
             translator: "auto".into(),
+            scans_target: String::new(),
+            bookmarks_bar: bar_default(),
             discard_after_min: 30,
             cache_max_mb: 250,
             history_days: 30,
@@ -785,6 +793,10 @@ impl Downloads {
     }
 }
 
+fn bar_default() -> String {
+    "newtab".into()
+}
+
 // ---------------------------------------------------------------- Favoris
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -795,6 +807,45 @@ pub struct Bookmark {
     #[serde(default)]
     pub folder: String,
     pub added: u64,
+    /// petite icône du site (image en data:), retenue à la visite
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+}
+
+/// Dossier des favoris rangés dans la barre (même nom que les favoris importés de Chrome ou d'Edge).
+pub const BAR: &str = "Barre de favoris";
+
+/// Chemin de dossier saisi par l'utilisateur : « Bookmarks bar/Games » → « Barre de favoris / Games »
+/// (les niveaux sont séparés par « / », comme dans l'import des autres navigateurs).
+/// Les noms des dossiers de base sont acceptés traduits ; « Mes favoris » (ou vide) = pas de dossier.
+pub fn folder_path(input: &str) -> String {
+    let mut parts: Vec<String> = input.split('/').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+    if let Some(first) = parts.first_mut() {
+        for base in [BAR, "Autres favoris", "Favoris sur mobile", "Mes favoris"] {
+            if first.eq_ignore_ascii_case(base) || first.to_lowercase() == crate::i18n::tr(base).to_lowercase() {
+                *first = base.to_string();
+            }
+        }
+    }
+    if parts.first().map(|f| f == "Mes favoris").unwrap_or(false) {
+        parts.remove(0);
+    }
+    parts.join(" / ")
+}
+
+/// Ce que montre la barre de favoris, dans l'ordre.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BarEntry {
+    Link { url: String, title: String, icon: String },
+    /// sous-dossier de la barre (nom affiché, chemin complet)
+    Folder { name: String, path: String },
+}
+
+/// Contenu d'un dossier pour un menu : ses favoris et ses sous-dossiers (chemins complets).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct FolderView {
+    pub links: Vec<(String, String)>,
+    pub folders: Vec<String>,
 }
 
 #[derive(Default, Debug)]
@@ -819,8 +870,133 @@ impl Bookmarks {
             self.items.retain(|b| b.url != url);
             false
         } else {
-            self.items.push(Bookmark { url: url.into(), title: title.into(), folder: String::new(), added: now });
+            self.items.push(Bookmark { url: url.into(), title: title.into(), folder: String::new(), added: now, icon: String::new() });
             true
+        }
+    }
+
+    /// La barre : les favoris sans dossier et ceux de « Barre de favoris », puis ses sous-dossiers,
+    /// dans l'ordre de la liste (qu'on change en les faisant glisser).
+    pub fn bar(&self) -> Vec<BarEntry> {
+        let sub = format!("{BAR} / ");
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for b in &self.items {
+            if b.folder.is_empty() || b.folder == BAR {
+                out.push(BarEntry::Link { url: b.url.clone(), title: b.title.clone(), icon: b.icon.clone() });
+            } else if let Some(rest) = b.folder.strip_prefix(&sub) {
+                let name = rest.split(" / ").next().unwrap_or(rest).to_string();
+                if seen.insert(name.clone()) {
+                    out.push(BarEntry::Folder { path: format!("{sub}{name}"), name });
+                }
+            }
+        }
+        out
+    }
+
+    /// Favoris rangés ailleurs que dans la barre (« Autres favoris », favoris du téléphone…) ?
+    pub fn has_others(&self) -> bool {
+        self.items.iter().any(|b| !b.folder.is_empty() && b.folder != BAR && !b.folder.starts_with(&format!("{BAR} / ")))
+    }
+
+    /// Dossiers du premier niveau hors de la barre (pour le menu « Autres favoris »).
+    pub fn other_roots(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for b in &self.items {
+            if b.folder.is_empty() || b.folder == BAR || b.folder.starts_with(&format!("{BAR} / ")) {
+                continue;
+            }
+            let root = b.folder.split(" / ").next().unwrap_or(&b.folder).to_string();
+            if !out.contains(&root) {
+                out.push(root);
+            }
+        }
+        out
+    }
+
+    /// Ce que contient un dossier (chemin complet) : ses favoris et ses sous-dossiers directs.
+    pub fn folder(&self, path: &str) -> FolderView {
+        let sub = format!("{path} / ");
+        let mut v = FolderView::default();
+        for b in &self.items {
+            if b.folder == path {
+                v.links.push((b.url.clone(), b.title.clone()));
+            } else if let Some(rest) = b.folder.strip_prefix(&sub) {
+                let child = format!("{sub}{}", rest.split(" / ").next().unwrap_or(rest));
+                if !v.folders.contains(&child) {
+                    v.folders.push(child);
+                }
+            }
+        }
+        v
+    }
+
+    /// Tous les dossiers existants (pour ranger un favori).
+    pub fn folders(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for b in &self.items {
+            if b.folder.is_empty() {
+                continue;
+            }
+            // le dossier et chacun de ses parents
+            let parts: Vec<&str> = b.folder.split(" / ").collect();
+            for i in 1..=parts.len() {
+                let f = parts[..i].join(" / ");
+                if !out.contains(&f) {
+                    out.push(f);
+                }
+            }
+        }
+        out.sort_by_key(|a| a.to_lowercase());
+        out
+    }
+
+    /// Modifie un favori (titre, adresse, dossier) ; faux s'il n'existe pas ou si l'adresse est déjà prise.
+    pub fn edit(&mut self, url: &str, title: &str, new_url: &str, folder: &str) -> bool {
+        let new_url = new_url.trim();
+        if new_url.is_empty() || (new_url != url && self.contains(new_url)) {
+            return false;
+        }
+        let Some(b) = self.items.iter_mut().find(|b| b.url == url) else { return false };
+        b.title = title.trim().to_string();
+        if b.url != new_url {
+            b.icon.clear();
+        }
+        b.url = new_url.to_string();
+        b.folder = folder_path(folder);
+        self.dirty = true;
+        true
+    }
+
+    /// Place un favori juste avant un autre (glisser dans la barre) ; `before` vide : tout au bout.
+    /// Un favori glissé dans la barre y entre (il quitte son dossier).
+    pub fn move_before(&mut self, url: &str, before: &str) {
+        let Some(from) = self.items.iter().position(|b| b.url == url) else { return };
+        let mut b = self.items.remove(from);
+        let on_bar = b.folder.is_empty() || b.folder == BAR;
+        if !on_bar {
+            b.folder = String::new();
+        }
+        let to = if before.is_empty() { None } else { self.items.iter().position(|x| x.url == before) };
+        match to {
+            Some(i) => self.items.insert(i, b),
+            None => {
+                // après le dernier favori de la barre
+                let last = self.items.iter().rposition(|x| x.folder.is_empty() || x.folder == BAR).map(|i| i + 1).unwrap_or(self.items.len());
+                self.items.insert(last, b)
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Icône du site retenue pour ses favoris (petite image seulement).
+    pub fn set_icon(&mut self, url: &str, icon: &str) {
+        if icon.len() > 12_000 || !(icon.starts_with("data:image/") || icon.starts_with("https://")) {
+            return;
+        }
+        for b in self.items.iter_mut().filter(|b| b.url == url && b.icon != icon) {
+            b.icon = icon.to_string();
+            self.dirty = true;
         }
     }
 
@@ -941,6 +1117,13 @@ impl Paths {
     pub fn reading(&self) -> PathBuf {
         self.config.join("lecture.json")
     }
+    /// extensions de Chrome et d'Edge : liste, et dossiers décompressés
+    pub fn extensions(&self) -> PathBuf {
+        self.config.join("extensions.json")
+    }
+    pub fn extensions_dir(&self) -> PathBuf {
+        self.data.join("extensions")
+    }
     pub fn downloads(&self) -> PathBuf {
         self.config.join("downloads.json")
     }
@@ -1005,7 +1188,7 @@ mod tests {
         for (u, t) in [("https://www.youtube.com/", "YouTube"), ("https://www.youtube.com/", "YouTube"), ("https://atsu.moe/read/3oCB/S205ZP", "The Flawed Swordsman Becomes a Conqueror"), ("https://fr.wikipedia.org/wiki/Mâcon", "Mâcon — Wikipédia")] {
             h.entries.push(HistoryEntry { url: u.into(), title: t.into(), ts: 1 });
         }
-        let favs = vec![Bookmark { url: "https://atsu.moe/".into(), title: "Atsu".into(), folder: String::new(), added: 0 }];
+        let favs = vec![Bookmark { url: "https://atsu.moe/".into(), title: "Atsu".into(), folder: String::new(), added: 0, icon: String::new() }];
         let tabs = vec![(7u32, "Flawed Swordsman - Chapter 2".to_string(), "https://atsu.moe/read/3oCB/S205ZP".to_string())];
         let s = omnibox("you", &tabs, &favs, &h, false, 8);
         assert_eq!(s[0].kind, "search");
@@ -1137,4 +1320,50 @@ mod tests {
         assert!(t.get("65").is_none());
         assert!(super::valid_combo("120") && super::valid_combo("alt+80") && !super::valid_combo("shift+65") && !super::valid_combo("ctrl+x") && !super::valid_combo("ctrl+67"));
     }
+    #[test]
+    fn chemin_de_dossier() {
+        assert_eq!(folder_path(" Barre de favoris/Jeux "), "Barre de favoris / Jeux");
+        assert_eq!(folder_path("barre de favoris"), BAR);
+        assert_eq!(folder_path("Mes favoris"), "");
+        assert_eq!(folder_path("/Docs//Rust/"), "Docs / Rust");
+    }
+
+    #[test]
+    fn barre_de_favoris() {
+        let mk = |u: &str, f: &str| Bookmark { url: u.into(), title: u.into(), folder: f.into(), added: 0, icon: String::new() };
+        let mut b = Bookmarks {
+            items: vec![
+                mk("https://a.fr/", ""),
+                mk("https://b.fr/", "Barre de favoris"),
+                mk("https://c.fr/", "Barre de favoris / Jeux"),
+                mk("https://d.fr/", "Barre de favoris / Jeux / Rétro"),
+                mk("https://e.fr/", "Autres favoris"),
+            ],
+            dirty: false,
+        };
+        let bar = b.bar();
+        assert_eq!(bar.len(), 3);
+        assert!(matches!(&bar[2], BarEntry::Folder { name, path } if name == "Jeux" && path == "Barre de favoris / Jeux"));
+        let jeux = b.folder("Barre de favoris / Jeux");
+        assert_eq!(jeux.links, vec![("https://c.fr/".to_string(), "https://c.fr/".to_string())]);
+        assert_eq!(jeux.folders, vec!["Barre de favoris / Jeux / Rétro".to_string()]);
+        assert!(b.has_others());
+        assert_eq!(b.other_roots(), vec!["Autres favoris".to_string()]);
+        assert!(b.folders().contains(&"Barre de favoris / Jeux / Rétro".to_string()));
+        // glisser e.fr dans la barre, avant a.fr : il quitte « Autres favoris »
+        b.move_before("https://e.fr/", "https://a.fr/");
+        assert_eq!(b.items[0].url, "https://e.fr/");
+        assert_eq!(b.items[0].folder, "");
+        // déposer a.fr au bout de la barre
+        b.move_before("https://a.fr/", "");
+        let urls: Vec<String> = b.bar().iter().filter_map(|e| match e { BarEntry::Link { url, .. } => Some(url.clone()), _ => None }).collect();
+        assert_eq!(urls, vec!["https://e.fr/", "https://b.fr/", "https://a.fr/"]);
+        assert!(b.edit("https://b.fr/", "Bé", "https://b.fr/x", "Autres favoris"));
+        assert!(!b.edit("https://b.fr/x", "Bé", "https://e.fr/", ""));
+        b.set_icon("https://e.fr/", "data:image/png;base64,AAAA");
+        assert_eq!(b.items[0].icon, "data:image/png;base64,AAAA");
+        b.set_icon("https://e.fr/", "javascript:alert(1)");
+        assert_eq!(b.items[0].icon, "data:image/png;base64,AAAA");
+    }
+
 }

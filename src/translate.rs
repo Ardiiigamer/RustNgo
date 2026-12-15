@@ -19,7 +19,7 @@ pub fn enc(s: &str) -> String {
 
 /// Langue vers laquelle on traduit (celle de l'interface).
 pub fn target() -> &'static str {
-    crate::i18n::current().google()
+    crate::scans::target().google()
 }
 
 /// Le texte est-il déjà dans la langue cible ? (`lang` : langue détectée par Google)
@@ -99,7 +99,7 @@ pub fn batches(texts: &[&str], max: usize) -> Vec<Vec<usize>> {
 /// Finition française d'une traduction : réplique parlée (sous-titres) ou texte de page.
 pub fn finish(src_lang: &str, src: &str, raw: &str, spoken: bool) -> String {
     // les finitions (tutoiement, oral, typographie) ne valent que pour le français
-    if crate::i18n::current() != crate::i18n::Lang::Fr {
+    if crate::scans::target() != crate::scans::Target::Fr {
         return raw.trim().to_string();
     }
     let code = src_lang.split('-').next().unwrap_or("");

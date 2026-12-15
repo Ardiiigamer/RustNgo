@@ -2,6 +2,14 @@
 
 Le même contenu s'affiche dans RustNgo : Réglages > « Voir les nouveautés ».
 
+## 0.7.0 (15 décembre 2026) : Barre de favoris, extensions de Chrome et d’Edge, scans traduits en turc
+
+- Barre de favoris sous la barre d’adresse : toujours, seulement sur les nouveaux onglets ou jamais (clic droit sur la barre, ou Favoris). Ses dossiers s’ouvrent en menu avec « Tout ouvrir », les favoris se rangent par glisser-déposer et un lien glissé dessus devient un favori.
+- Favoris : chaque favori se modifie (nom, adresse, dossier) depuis le panneau ou par clic droit sur la barre, et garde l’icône du site. Les favoris importés de Chrome, Edge, Brave ou Vivaldi retrouvent leur barre.
+- Extensions de Chrome et d’Edge (version Windows) : sur la page d’une extension du Chrome Web Store ou d’Edge Add-ons, le bouton « Ajouter à RustNgo » l’installe. Bloqueurs de pub, gestionnaires de mots de passe comme Proton Pass, contrôle de vitesse des vidéos… gardent leur identifiant d’origine.
+- Extensions : un bouton par extension dans la barre d’outils ouvre sa fenêtre, et le panneau Extensions sert à les activer, épingler, régler ou retirer, ou à charger une extension décompressée.
+- Traduction des scans : la langue d’arrivée se choisit dans le panneau des scans ou dans Réglages > Performances (langue de l’interface, français, anglais, chinois ou turc). Le turc passe par Google : le traducteur du PC n’a pas de modèle turc.
+
 ## 0.6.3 (10 décembre 2026) : Texte bien centré dans les bulles, page Vols sous Linux
 
 - Traduction des scans : le texte traduit est centré dans la bulle, lisible et loin de son contour. Dans une bulle ovale, RustNgo essaie plusieurs formes de texte et garde celle qui donne les plus grandes lettres ; dans une bulle hérissée, il garde plus de marge.

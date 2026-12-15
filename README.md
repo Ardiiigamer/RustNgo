@@ -24,6 +24,8 @@ The interface is available in **English, French and Chinese (Simplified)**. Rust
 | **Scan translation**: the bubbles are read from the image, translated and redrawn in place. | **Ad and tracker blocker**, with a passive security check of the site. |
 | <img src="docs/screenshots/flights-en.png" alt="RustNgo's Cheap flights page with a Lyon to Barcelona search"> | <img src="docs/screenshots/reader-en.png" alt="The same news article in RustNgo's reader mode, with text size, themes, Read later and Listen buttons"> |
 | **Cheap flights**: every airport around your city, prices shown in RustNgo. | **Reader mode**, with read aloud and Read later (kept offline). |
+| <img src="docs/screenshots/bookmarks-bar-en.png" alt="A news article in RustNgo with the bookmarks bar under the address bar and its Docs folder open as a menu with Open all (2 tabs)"> | |
+| **Bookmarks bar**, with folders, drag and drop and per-bookmark editing. | |
 
 *Captured on the Linux version (the interface is the same on Windows), with a fresh profile. The comic page is an original demo drawn for this README; its bubbles were translated by RustNgo's offline translator.*
 
@@ -45,7 +47,7 @@ The browser UI (toolbar, side panels, new-tab page) is HTML rendered in its own 
 - **Pop-up blocking**, including inside embedded video players, with per-player rules.
 - **Blocker statistics**: blocked items per day, most blocked domains, estimated data saved. Kept on the device; domains are never recorded in private browsing.
 - **Same-tab private browsing** (`Ctrl+Shift+N`).
-- **Comic scan translation** (文A button): speech bubbles in manhwa, manga, manhua and English scans are read from the image (Windows OCR, or Tesseract on Linux), translated, and redrawn in the bubble at the original size and style. Character names are kept, corrections are remembered per series, AVIF images are supported.
+- **Comic scan translation** (文A button): speech bubbles in manhwa, manga, manhua and English scans are read from the image (Windows OCR, or Tesseract on Linux), translated (into French, English, Chinese or Turkish; Turkish goes through Google), and redrawn in the bubble at the original size and style. Character names are kept, corrections are remembered per series, AVIF images are supported.
 - **Page and subtitle translation**: `.vtt`, `.srt` and `.ass` files, video tracks, subtitles drawn by players; "Translate page text" button.
 - **Offline translator** (`rustngo-traducteur.exe`, Windows): quantized OPUS-MT models on ONNX Runtime, into French, English or Chinese. It takes over when the online service refuses, or replaces it entirely. Models are downloaded once, pinned and checked by SHA-256.
 - **Reader mode** ([Readability](https://github.com/mozilla/readability)) with **read aloud** (system voices; espeak-ng on Linux, Android TTS on the phone) and **Read later**: the article text is kept on the device and opens offline in a script-free page.
@@ -56,7 +58,8 @@ The browser UI (toolbar, side panels, new-tab page) is HTML rendered in its own 
 - **PC cleaning and tuning** (Windows): temporary files, caches, startup programs, power plan, restore point.
 - **Windows taskbar integration**: jump list (new tab, private tab, flights, library, read later), download progress on the taskbar button.
 - **Address bar** with suggestions while typing (open tabs, bookmarks, history, full-text search of visited pages, commands, search keywords like `yt cats`).
-- **Bookmarks and history import** from Chrome, Edge, Brave or Vivaldi.
+- **Bookmarks bar** (always, only on new tabs, or never): folders open as menus with "Open all", drag and drop to reorder, edit name/address/folder, site icons. **Bookmarks and history import** from Chrome, Edge, Brave or Vivaldi, bar included.
+- **Chrome and Edge extensions** (Windows): open an extension's page on the Chrome Web Store or Edge Add-ons and click "Add to RustNgo". The package is downloaded from the store, unpacked and loaded through WebView2's extension API with its original ID (so Proton Pass, uBlock Origin, Video Speed Controller… work as usual). Toolbar buttons open the extension's popup; an Extensions panel enables, pins, configures or removes them, or loads an unpacked extension. Not available on Linux (WebKitGTK has no extension support).
 - **Updates** checked on GitHub and verified by SHA-256 before install; you can also go back to an older version.
 - **Claude assistant (optional, off by default)**: local MCP server only (named pipe or Unix socket plus a random token), confirmation for every action, private tabs and sensitive sites excluded.
 

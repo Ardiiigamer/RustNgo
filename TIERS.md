@@ -12,6 +12,7 @@ RustNgo est sous [licence MIT](LICENSE). Il s'appuie sur les composants suivants
 | [rusqlite](https://github.com/rusqlite/rusqlite), SQLite | Import de l'historique des autres navigateurs | MIT ; domaine public |
 | [serde](https://serde.rs), serde_json | Fichiers JSON | MIT / Apache-2.0 |
 | [regex](https://github.com/rust-lang/regex) | Nettoyage du texte lu | MIT / Apache-2.0 |
+| [zip](https://github.com/zip-rs/zip2), [flate2](https://github.com/rust-lang/flate2-rs), [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) | Décompression des extensions de Chrome et d’Edge | MIT ; MIT / Apache-2.0 ; Zlib |
 
 ## Traducteur hors ligne (`traducteur/`)
 

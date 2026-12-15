@@ -139,7 +139,7 @@ mod tests {
             app: "0.3.3".into(),
             created: 1,
             settings: Some(Settings::default()),
-            bookmarks: vec![Bookmark { url: "https://x.fr/".into(), title: "X".into(), folder: String::new(), added: 1 }],
+            bookmarks: vec![Bookmark { url: "https://x.fr/".into(), title: "X".into(), folder: String::new(), added: 1, icon: String::new() }],
             library: Some(lib),
             ..Default::default()
         };

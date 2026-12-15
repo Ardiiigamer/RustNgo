@@ -810,6 +810,8 @@ pub fn on_image_response(_wv: &Wv, _want: impl Fn() -> bool + 'static, _f: impl 
 
 pub fn off_image_response(_wv: &Wv, _token: i64) {}
 
+pub fn on_lost_focus(_ctl: &Ctl, _f: impl Fn() + 'static) {}
+
 pub fn on_zoom(ctl: &Ctl, f: impl Fn(f64) + 'static) {
     ctl.connect_zoom_level_notify(move |w| f(w.zoom_level()));
 }
@@ -893,4 +895,23 @@ pub fn find_stop(wv: &Wv) {
 /// JavaScript de la page (solution de repli déjà prévue).
 pub fn cdp(_wv: &Wv, _method: &str, _params: &str, cb: impl FnOnce(Option<String>) + 'static) {
     cb(None);
+}
+
+// ------------------------------------------------------------------ extensions (Windows seulement)
+
+/// WebKitGTK ne charge pas les extensions de Chrome : la page des extensions le dit.
+pub fn ext_add(_wv: &Wv, _dir: &std::path::Path, done: impl FnOnce(Result<(String, String), String>) + 'static) {
+    done(Err(rustngo::i18n::tr("les extensions de Chrome ne marchent que sous Windows")));
+}
+
+pub fn ext_list(_wv: &Wv, done: impl FnOnce(Vec<(String, String, bool)>) + 'static) {
+    done(Vec::new());
+}
+
+pub fn ext_act(_wv: &Wv, _id: &str, _act: ExtAct) {}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ExtAct {
+    Enable(bool),
+    Remove,
 }

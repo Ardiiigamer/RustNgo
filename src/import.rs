@@ -46,6 +46,7 @@ fn walk(node: &Value, folder: &str, out: &mut Vec<Bookmark>) {
                     title: node["name"].as_str().unwrap_or("").to_string(),
                     folder: folder.to_string(),
                     added,
+                    icon: String::new(),
                 });
             }
         }

@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod cleaner;
+pub mod extensions;
 pub mod filters;
 pub mod flights;
 pub mod i18n;

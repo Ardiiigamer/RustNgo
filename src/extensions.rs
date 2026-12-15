@@ -1,0 +1,377 @@
+//! Extensions de Chrome et d'Edge (Windows) : trouver l'extension d'un lien de boutique, la
+//! télécharger (paquet .crx), la décompresser dans le dossier de RustNgo et lire son manifeste.
+//! L'installation elle-même passe par WebView2 (`AddBrowserExtension`), côté application.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+/// Boutique d'où vient une extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Store {
+    Chrome,
+    Edge,
+    /// dossier décompressé choisi sur le PC (mode développeur)
+    Folder,
+}
+
+/// Identifiant d'extension : 32 lettres de a à p.
+pub fn is_id(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
+/// Lien de boutique (ou identifiant seul) → boutique et identifiant.
+/// Chrome : chromewebstore.google.com/detail/nom/ID, chrome.google.com/webstore/detail/nom/ID ;
+/// Edge : microsoftedge.microsoft.com/addons/detail/nom/ID.
+pub fn store_id(input: &str) -> Option<(Store, String)> {
+    let t = input.trim();
+    if is_id(t) {
+        return Some((Store::Chrome, t.to_string()));
+    }
+    let low = t.to_lowercase();
+    let rest = low.strip_prefix("https://").or_else(|| low.strip_prefix("http://")).unwrap_or(&low);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let store = match host {
+        "chromewebstore.google.com" | "chrome.google.com" => Store::Chrome,
+        "microsoftedge.microsoft.com" => Store::Edge,
+        _ => return None,
+    };
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    if !path.contains("detail/") {
+        return None;
+    }
+    path.split('/').find(|p| is_id(p)).map(|id| (store, id.to_string()))
+}
+
+/// Adresse du paquet .crx (le serveur redirige vers le fichier).
+pub fn crx_url(store: Store, id: &str, chrome_version: &str) -> Option<String> {
+    match store {
+        Store::Chrome => Some(format!(
+            "https://clients2.google.com/service/update2/crx?response=redirect&prodversion={chrome_version}&acceptformat=crx2,crx3&x=id%3D{id}%26uc"
+        )),
+        Store::Edge => Some(format!(
+            "https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&prod=chromiumcrx&prodchannel=&x=id%3D{id}%26installsource%3Dondemand%26uc"
+        )),
+        Store::Folder => None,
+    }
+}
+
+/// Paquet .crx (version 2 ou 3) → archive zip qu'il contient, et clé publique de l'éditeur
+/// (celle dont l'empreinte donne l'identifiant de l'extension, quand on la trouve).
+pub fn crx_parts(data: &[u8]) -> Result<(&[u8], Option<Vec<u8>>), String> {
+    if data.starts_with(b"PK\x03\x04") {
+        return Ok((data, None));
+    }
+    if data.len() < 16 || &data[..4] != b"Cr24" {
+        return Err(crate::i18n::tr("ce n'est pas un paquet d'extension"));
+    }
+    let u32_at = |i: usize| u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+    match u32_at(4) {
+        2 => {
+            let (kl, sl) = (u32_at(8), u32_at(12));
+            let start = 16usize.checked_add(kl).and_then(|x| x.checked_add(sl)).filter(|s| *s <= data.len()).ok_or_else(|| crate::i18n::tr("paquet tronqué"))?;
+            Ok((&data[start..], Some(data[16..16 + kl].to_vec())))
+        }
+        3 => {
+            let hl = u32_at(8);
+            let start = 12usize.checked_add(hl).filter(|s| *s <= data.len()).ok_or_else(|| crate::i18n::tr("paquet tronqué"))?;
+            Ok((&data[start..], crx3_key(&data[12..start])))
+        }
+        v => Err(crate::i18n::trf("paquet de version {} inconnu", &[&v])),
+    }
+}
+
+/// En-tête CRX3 (protobuf CrxFileHeader) : clé publique RSA dont l'empreinte donne l'identifiant
+/// annoncé dans les données signées (champ 10000 → crx_id).
+fn crx3_key(h: &[u8]) -> Option<Vec<u8>> {
+    let fields = proto_fields(h)?;
+    // identifiant (16 octets) de l'extension, dans les données signées
+    let crx_id = fields.iter().find(|(n, _)| *n == 10000).and_then(|(_, v)| proto_fields(v)).and_then(|f| f.into_iter().find(|(n, _)| *n == 1).map(|(_, v)| v.to_vec()));
+    let keys: Vec<Vec<u8>> = fields
+        .iter()
+        .filter(|(n, _)| *n == 2 || *n == 3)
+        .filter_map(|(_, proof)| proto_fields(proof).and_then(|f| f.into_iter().find(|(n, _)| *n == 1).map(|(_, k)| k.to_vec())))
+        .collect();
+    match crx_id {
+        Some(want) => keys.into_iter().find(|k| key_digest(k)[..16] == want[..]),
+        None => keys.into_iter().next(),
+    }
+}
+
+/// Champs « longueur + octets » d'un message protobuf (les autres types sont sautés).
+fn proto_fields(mut b: &[u8]) -> Option<Vec<(u64, &[u8])>> {
+    fn varint(b: &mut &[u8]) -> Option<u64> {
+        let mut v = 0u64;
+        for i in 0..10 {
+            let (&x, rest) = b.split_first()?;
+            *b = rest;
+            v |= ((x & 0x7f) as u64) << (7 * i);
+            if x & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let tag = varint(&mut b)?;
+        let (num, wire) = (tag >> 3, tag & 7);
+        match wire {
+            0 => {
+                varint(&mut b)?;
+            }
+            1 => b = b.get(8..)?,
+            2 => {
+                let len = varint(&mut b)? as usize;
+                let (v, rest) = (b.get(..len)?, b.get(len..)?);
+                out.push((num, v));
+                b = rest;
+            }
+            5 => b = b.get(4..)?,
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn key_digest(key: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(key).into()
+}
+
+/// Identifiant d'extension qui correspond à une clé publique (comme Chrome le calcule).
+pub fn id_of_key(key: &[u8]) -> String {
+    key_digest(key)[..16].iter().flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect()
+}
+
+/// Décompresse l'archive dans `dest` (vidé d'abord). Les chemins qui sortiraient du dossier sont
+/// refusés ; le dossier `_metadata` de la boutique est laissé de côté (WebView2 refuse les noms
+/// réservés qui commencent par « _ », sauf `_locales`).
+pub fn unpack(zip: &[u8], dest: &Path) -> Result<usize, String> {
+    let mut ar = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| crate::i18n::trf("archive illisible : {}", &[&e]))?;
+    if dest.exists() {
+        std::fs::remove_dir_all(dest).map_err(|e| format!("ancien dossier : {e}"))?;
+    }
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let mut total = 0u64;
+    let mut n = 0;
+    for i in 0..ar.len() {
+        let mut f = ar.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel) = f.enclosed_name() else { continue };
+        if !safe_rel(&rel) {
+            continue;
+        }
+        let first = rel.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        if first.starts_with('_') && first != "_locales" {
+            continue;
+        }
+        let out = dest.join(&rel);
+        if f.is_dir() {
+            std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+            continue;
+        }
+        total += f.size();
+        if total > 300 * 1024 * 1024 {
+            return Err(crate::i18n::tr("extension trop grosse"));
+        }
+        if let Some(p) = out.parent() {
+            std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let mut buf = Vec::with_capacity(f.size() as usize);
+        f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        std::fs::write(&out, buf).map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    if !dest.join("manifest.json").is_file() {
+        return Err(crate::i18n::tr("pas de manifest.json dans l'extension"));
+    }
+    Ok(n)
+}
+
+fn safe_rel(p: &Path) -> bool {
+    p.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// Ce que RustNgo retient d'une extension installée.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Installed {
+    /// identifiant donné par WebView2 (celui de chrome.runtime.id)
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// identifiant dans la boutique (vide pour un dossier)
+    #[serde(default)]
+    pub store_id: String,
+    pub store: Option<Store>,
+    pub dir: PathBuf,
+    /// page de la fenêtre de l'extension (bouton dans la barre), relative au dossier
+    #[serde(default)]
+    pub popup: String,
+    /// page d'options, relative au dossier
+    #[serde(default)]
+    pub options: String,
+    /// icône (fichier relatif au dossier)
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// bouton dans la barre d'outils
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Lit le manifeste d'une extension décompressée (nom traduit par `_locales` s'il le faut).
+pub fn read_manifest(dir: &Path) -> Result<Installed, String> {
+    let text = std::fs::read_to_string(dir.join("manifest.json")).map_err(|_| "manifest.json introuvable".to_string())?;
+    // certains manifestes commencent par une marque d'ordre des octets
+    let m: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| crate::i18n::trf("manifest.json illisible : {}", &[&e]))?;
+    let locale = m["default_locale"].as_str().unwrap_or("en");
+    let msg = |s: &str| -> String {
+        let Some(key) = s.strip_prefix("__MSG_").and_then(|x| x.strip_suffix("__")) else { return s.to_string() };
+        for loc in [crate::i18n::current().code(), locale, "en"] {
+            if let Ok(t) = std::fs::read_to_string(dir.join("_locales").join(loc).join("messages.json")) {
+                if let Ok(v) = serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')) {
+                    // les clés ne tiennent pas compte des majuscules
+                    if let Some(obj) = v.as_object() {
+                        if let Some((_, e)) = obj.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+                            if let Some(m) = e["message"].as_str() {
+                                return m.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        s.to_string()
+    };
+    let name = msg(m["name"].as_str().unwrap_or("Extension"));
+    let action = if m["action"].is_object() { &m["action"] } else { &m["browser_action"] };
+    let popup = action["default_popup"].as_str().unwrap_or("").trim_start_matches('/').to_string();
+    let options = m["options_ui"]["page"].as_str().or_else(|| m["options_page"].as_str()).unwrap_or("").trim_start_matches('/').to_string();
+    // icône : la plus proche de 32 pixels, dans « icons » puis dans l'action
+    let pick = |v: &Value| -> Option<String> {
+        if let Some(s) = v.as_str() {
+            return Some(s.to_string());
+        }
+        let obj = v.as_object()?;
+        let mut best: Option<(i64, String)> = None;
+        for (k, p) in obj {
+            let size: i64 = k.parse().unwrap_or(0);
+            let d = (size - 32).abs() + if size < 32 { 100 } else { 0 };
+            if let Some(p) = p.as_str() {
+                if best.as_ref().map(|b| d < b.0).unwrap_or(true) {
+                    best = Some((d, p.to_string()));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    };
+    let icon = pick(&m["icons"]).or_else(|| pick(&action["default_icon"])).unwrap_or_default().trim_start_matches('/').to_string();
+    Ok(Installed {
+        name: name.chars().take(80).collect(),
+        version: m["version"].as_str().unwrap_or("").to_string(),
+        dir: dir.to_path_buf(),
+        popup,
+        options,
+        icon,
+        enabled: true,
+        ..Default::default()
+    })
+}
+
+/// Écrit la clé publique de l'éditeur dans le manifeste : WebView2 donne alors à l'extension son
+/// identifiant de la boutique (certaines s'en servent, par exemple pour la connexion depuis leur site).
+pub fn set_manifest_key(dir: &Path, key: &[u8]) -> Result<(), String> {
+    let path = dir.join("manifest.json");
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut m: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    if m.get("key").is_some() {
+        return Ok(());
+    }
+    m["key"] = Value::String(crate::util::b64_encode(key));
+    std::fs::write(&path, serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// Nom de dossier sûr pour une extension (identifiant, ou nom du dossier choisi).
+pub fn folder_name(store: Store, id: &str) -> String {
+    let base: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
+    match store {
+        Store::Folder => format!("dossier-{base}"),
+        _ => base,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn liens_de_boutique() {
+        let id = "ghmbeldphafepmbegfdlkpapadhbakde";
+        assert_eq!(store_id(&format!("https://chromewebstore.google.com/detail/proton-pass-free-password/{id}")), Some((Store::Chrome, id.into())));
+        assert_eq!(store_id(&format!("https://chrome.google.com/webstore/detail/proton-pass/{id}?hl=fr")), Some((Store::Chrome, id.into())));
+        assert_eq!(store_id(&format!("https://microsoftedge.microsoft.com/addons/detail/video-speed-controller/{id}")), Some((Store::Edge, id.into())));
+        assert_eq!(store_id(id), Some((Store::Chrome, id.into())));
+        assert_eq!(store_id("https://example.com/detail/x/ghmbeldphafepmbegfdlkpapadhbakde"), None);
+        assert_eq!(store_id("https://chromewebstore.google.com/category/extensions"), None);
+        assert!(crx_url(Store::Chrome, id, "131.0.0.0").unwrap().contains("id%3Dghmbeldphafepmbegfdlkpapadhbakde"));
+    }
+
+    fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (n, c) in files {
+            w.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut w, c.as_bytes()).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn paquet_crx3_decompresse() {
+        let key = b"cle-publique-de-test".to_vec();
+        let id = id_of_key(&key);
+        assert!(is_id(&id));
+        // en-tête : sha256_with_rsa { public_key } puis signed_header_data { crx_id }
+        let mut proof = vec![0x0a, key.len() as u8];
+        proof.extend(&key);
+        let digest = key_digest(&key);
+        let mut signed = vec![0x0a, 16];
+        signed.extend(&digest[..16]);
+        let mut header = vec![0x12, proof.len() as u8];
+        header.extend(&proof);
+        header.extend([0x82, 0xf1, 0x04, signed.len() as u8]); // champ 10000, type 2
+        header.extend(&signed);
+        let z = zip_of(&[
+            ("manifest.json", r#"{"manifest_version":3,"name":"__MSG_nom__","version":"1.2","default_locale":"en","action":{"default_popup":"popup.html","default_icon":{"16":"i16.png","48":"i48.png"}},"options_ui":{"page":"opts.html"}}"#),
+            ("_locales/en/messages.json", r#"{"NOM":{"message":"Vitesse vidéo"}}"#),
+            ("_metadata/verified_contents.json", "{}"),
+            ("../evasion.txt", "non"),
+            ("popup.html", "<p>ok</p>"),
+        ]);
+        let mut crx = b"Cr24".to_vec();
+        crx.extend(3u32.to_le_bytes());
+        crx.extend((header.len() as u32).to_le_bytes());
+        crx.extend(&header);
+        crx.extend(&z);
+        let (zip, k) = crx_parts(&crx).unwrap();
+        assert_eq!(k.as_deref(), Some(&key[..]));
+        let dir = std::env::temp_dir().join(format!("rustngo-ext-test-{}", std::process::id()));
+        let n = unpack(zip, &dir).unwrap();
+        assert_eq!(n, 3);
+        assert!(!dir.join("_metadata").exists());
+        assert!(!dir.parent().unwrap().join("evasion.txt").exists());
+        let m = read_manifest(&dir).unwrap();
+        assert_eq!((m.name.as_str(), m.version.as_str(), m.popup.as_str(), m.options.as_str(), m.icon.as_str()), ("Vitesse vidéo", "1.2", "popup.html", "opts.html", "i48.png"));
+        set_manifest_key(&dir, &key).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(v["key"].as_str().map(|s| crate::util::b64_decode(s).unwrap()), Some(key.clone()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(crx_parts(b"pas un paquet").is_err());
+    }
+}
