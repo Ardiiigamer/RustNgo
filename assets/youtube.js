@@ -4,7 +4,11 @@
   window.__rustngoYT = true;
 
   // 1) Retire les champs publicitaires des réponses du lecteur avant que YouTube ne les lise.
-  const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
+  //    Les listes de uBlock Origin font le gros du travail (scriptlets) ; ceci reste le filet quand
+  //    elles ne sont pas encore téléchargées. « adBreakHeartbeatParams » est gardé : sans lui, YouTube
+  //    conclut à un bloqueur et coupe la lecture. Fonctions remplacées par des Proxy : elles gardent
+  //    l'aspect des fonctions d'origine pour un script qui les inspecte.
+  const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds'];
   const prune = (o) => {
     if (!o || typeof o !== 'object') return o;
     for (const k of AD_KEYS) if (k in o) { try { delete o[k]; } catch (e) {} }
@@ -12,24 +16,29 @@
     if (Array.isArray(o)) o.forEach((x) => x && x.playerResponse && prune(x.playerResponse));
     return o;
   };
-  const origParse = JSON.parse;
-  JSON.parse = function () {
-    const r = origParse.apply(this, arguments);
-    try { prune(r); } catch (e) {}
-    return r;
-  };
-  const origJson = Response.prototype.json;
-  Response.prototype.json = function () {
-    return origJson.call(this).then((r) => { try { prune(r); } catch (e) {} return r; });
-  };
-  let ipr;
-  try {
-    Object.defineProperty(window, 'ytInitialPlayerResponse', {
-      configurable: true,
-      get() { return ipr; },
-      set(v) { ipr = prune(v); },
-    });
-  } catch (e) {}
+  JSON.parse = new Proxy(JSON.parse, {
+    apply(t, self, args) {
+      const r = Reflect.apply(t, self, args);
+      try { prune(r); } catch (e) {}
+      return r;
+    },
+  });
+  Response.prototype.json = new Proxy(Response.prototype.json, {
+    apply(t, self, args) {
+      return Reflect.apply(t, self, args).then((r) => { try { prune(r); } catch (e) {} return r; });
+    },
+  });
+  // « var ytInitialPlayerResponse = {…} » dans la page : seulement si une règle ne s'en occupe pas déjà
+  if (!Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse')) {
+    let ipr;
+    try {
+      Object.defineProperty(window, 'ytInitialPlayerResponse', {
+        configurable: true,
+        get() { return ipr; },
+        set(v) { ipr = prune(v); },
+      });
+    } catch (e) {}
+  }
 
   // 2) Filet de sécurité : si une pub passe quand même, on la saute.
   let changed = null;

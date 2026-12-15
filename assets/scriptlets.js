@@ -1,4 +1,6 @@
 /// rng-helpers.fn
+// JSON.parse d'origine : « json-prune » remplace celui de la page, les réponses sont lues avec celui-ci
+const rngParse = JSON.parse;
 function rngPattern(s) {
   if (s === undefined || s === null || s === '') return { test: () => true, any: true };
   s = String(s);
@@ -50,6 +52,264 @@ function rngSilence(id) {
   };
 }
 function rngUid() { return 'rng' + Math.random().toString(36).slice(2); }
+// « clé, valeur, clé, valeur… » (arguments optionnels des scriptlets) → objet
+function rngOpts(list) {
+  const o = {};
+  for (let i = 0; i + 1 < list.length; i += 2) o[list[i]] = list[i + 1];
+  return o;
+}
+// expression : « /…/drapeaux » telle quelle, sinon texte exact (drapeaux par défaut pour le texte)
+function rngRegex(s, flags) {
+  const m = /^\/(.+)\/([dgimsuvy]*)$/s.exec(String(s));
+  if (m) { try { return new RegExp(m[1], m[2]); } catch (e) { return null; } }
+  return new RegExp(String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags || '');
+}
+// « propsToMatch » : adresse (« url:/re/ », « /re/ », texte) et méthode (« method:POST ») ; vide = tout
+function rngRequestMatcher(props) {
+  if (props === undefined || props === '') return () => true;
+  const want = [];
+  for (const part of String(props).split(/\s+/).filter(Boolean)) {
+    const m = /^(\w+):(.*)$/.exec(part);
+    const key = m && ['url', 'method'].includes(m[1]) ? m[1] : 'url';
+    want.push({ key, p: rngPattern(m && key === m[1] ? m[2] : part) });
+  }
+  return (url, method) => want.every((w) => w.p.test(w.key === 'method' ? method : url));
+}
+// élagage de chemins « a.b.c » ; « [] » / « * » : toutes les clés ; « [-] » : retire les éléments du tableau
+function rngPruner(prune, need) {
+  const prunes = String(prune || '').split(/ +/).filter(Boolean);
+  const needs = String(need || '').split(/ +/).filter(Boolean);
+  const walk = (obj, segs, del) => {
+    if (obj === null || typeof obj !== 'object') return false;
+    const k = segs[0];
+    const rest = segs.slice(1);
+    if (k === '[-]' && Array.isArray(obj)) {
+      let found = false;
+      for (let i = obj.length - 1; i >= 0; i--) {
+        if (rest.length === 0 || walk(obj[i], rest, false)) { found = true; if (del) obj.splice(i, 1); }
+      }
+      return found;
+    }
+    const keys = k === '[]' || k === '*' || k === '[-]' ? Object.keys(obj) : [k];
+    let found = false;
+    for (const key of keys) {
+      if (!(key in obj)) continue;
+      if (rest.length === 0) {
+        found = true;
+        if (del) { try { delete obj[key]; } catch (e) {} }
+      } else if (walk(obj[key], rest, del)) {
+        found = true;
+      }
+    }
+    return found;
+  };
+  return (o) => {
+    if (o === null || typeof o !== 'object') return false;
+    if (needs.length && !needs.every((p) => walk(o, p.split('.'), false))) return false;
+    let changed = false;
+    for (const p of prunes) if (walk(o, p.split('.'), true)) changed = true;
+    return changed;
+  };
+}
+// réponses de fetch : `edit(texte)` rend le nouveau texte (ou null pour ne rien changer)
+function rngFetchEdit(match, edit) {
+  window.fetch = new Proxy(window.fetch, {
+    apply(t, self, args) {
+      const p = Reflect.apply(t, self, args);
+      let url = '';
+      let method = 'GET';
+      try {
+        const a = args[0];
+        url = a instanceof Request ? a.url : String(a);
+        method = String((args[1] && args[1].method) || (a instanceof Request ? a.method : 'GET')).toUpperCase();
+      } catch (e) {}
+      if (!match(url, method)) return p;
+      return p.then((r) => r.clone().text().then((text) => {
+        const out = edit(text);
+        if (out === null || out === undefined || out === text) return r;
+        const nr = new Response(out, { status: r.status, statusText: r.statusText, headers: r.headers });
+        try { Object.defineProperties(nr, { url: { value: r.url }, type: { value: r.type }, redirected: { value: r.redirected } }); } catch (e) {}
+        return nr;
+      }).catch(() => r));
+    },
+  });
+}
+// réponses de XMLHttpRequest : même principe, au moment où la page lit la réponse
+function rngXhrEdit(match, edit) {
+  const X = XMLHttpRequest.prototype;
+  const info = new WeakMap();
+  X.open = new Proxy(X.open, {
+    apply(t, self, args) {
+      info.set(self, { url: String(args[1] || ''), method: String(args[0] || 'GET').toUpperCase() });
+      return Reflect.apply(t, self, args);
+    },
+  });
+  for (const prop of ['response', 'responseText']) {
+    const d = Object.getOwnPropertyDescriptor(X, prop);
+    if (!d || !d.get) continue;
+    Object.defineProperty(X, prop, {
+      configurable: true,
+      enumerable: d.enumerable,
+      get: new Proxy(d.get, {
+        apply(t, self, args) {
+          const v = Reflect.apply(t, self, args);
+          const i = info.get(self);
+          if (!i || self.readyState !== 4 || !match(i.url, i.method)) return v;
+          const type = self.responseType;
+          if (type !== '' && type !== 'text' && type !== 'json') return v;
+          if (i.out === undefined) {
+            let text = '';
+            try { text = type === 'json' ? JSON.stringify(v) : String(v); } catch (e) { return v; }
+            const out = edit(text);
+            i.out = out === null || out === undefined ? text : out;
+            i.changed = i.out !== text;
+          }
+          if (!i.changed) return v;
+          if (type === 'json' && prop === 'response') { try { return JSON.parse(i.out); } catch (e) { return v; } }
+          return i.out;
+        },
+      }),
+    });
+  }
+}
+// JSONPath réduit des listes de uBlock Origin : « [?.a.b=="x"] », « [?.a*="x"] », « [?.a=/re/] », « [?.a] »,
+// « .clé », « ..clé », « [*] », puis « +={…} » (fusion), « =valeur » ou « =repl({"regex","replacement"}) »
+function rngJsonq(q) {
+  q = String(q);
+  let i = 0;
+  const steps = [];
+  let op = null;
+  const readValue = (s) => {
+    s = s.trim();
+    if (s.startsWith('repl(') && s.endsWith(')')) {
+      try {
+        const r = JSON.parse(s.slice(5, -1));
+        const src = String(r.regex).replace(/\u0008/g, '\\b');
+        return { repl: rngRegex(/^\/.+\/[a-z]*$/s.test(src) ? src : '/' + src + '/'), with: String(r.replacement || '') };
+      } catch (e) { return undefined; }
+    }
+    if (/^\/.+\/[a-z]*$/s.test(s)) return { re: rngRegex(s) };
+    try { return { value: JSON.parse(s) }; } catch (e) { return { value: s }; }
+  };
+  while (i < q.length) {
+    const rest = q.slice(i);
+    if (rest.startsWith('+=')) { op = { merge: readValue(rest.slice(2)) }; break; }
+    if (rest.startsWith('=')) { op = { set: readValue(rest.slice(1)) }; break; }
+    if (rest.startsWith('[?')) {
+      // fin du filtre : le « ] » qui n'est ni dans un texte entre guillemets ni dans une expression
+      let j = i + 2;
+      let inStr = false;
+      let inRe = false;
+      for (; j < q.length; j++) {
+        const c = q[j];
+        if (c === '\\') { j++; continue; }
+        if (inStr) { if (c === '"') inStr = false; continue; }
+        if (inRe) { if (c === '/') inRe = false; continue; }
+        if (c === '"') inStr = true;
+        else if (c === '/' && q[j - 1] === '=') inRe = true;
+        else if (c === ']') break;
+      }
+      const body = q.slice(i + 2, j);
+      // « .chemin » puis, s'il y en a un, l'opérateur et la valeur
+      const m = /^\.?([^=!*^$\s]+)\s*(?:(==|!=|\*=|\^=|\$=|=)\s*([\s\S]*))?$/.exec(body);
+      if (!m) return null;
+      steps.push({ filter: { path: m[1].split('.').filter(Boolean), op: m[2] || '', v: m[2] ? readValue(m[3]) : null } });
+      i = j + 1;
+      continue;
+    }
+    if (rest.startsWith('[*]') || rest.startsWith('.*')) { steps.push({ all: true }); i += 3 - (rest.startsWith('.*') ? 1 : 0); continue; }
+    if (rest.startsWith('[') && /^\[(-?\d+)\]/.test(rest)) { const n = /^\[(-?\d+)\]/.exec(rest); steps.push({ key: n[1] }); i += n[0].length; continue; }
+    const deep = rest.startsWith('..');
+    const m = /^\.{1,2}([^.[=+]+)/.exec(rest);
+    if (!m) return null;
+    steps.push(deep ? { deep: m[1] } : { key: m[1] });
+    i += m[0].length;
+  }
+  const get = (o, path) => { for (const k of path) { if (o === null || typeof o !== 'object') return undefined; o = o[k]; } return o; };
+  const test = (node, f) => {
+    const v = get(node, f.path);
+    if (!f.op) return v !== undefined;
+    const w = f.v || {};
+    if (f.op === '=' && w.re) return typeof v === 'string' && w.re.test(v);
+    const x = w.value;
+    switch (f.op) {
+      case '==': case '=': return v === x;
+      case '!=': return v !== x;
+      case '*=': return typeof v === 'string' && v.includes(String(x));
+      case '^=': return typeof v === 'string' && v.startsWith(String(x));
+      case '$=': return typeof v === 'string' && v.endsWith(String(x));
+    }
+    return false;
+  };
+  return {
+    apply(root) {
+      // ensemble courant : [parent, clé, valeur]
+      let cur = [[null, null, root]];
+      for (const s of steps) {
+        const next = [];
+        for (const [, , v] of cur) {
+          if (v === null || typeof v !== 'object') continue;
+          if (s.filter) {
+            if (Array.isArray(v)) v.forEach((e, k) => { if (e && typeof e === 'object' && test(e, s.filter)) next.push([v, k, e]); });
+            else if (test(v, s.filter)) next.push([null, null, v]);
+          } else if (s.all) {
+            for (const k of Object.keys(v)) next.push([v, k, v[k]]);
+          } else if (s.deep) {
+            const seen = new Set();
+            const visit = (o) => {
+              if (o === null || typeof o !== 'object' || seen.has(o)) return;
+              seen.add(o);
+              if (Object.prototype.hasOwnProperty.call(o, s.deep)) next.push([o, s.deep, o[s.deep]]);
+              for (const k of Object.keys(o)) visit(o[k]);
+            };
+            visit(v);
+          } else {
+            const k = Array.isArray(v) && /^-\d+$/.test(s.key) ? v.length + Number(s.key) : s.key;
+            if (k in v || op) next.push([v, k, v[k]]);
+          }
+        }
+        cur = next;
+        if (!cur.length) return false;
+      }
+      if (!op) return false;
+      let changed = false;
+      for (const [parent, key, v] of cur) {
+        if (op.merge) {
+          const m = op.merge && op.merge.value;
+          if (v && typeof v === 'object' && m && typeof m === 'object') { Object.assign(v, m); changed = true; }
+        } else if (op.set && parent) {
+          const w = op.set;
+          if (w.repl) {
+            if (typeof v === 'string') { const out = v.replace(w.repl, w.with); if (out !== v) { parent[key] = out; changed = true; } }
+          } else if ('value' in w) { parent[key] = w.value; changed = true; }
+        }
+      }
+      return changed;
+    },
+  };
+}
+// fonction désignée par « a.b.c » : [objet qui la porte, nom]
+function rngOwner(chain) {
+  const parts = String(chain).split('.');
+  let owner = window;
+  for (let i = 0; i < parts.length - 1; i++) {
+    owner = owner[parts[i]];
+    if (owner === null || owner === undefined) return null;
+  }
+  const name = parts[parts.length - 1];
+  return typeof owner[name] === 'function' ? [owner, name] : null;
+}
+// texte d'un script inséré dans la page (les pages à « Trusted Types » refusent le texte brut)
+function rngScriptText(node, text) {
+  try {
+    if (window.trustedTypes && window.trustedTypes.createPolicy) {
+      if (!rngScriptText.policy) rngScriptText.policy = window.trustedTypes.createPolicy('rngs-' + Math.random().toString(36).slice(2, 8), { createScript: (s) => s });
+      node.text = rngScriptText.policy.createScript(text);
+      return;
+    }
+  } catch (e) {}
+  try { node.textContent = text; } catch (e) {}
+}
 function rngFabStub() {
   const Fab = function () {};
   const p = Fab.prototype;
@@ -223,36 +483,129 @@ function adjustSetInterval(needle = '', delay = '1000', boost = '0.05') {
 /// json-prune.js
 function jsonPrune(prune = '', need = '') {
   if (prune === '') return;
-  const prunes = prune.split(/ +/).filter(Boolean);
-  const needs = need === '' ? [] : need.split(/ +/).filter(Boolean);
-  const walk = (obj, segs, del) => {
-    if (obj === null || typeof obj !== 'object') return false;
-    const k = segs[0];
-    const rest = segs.slice(1);
-    const keys = (k === '[]' || k === '*' || k === '[-]') ? Object.keys(obj) : [k];
-    let found = false;
-    for (const key of keys) {
-      if (!(key in obj)) continue;
-      if (rest.length === 0) {
-        found = true;
-        if (del) { try { delete obj[key]; } catch (e) {} }
-      } else if (walk(obj[key], rest, del)) {
-        found = true;
-      }
-    }
-    return found;
-  };
-  const apply = (o) => {
-    try {
-      if (o === null || typeof o !== 'object') return o;
-      if (needs.length && !needs.every((p) => walk(o, p.split('.'), false))) return o;
-      for (const p of prunes) walk(o, p.split('.'), true);
-    } catch (e) {}
-    return o;
-  };
+  const prune1 = rngPruner(prune, need);
+  const apply = (o) => { try { prune1(o); } catch (e) {} return o; };
   JSON.parse = new Proxy(JSON.parse, { apply(t, self, args) { return apply(Reflect.apply(t, self, args)); } });
   Response.prototype.json = new Proxy(Response.prototype.json, {
     apply(t, self, args) { return Reflect.apply(t, self, args).then(apply); },
+  });
+}
+
+/// json-prune-fetch-response.js jpfr.js
+function jsonPruneFetchResponse(prune = '', need = '', ...extra) {
+  if (prune === '') return;
+  const o = rngOpts(extra);
+  const prune1 = rngPruner(prune, need);
+  rngFetchEdit(rngRequestMatcher(o.propsToMatch), (text) => {
+    try { const j = rngParse(text); return prune1(j) ? JSON.stringify(j) : null; } catch (e) { return null; }
+  });
+}
+
+/// json-prune-xhr-response.js jpxr.js
+function jsonPruneXhrResponse(prune = '', need = '', ...extra) {
+  if (prune === '') return;
+  const o = rngOpts(extra);
+  const prune1 = rngPruner(prune, need);
+  rngXhrEdit(rngRequestMatcher(o.propsToMatch), (text) => {
+    try { const j = rngParse(text); return prune1(j) ? JSON.stringify(j) : null; } catch (e) { return null; }
+  });
+}
+
+/// trusted-replace-fetch-response.js trusted-rpfr.js
+function replaceFetchResponse(pattern = '', replacement = '', props = '') {
+  if (pattern === '') return;
+  const re = pattern === '*' ? /^[\s\S]*$/ : rngRegex(pattern, 'gms');
+  if (!re) return;
+  rngFetchEdit(rngRequestMatcher(props), (text) => text.replace(re, replacement));
+}
+
+/// trusted-replace-xhr-response.js trusted-rpxr.js
+function replaceXhrResponse(pattern = '', replacement = '', props = '') {
+  if (pattern === '') return;
+  const re = pattern === '*' ? /^[\s\S]*$/ : rngRegex(pattern, 'gms');
+  if (!re) return;
+  rngXhrEdit(rngRequestMatcher(props), (text) => text.replace(re, replacement));
+}
+
+/// trusted-replace-node-text.js trusted-rpnt.js replace-node-text.js rpnt.js
+function replaceNodeText(nodeName = '', pattern = '', replacement = '', ...extra) {
+  if (nodeName === '' || pattern === '') return;
+  const o = rngOpts(extra);
+  const tag = nodeName.toUpperCase();
+  const re = rngRegex(pattern, 'gms');
+  if (!re) return;
+  const cond = o.condition ? rngPattern(o.condition) : null;
+  const skip = o.excludes ? rngPattern(o.excludes) : null;
+  const max = parseInt(o.sedCount, 10) || 0;
+  let count = 0;
+  let obs = null;
+  const handle = (node) => {
+    if (!node || node.nodeName !== tag) return;
+    const text = node.textContent;
+    if (!text || (cond && !cond.test(text)) || (skip && skip.test(text))) return;
+    const out = text.replace(re, replacement);
+    if (out === text) return;
+    if (tag === 'SCRIPT') rngScriptText(node, out); else node.textContent = out;
+    count += 1;
+    if (max && count >= max && obs) obs.disconnect();
+  };
+  obs = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 3) handle(n.parentNode); else handle(n);
+      }
+    }
+  });
+  obs.observe(document, { childList: true, subtree: true });
+  if (o.quitAfter !== undefined) setTimeout(() => obs.disconnect(), Math.max(0, parseInt(o.quitAfter, 10) || 0));
+}
+
+/// trusted-edit-inbound-object.js
+function editInboundObject(chain = '', argPos = '', jsonq = '') {
+  if (chain === '' || jsonq === '') return;
+  const at = rngOwner(chain);
+  const q = rngJsonq(jsonq);
+  if (!at || !q) return;
+  const pos = parseInt(argPos, 10) || 0;
+  let busy = false;
+  at[0][at[1]] = new Proxy(at[0][at[1]], {
+    apply(t, self, args) {
+      const a = args[pos];
+      if (!busy && a !== null && typeof a === 'object') {
+        busy = true;
+        try {
+          const copy = JSON.parse(JSON.stringify(a));
+          if (q.apply(copy)) { args = Array.from(args); args[pos] = copy; }
+        } catch (e) {}
+        busy = false;
+      }
+      return Reflect.apply(t, self, args);
+    },
+  });
+}
+
+/// trusted-prevent-dom-bypass.js
+function preventDomBypass(chain = '', prop = '') {
+  if (chain === '') return;
+  const at = rngOwner(chain);
+  if (!at) return;
+  // une page qui récupère une fonction neuve dans une iframe vide reçoit celle de la page
+  at[0][at[1]] = new Proxy(at[0][at[1]], {
+    apply(t, self, args) {
+      const r = Reflect.apply(t, self, args);
+      try {
+        const n = args[0];
+        const frames = n instanceof HTMLIFrameElement ? [n] : n && n.querySelectorAll ? Array.from(n.querySelectorAll('iframe')) : [];
+        for (const f of frames) {
+          const w = f.contentWindow;
+          if (!w) continue;
+          for (const k of prop ? [prop] : ['fetch', 'XMLHttpRequest', 'JSON']) {
+            try { Object.defineProperty(w, k, { value: window[k], configurable: true, writable: true }); } catch (e) {}
+          }
+        }
+      } catch (e) {}
+      return r;
+    },
   });
 }
 
@@ -394,7 +747,8 @@ function removeNodeText(nodeName = '', needle = '') {
   const tag = nodeName.toUpperCase();
   const p = rngPattern(needle);
   const handle = (node) => {
-    if (node && node.nodeName === tag && p.test(node.textContent)) node.textContent = '';
+    if (!node || node.nodeName !== tag || !p.test(node.textContent)) return;
+    if (tag === 'SCRIPT') rngScriptText(node, ''); else node.textContent = '';
   };
   const obs = new MutationObserver((mutations) => {
     for (const m of mutations) {

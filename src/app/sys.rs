@@ -422,21 +422,28 @@ fn update_log(app_dir: &std::path::Path, line: &str) {
 pub fn wait_previous_webviews(data: &std::path::Path) {
     use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
     use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, WaitForMultipleObjects, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForMultipleObjects, WaitForSingleObject, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
     let file = data.join("webview2.pids");
     let Ok(text) = std::fs::read_to_string(&file) else { return };
+    // moment où la session précédente a noté ses processus : un processus né après n'est pas le sien
+    let noted = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
     let _ = std::fs::remove_file(&file);
     let mut handles = Vec::new();
     for pid in text.lines().filter_map(|l| l.trim().parse::<u32>().ok()).filter(|&p| p != 0).take(32) {
         unsafe {
-            let Ok(hp) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { continue };
+            let Ok(hp) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid)
+                .or_else(|_| OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid))
+            else {
+                continue;
+            };
             // le numéro a pu être repris par un autre programme : on ne garde que WebView2
             let mut buf = [0u16; 1024];
             let mut n = buf.len() as u32;
             let ok = QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
             let name = String::from_utf16_lossy(&buf[..n as usize]).to_ascii_lowercase();
-            if ok && name.ends_with("\\msedgewebview2.exe") {
+            if ok && name.ends_with("\\msedgewebview2.exe") && born_before(hp, noted) {
                 handles.push(hp);
             } else {
                 let _ = CloseHandle(hp);
@@ -448,13 +455,31 @@ pub fn wait_previous_webviews(data: &std::path::Path) {
     }
     let t = std::time::Instant::now();
     let r = unsafe { WaitForMultipleObjects(&handles, true, 6000) };
+    // encore là après 6 s (redémarrage d'une mise à jour, beaucoup d'onglets) : sans fenêtre RustNgo
+    // pour les tenir, ils finiraient seuls dans les processus en arrière-plan et la nouvelle fenêtre
+    // s'y raccrocherait. Ce sont ceux de RustNgo (même dossier de profil) : on les ferme.
+    let mut closed = 0;
+    if r == WAIT_TIMEOUT {
+        for hp in &handles {
+            unsafe {
+                if WaitForSingleObject(*hp, 0) == WAIT_TIMEOUT && TerminateProcess(*hp, 0).is_ok() {
+                    closed += 1;
+                }
+            }
+        }
+        if closed > 0 {
+            unsafe {
+                let _ = WaitForMultipleObjects(&handles, true, 2000);
+            }
+        }
+    }
     for hp in &handles {
         unsafe {
             let _ = CloseHandle(*hp);
         }
     }
     let line = if r == WAIT_TIMEOUT {
-        format!("démarrage : {} processus WebView2 de la session précédente encore ouverts après 6 s", handles.len())
+        format!("démarrage : {} processus WebView2 de la session précédente encore ouverts après 6 s, {closed} fermé(s)", handles.len())
     } else {
         format!("démarrage : {} processus WebView2 de la session précédente fermés en {} ms", handles.len(), t.elapsed().as_millis())
     };
@@ -463,6 +488,21 @@ pub fn wait_previous_webviews(data: &std::path::Path) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data.join("debug.log")) {
         let _ = writeln!(f, "[{ms}] {line}");
     }
+}
+
+/// Le processus est-il né avant `noted` ? (un numéro repris par un autre programme est plus récent)
+fn born_before(hp: windows::Win32::Foundation::HANDLE, noted: Option<std::time::SystemTime>) -> bool {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::GetProcessTimes;
+    let Some(noted) = noted else { return false };
+    let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    if unsafe { GetProcessTimes(hp, &mut c, &mut e, &mut k, &mut u) }.is_err() {
+        return false;
+    }
+    // FILETIME : centaines de nanosecondes depuis 1601
+    let born = ((c.dwHighDateTime as u64) << 32 | c.dwLowDateTime as u64) / 10_000_000;
+    let noted = noted.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() + 11_644_473_600).unwrap_or(0);
+    born <= noted
 }
 
 /// Une seule fenêtre RustNgo : si une autre est déjà ouverte, on la ramène au premier plan.

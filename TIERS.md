@@ -33,6 +33,6 @@ Les modèles OPUS-MT sont l'œuvre de Jörg Tiedemann et de l'équipe Language T
 |---|---|---|
 | `assets/en-mots.txt` | 60 000 mots anglais courants, pour corriger les lettres mal lues des scans ; tirés de [wordfreq](https://github.com/rspeer/wordfreq) (Robyn Speer) | CC BY-SA 4.0 (voir `assets/en-mots.LICENCE.txt`) |
 | `assets/en-paires.bin` | 119 000 paires de mots anglais courantes (« shut up », « go back ») avec leur nombre, pour corriger une lettre mal lue d'après les mots voisins ; comptées par RustNgo dans une cinquantaine de romans du domaine public du [Projet Gutenberg](https://www.gutenberg.org/) (Conan Doyle, Twain, Stevenson, Verne, Wells, Burroughs…) | Domaine public (comptes établis par RustNgo) |
-| `assets/fonts/` | Polices Bangers et Comic Neue, pour les bulles traduites | SIL Open Font License 1.1 (fichiers `*-OFL.txt`) |
+| `assets/fonts/` | Polices Shantell Sans, Patrick Hand, Bangers et ZCOOL KuaiLe (chinois), réduites aux lettres utiles par `tools/polices.py`, pour les bulles traduites | SIL Open Font License 1.1 (fichiers `*-OFL.txt`) |
 | `assets/airports.json` | Aéroports, d'après [OurAirports](https://ourairports.com/data/) | Domaine public |
 | `assets/readability.js` | [Readability](https://github.com/mozilla/readability) de Mozilla (version 0.6.0), pour le mode lecture des articles | Apache-2.0 (voir `assets/readability-LICENSE.md`) |

@@ -76,6 +76,8 @@
       if (f) { pending.delete(d.a.id); f(d.a.r); }
     } else if (d.cmd === 'subs') {
       setSubs(!!d.on);
+    } else if (d.cmd === 'relang') {
+      relang();
     }
   }, true);
 
@@ -382,5 +384,12 @@
     for (const t of tracked) { const v = linked.get(t); if (v) handleTrack(v.video, t); }
     try { for (let i = 0; i < window.frames.length; i++) window.frames[i].postMessage({ rngtr: N, cmd: 'subs', on: S.on }, '*'); } catch (_) {}
   }
-  Object.defineProperty(window, '__rngTr', { value: Object.freeze({ setSubs }), configurable: false, enumerable: false });
+  // langue d'arrivée changée : les répliques déjà traduites sont oubliées et retraduites
+  function relang() {
+    cache.clear();
+    FR.clear();
+    setSubs(S.on);
+    try { for (let i = 0; i < window.frames.length; i++) window.frames[i].postMessage({ rngtr: N, cmd: 'relang' }, '*'); } catch (_) {}
+  }
+  Object.defineProperty(window, '__rngTr', { value: Object.freeze({ setSubs, relang }), configurable: false, enumerable: false });
 })();

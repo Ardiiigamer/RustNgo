@@ -660,6 +660,9 @@ pub type DlOp = webkit2gtk::Download;
 
 pub enum DlEvent {
     Start { url: String, path: String, total: u64 },
+    /// Paquet d'extension de Chrome (jamais émis sous Linux)
+    #[allow(dead_code)]
+    Crx { url: String, path: String },
     Progress { received: u64, total: u64 },
     /// 0 = en cours, 1 = interrompu, 2 = terminé ; `why` : 0 aucune raison, 1 annulé, 3 autre
     State { state: i32, path: String, why: i32, resumable: bool },

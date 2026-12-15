@@ -262,6 +262,8 @@ pub enum Ev {
     /// extensions vues par WebView2 au démarrage (identifiant, nom, active)
     ExtList(Vec<(String, String, bool)>),
     ExtBlur(String),
+    /// le bouton d'une boutique a lancé le téléchargement d'un .crx (adresse, nom du fichier, onglet privé)
+    ExtCrx(String, String, bool),
     Audio(u32, bool),
     FullScreen(u32, bool),
     /// le filtre réseau a coupé une connexion
@@ -644,7 +646,21 @@ const TR_JS: &str = include_str!("../../assets/translate.js");
 const PAGE_JS: &str = include_str!("../../assets/page.js");
 const ARTICLE_JS: &str = include_str!("../../assets/article.js");
 const READABILITY_JS: &str = include_str!("../../assets/readability.js");
-const SCANS_FONTS: &str = include_str!("../../assets/scans-fonts.css");
+/// Polices des bulles (licence SIL OFL, fabriquées par `tools/polices.py`) : famille, style, graisse, fichier.
+const SCANS_FONTS: [(&str, &str, &str, &[u8]); 5] = [
+    ("RNG Dialogue", "normal", "700", include_bytes!("../../assets/fonts/rng-dialogue.woff2")),
+    ("RNG Texte", "normal", "400", include_bytes!("../../assets/fonts/rng-texte.woff2")),
+    ("RNG Narration", "italic", "400", include_bytes!("../../assets/fonts/rng-narration.woff2")),
+    ("RNG Pensee", "normal", "400", include_bytes!("../../assets/fonts/rng-pensee.woff2")),
+    ("RNG Cri", "normal", "400", include_bytes!("../../assets/fonts/rng-cri.woff2")),
+];
+/// Police des bulles en chinois : envoyée seulement aux pages traduites vers le chinois.
+const SCANS_FONT_ZH: &[u8] = include_bytes!("../../assets/fonts/rng-chinois.woff2");
+
+fn scans_fonts_json() -> String {
+    let list: Vec<Value> = SCANS_FONTS.iter().map(|(f, s, w, d)| json!({"f": f, "s": s, "w": w, "d": rustngo::util::b64_encode(d)})).collect();
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+}
 
 /// Script de traduction des scans pour la page (polices et jeton de session compris).
 /// Textes reçus d'une page : au plus 400, chacun limité.
@@ -672,7 +688,7 @@ fn tr_script(nonce: &str, subs: bool) -> String {
 fn scans_script(nonce: &str) -> String {
     // langue d'arrivée (peut différer de l'interface : le turc)
     let js = SCANS_JS.replace("'__LANG__'", &format!("'{}'", rustngo::scans::target().code()));
-    bridge(rustngo::i18n::localize_script(&js.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &serde_json::to_string(SCANS_FONTS).unwrap_or_else(|_| "\"\"".into()))))
+    bridge(rustngo::i18n::localize_script(&js.replace("__NONCE__", nonce).replace("\"__FONTS__\"", &scans_fonts_json())))
 }
 
 #[cfg(windows)]
@@ -1872,6 +1888,18 @@ impl App {
             Ev::ExtUnpacked(r) => self.ext_unpacked(r),
             Ev::ExtAdded(r, inst) => self.ext_added(r, inst),
             Ev::ExtList(list) => self.ext_sync(list),
+            Ev::ExtCrx(url, path, private) => {
+                if private {
+                    self.ext_msg = rustngo::i18n::tr("Les extensions ne s'installent pas depuis un onglet privé.");
+                    self.toggle_panel("extensions");
+                } else {
+                    let id = rustngo::extensions::crx_download_id(&url, &path).unwrap_or_default();
+                    self.ext_install(&id);
+                    if self.panel_kind != "extensions" || self.panel.is_none() {
+                        self.toggle_panel("extensions");
+                    }
+                }
+            }
             Ev::ExtBlur(id) => {
                 // clic ailleurs : la fenêtre de l'extension se referme, comme dans Chrome
                 if self.ext_popup.as_ref().map(|(p, _)| *p == id).unwrap_or(false) {
@@ -2113,7 +2141,7 @@ impl App {
                 if ok == 0 {
                     format!("Listes de filtres : copies locales utilisées ({n} listes). Mise à jour impossible pour le moment.")
                 } else {
-                    format!("Listes de filtres à jour : {ok}/{n} (EasyList, EasyPrivacy, Liste FR, uBlock{}). Mise à jour automatique tous les {} jours.", if cookies { ", anti-bandeaux cookies" } else { "" }, filters::UPDATE_EVERY_DAYS)
+                    format!("Listes de filtres à jour : {ok}/{n} (EasyList, EasyPrivacy, Liste FR, uBlock{}). Mise à jour automatique chaque jour.", if cookies { ", anti-bandeaux cookies" } else { "" })
                 }
             };
             let popups_of = |dir: &Path| -> Vec<String> {
@@ -2185,6 +2213,22 @@ impl App {
         }
         let tabs = if self.settings.vertical_tabs { 0.0 } else { TAB_H };
         tabs + BAR_H + if self.bm_visible() { BM_H } else { 0.0 } + if self.find_open { FIND_H } else { 0.0 } + if self.info_visible() { INFO_H } else { 0.0 }
+    }
+
+    /// Langue d'arrivée changée dans les Réglages : les pages ouvertes se retraduisent sans recharger
+    /// (bulles, texte de la page, sous-titres), et les chapitres suivants reçoivent la nouvelle langue.
+    fn retarget(&mut self, redo: bool) {
+        self.scans_js = Rc::new(scans_script(&self.scans_nonce));
+        let t = rustngo::scans::target();
+        let info = json!({"offline": t.offline(), "localOnly": self.settings.translator == "local", "redo": redo});
+        let scans = format!("window.__rngScans&&window.__rngScans.setLang({},{},{})", json!(t.code()), json!(self.settings.scans_target), info);
+        for tab in &self.tabs {
+            let Some(wv) = &tab.wv else { continue };
+            if tab.ts.scans_on.get() {
+                wv2::exec_quiet(&wv.webview(), &scans);
+            }
+            wv2::exec_quiet(&wv.webview(), "window.__rngTr&&window.__rngTr.relang&&window.__rngTr.relang()");
+        }
     }
 
     // -------------------------------------------------------------- Extensions (Windows)
@@ -4065,6 +4109,10 @@ impl App {
                 },
                 move |n, e| {
                     let msg = match e {
+                        wv2::DlEvent::Crx { url, path } => {
+                            let _ = p.send_event(Ev::ExtCrx(url, path, private));
+                            return;
+                        }
                         wv2::DlEvent::Start { url, path, total } => DlMsg::Start { url, path, total, private, tab: id },
                         wv2::DlEvent::Progress { received, total } => DlMsg::Progress { received, total },
                         wv2::DlEvent::State { state, path, why, resumable } => DlMsg::State { state, path, why, resumable },
@@ -5057,12 +5105,12 @@ impl App {
         let bm_state = self.bm_json();
         let ext_state = {
             let url = self.tabs.get(self.active).map(|t| t.url.as_str()).unwrap_or("");
-            // page d'une extension dans une boutique, pas encore installée : bouton « Ajouter à RustNgo »
-            let store = cfg!(windows)
-                && rustngo::extensions::store_id(url).map(|(_, id)| !self.exts.iter().any(|e| e.store_id == id || e.id == id)).unwrap_or(false)
-                && !rustngo::extensions::is_id(url.trim());
+            // page d'une extension dans une boutique : bouton « Ajouter à RustNgo », ou « Installée » si elle l'est déjà
+            let on_store = rustngo::extensions::store_id(url).filter(|_| cfg!(windows) && !rustngo::extensions::is_id(url.trim()));
+            let installed = on_store.as_ref().map(|(_, id)| self.exts.iter().any(|e| e.store_id == *id || e.id == *id)).unwrap_or(false);
+            let store = on_store.is_some() && !installed;
             let pins: Vec<Value> = self.exts.iter().filter(|e| e.pinned && e.enabled).map(|e| json!({"id": e.id, "name": e.name, "icon": Self::ext_icon(e)})).collect();
-            json!({"on": cfg!(windows), "pins": pins, "store": store, "busy": self.ext_busy,
+            json!({"on": cfg!(windows), "pins": pins, "store": store, "installed": installed, "busy": self.ext_busy,
                    "open": self.ext_popup.as_ref().map(|(id, _)| id.clone()).unwrap_or_default()})
         };
         let Some(a) = self.tabs.get(self.active) else { return };
@@ -5777,9 +5825,20 @@ impl App {
                 }
             }
             "dlCancel" => {
-                if let Some(op) = self.shared.dl_ops.borrow().get(&id) {
-                    wv2::cancel_download(op);
+                if let Some(op) = self.shared.dl_ops.borrow_mut().remove(&id) {
+                    wv2::cancel_download(&op);
                 }
+                // un téléchargement bloqué ne prévient jamais de son arrêt : il est marqué annulé tout de suite
+                if let Some(d) = self.downloads.get_mut(id) {
+                    if d.state == DlState::Progress {
+                        d.state = DlState::Cancelled;
+                        d.finished = now_ms();
+                        d.speed = 0;
+                    }
+                }
+                self.downloads.dirty = true;
+                self.panel_dirty = true;
+                self.ui_dirty = true;
             }
             "dlPause" => {
                 if let Some(op) = self.shared.dl_ops.borrow().get(&id) {
@@ -6112,6 +6171,11 @@ impl App {
         let s = &self.settings;
         self.tr_mode.store(local::mode_of(&s.translator), std::sync::atomic::Ordering::Relaxed);
         rustngo::scans::set_target(&s.scans_target);
+        if old.scans_target != s.scans_target || old.translator != s.translator {
+            // autre service de traduction : les bulles restées sans traduction (turc en « PC seul ») sont refaites
+            self.retarget(old.scans_target == s.scans_target);
+        }
+        let s = &self.settings;
         self.shared.adblock.set(s.adblock_enabled);
         #[cfg(target_os = "linux")]
         wv2::set_rules_enabled(s.adblock_enabled);
@@ -6693,7 +6757,15 @@ impl App {
                 self.settings.scans_target = code.to_string();
                 let _ = save_json(&self.paths.settings(), &self.settings);
                 let t = rustngo::scans::target();
+                // chapitres suivants : le script injecté porte la nouvelle langue
+                self.scans_js = Rc::new(scans_script(&self.scans_nonce));
                 self.scans_post(id, &reply(json!({"ok": true, "lang": t.code(), "offline": t.offline(), "localOnly": self.settings.translator == "local"})));
+            }
+            "font" => {
+                // police chinoise, demandée par une page traduite vers le chinois
+                let ok = m["name"].as_str() == Some("chinois");
+                let d = if ok { rustngo::util::b64_encode(SCANS_FONT_ZH) } else { String::new() };
+                self.scans_post(id, &reply(json!({"ok": ok, "d": d})));
             }
             "subs" => {
                 let on = m["on"].as_bool().unwrap_or(true);

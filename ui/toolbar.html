@@ -130,6 +130,7 @@ body.private #priv{background:rgba(255,255,255,.22)}
 #extpins img{width:18px;height:18px;pointer-events:none}
 #extpins .ic.on,#exts.on{background:rgba(37,99,235,.14)}
 #extadd{background:rgba(37,99,235,.16);color:var(--accent)}
+#extadd.done{background:rgba(22,163,74,.14);color:#15803d}
 #bmbar #bmmore,#bmbar #bmother{flex:none}
 body.private #bmbar{background:#3b2a63;color:#f1eaff;border-color:#2e1065}
 body.private #bmbar .bm{color:#f1eaff}
@@ -342,8 +343,10 @@ function extRender() {
   const X = S.ext || {};
   $('exts').style.display = X.on && !SIDE ? '' : 'none';
   $('exts').classList.toggle('on', !!X.open && !(X.pins || []).some((p) => p.id === X.open));
-  $('extadd').style.display = X.store ? 'inline-flex' : 'none';
-  $('extadd').disabled = !!X.busy;
+  $('extadd').style.display = X.store || X.installed ? 'inline-flex' : 'none';
+  $('extadd').disabled = !!X.busy && !X.installed;
+  $('extadd').classList.toggle('done', !!X.installed);
+  $('extadd').textContent = X.installed ? tt('Installée dans RustNgo ✓') : X.busy ? tt('Installation…') : tt('Ajouter à RustNgo');
   const key = JSON.stringify([X.pins, X.open]);
   if (key === extKey) return;
   extKey = key;
@@ -351,7 +354,10 @@ function extRender() {
 }
 $('exts').addEventListener('click', () => { const r = $('exts').getBoundingClientRect(); send({ t: 'extMenu', x: r.left, y: r.bottom }); });
 $('extpins').addEventListener('click', (e) => { const b = e.target.closest('[data-ext]'); if (b) send({ t: 'extPopup', ext: b.dataset.ext }); });
-$('extadd').addEventListener('click', () => { if (S && S.url) send({ t: 'extInstall', u: S.url }); });
+$('extadd').addEventListener('click', () => {
+  if (S && S.ext && S.ext.installed) send({ t: 'extMenu', x: $('extadd').getBoundingClientRect().left, y: $('extadd').getBoundingClientRect().bottom });
+  else if (S && S.url) send({ t: 'extInstall', u: S.url });
+});
 
 function render() {
   bmRender();
@@ -428,7 +434,9 @@ function render() {
     fq.classList.toggle('none', !!fq.value && n === 0 && S.find.q === fq.value);
   }
   const addr = $('addr');
-  if (document.activeElement !== addr) addr.value = S.url;
+  // la barre garde le focus du document même quand on clique dans la page (autre vue) :
+  // on ne garde ce qui est tapé que si la barre d'outils a vraiment le focus
+  if (document.activeElement !== addr || !document.hasFocus()) addr.value = S.url;
   $('lock').innerHTML = S.sec >= 2 ? ICON.warn : S.url.startsWith('https://') ? ICON.lock : (S.url.startsWith('http://') ? ICON.warn : ICON.search);
   $('lock').className = S.url.startsWith('http') ? 'sec' + (S.sec || 0) : '';
   $('lock').title = !S.url.startsWith('http') ? '' : S.sec >= 3 ? 'Failles importantes détectées : cliquer pour le détail' : S.sec === 2 ? 'Points faibles détectés : cliquer pour le détail' : S.secChecked ? 'Sécurité du site : cliquer pour le détail' : '';

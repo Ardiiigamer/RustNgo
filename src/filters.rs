@@ -2,7 +2,7 @@
 
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
-use adblock::resources::{MimeType, Resource, ResourceType};
+use adblock::resources::{MimeType, PermissionMask, Resource, ResourceType};
 use adblock::Engine;
 use std::fs;
 use std::path::Path;
@@ -156,6 +156,15 @@ window.googletag=gpt;while(cmd.length)gpt.cmd.push(cmd.shift());})();"#;
 
 const APSTAG_JS: &str = r#"(function(){'use strict';window.apstag={fetchBids:function(a,b){if(b instanceof Function)setTimeout(()=>b([]),1);},init:function(){},setDisplayBids:function(){},targetingKeys:function(){return[];}};})();"#;
 
+/// Scriptlets « trusted-… » (réécrire une réponse, le texte d'un script…) : réservés aux listes de
+/// uBlock Origin, qui les écrit pour elles-mêmes ; une autre liste ou une règle personnelle ne peut pas s'en servir.
+pub const TRUSTED: PermissionMask = PermissionMask::from_bits(0b1);
+
+/// Listes autorisées à utiliser ces scriptlets (fichiers de LISTS).
+pub fn is_trusted_list(name: &str) -> bool {
+    name.starts_with("ublock-")
+}
+
 fn res(names: &[&str], mime: MimeType, content_b64: String, deps: Vec<String>) -> Resource {
     Resource {
         name: names[0].to_string(),
@@ -163,7 +172,7 @@ fn res(names: &[&str], mime: MimeType, content_b64: String, deps: Vec<String>) -
         kind: ResourceType::Mime(mime),
         content: content_b64,
         dependencies: deps,
-        permission: Default::default(),
+        permission: if names[0].starts_with("trusted-") { TRUSTED } else { Default::default() },
     }
 }
 
@@ -230,16 +239,25 @@ pub const LISTS: &[(&str, &str, bool)] = &[
     ("ublock-cookies.txt", "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt", true),
 ];
 
+/// Moteur compilé en cache. « v2 » : les listes de uBlock Origin y ont le droit aux scriptlets « trusted-… »
+/// (un ancien cache, compilé sans ce droit, est refait à partir des listes gardées sur le disque).
 fn engine_file(dir: &Path, cookies: bool) -> std::path::PathBuf {
-    dir.join(if cookies { "engine-cookies.bin" } else { "engine.bin" })
+    dir.join(if cookies { "engine-cookies-v2.bin" } else { "engine-v2.bin" })
 }
 
-pub const UPDATE_EVERY_DAYS: u64 = 4;
+/// Listes rafraîchies chaque jour : les correctifs de uBlock Origin pour YouTube changent souvent.
+pub const UPDATE_EVERY_DAYS: u64 = 1;
 
 pub fn build_engine(texts: &[String]) -> Engine {
+    build_engine_with(texts, &[])
+}
+
+/// `trusted[i]` : la liste `texts[i]` peut utiliser les scriptlets « trusted-… ».
+pub fn build_engine_with(texts: &[String], trusted: &[bool]) -> Engine {
     let mut set = FilterSet::new(false);
-    for t in texts {
-        set.add_filter_list(t.clone(), ParseOptions::default());
+    for (i, t) in texts.iter().enumerate() {
+        let permissions = if trusted.get(i).copied().unwrap_or(false) { TRUSTED } else { PermissionMask::default() };
+        set.add_filter_list(t.clone(), ParseOptions { permissions, ..ParseOptions::default() });
     }
     let mut engine = Engine::new_with_filter_set(set);
     engine.use_resources(resources());
@@ -362,7 +380,11 @@ pub fn update(dir: &Path, fetch: Option<&dyn Fn(&str, &Path) -> bool>, cookies: 
 
 pub fn update_with(dir: &Path, fetch: Option<&dyn Fn(&str, &Path) -> bool>, cookies: bool, user_rules: &str) -> UpdateResult {
     let _ = fs::create_dir_all(dir);
+    for old in ["engine.bin", "engine-cookies.bin"] {
+        let _ = fs::remove_file(dir.join(old));
+    }
     let mut texts = vec![BUILTIN.to_string()];
+    let mut trusted = vec![false];
     let mut ok = 0;
     for (name, url, is_cookie_list) in LISTS {
         if *is_cookie_list && !cookies {
@@ -380,6 +402,7 @@ pub fn update_with(dir: &Path, fetch: Option<&dyn Fn(&str, &Path) -> bool>, cook
         let _ = fs::remove_file(&tmp);
         if let Ok(t) = fs::read_to_string(&path) {
             texts.push(t);
+            trusted.push(is_trusted_list(name));
         }
     }
     let rules_bytes = texts.iter().map(|t| t.len()).sum();
@@ -387,18 +410,19 @@ pub fn update_with(dir: &Path, fetch: Option<&dyn Fn(&str, &Path) -> bool>, cook
         return UpdateResult { engine: None, lists_ok: 0, rules_bytes };
     }
     if user_rules.is_empty() {
-        let engine = build_engine(&texts);
+        let engine = build_engine_with(&texts, &trusted);
         let _ = fs::write(engine_file(dir, cookies), engine.serialize());
         let popups: Vec<String> = popup_domains(&texts).into_iter().collect();
         let _ = fs::write(dir.join("popups.txt"), popups.join("\n"));
         return UpdateResult { engine: Some(engine), lists_ok: ok, rules_bytes };
     }
     // Avec des règles personnelles : on met quand même en cache la version sans elles.
-    let base = build_engine(&texts);
+    let base = build_engine_with(&texts, &trusted);
     let _ = fs::write(engine_file(dir, cookies), base.serialize());
     drop(base);
     texts.push(user_rules.to_string());
-    let engine = build_engine(&texts);
+    trusted.push(false);
+    let engine = build_engine_with(&texts, &trusted);
     let popups: Vec<String> = popup_domains(&texts).into_iter().collect();
     let _ = fs::write(dir.join("popups.txt"), popups.join("\n"));
     UpdateResult { engine: Some(engine), lists_ok: ok, rules_bytes }
@@ -407,6 +431,19 @@ pub fn update_with(dir: &Path, fetch: Option<&dyn Fn(&str, &Path) -> bool>, cook
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scriptlets_de_confiance_reserves_a_ublock() {
+        let trusted = "example.com##+js(trusted-rpfr, '\"adPlacements\"', '\"no_ads\"', player?)\nexample.com##+js(rpnt, script, /serverContract/, x)".to_string();
+        let other = "example.org##+js(trusted-rpfr, a, b)\nexample.org##+js(json-prune-fetch-response, adSlots, , propsToMatch, /player/)".to_string();
+        let e = build_engine_with(&[trusted, other], &[true, false]);
+        let com = scriptlets_for(&e, "https://www.example.com/watch").unwrap_or_default();
+        assert!(com.contains("replaceFetchResponse(") && com.contains("\"\\\"adPlacements\\\"\""), "{com}");
+        assert!(com.contains("replaceNodeText("));
+        let org = scriptlets_for(&e, "https://www.example.org/").unwrap_or_default();
+        assert!(!org.contains("replaceFetchResponse("), "liste ordinaire : pas de scriptlet de confiance");
+        assert!(org.contains("jsonPruneFetchResponse("));
+    }
 
     #[test]
     fn builtin_blocks_ads_not_content() {

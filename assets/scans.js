@@ -3,6 +3,7 @@
 (() => {
   if (window.__rngScans) { window.__rngScans.refresh(); return; }
   const NONCE = '__NONCE__';
+  // polices des bulles (latin : français, turc, anglais) ; la police chinoise est demandée à RustNgo au besoin
   const FONTS = "__FONTS__";
   // textes dans la langue de l'interface (dictionnaire joint par RustNgo)
   const __D = typeof __I18N__ === 'object' ? __I18N__ : {};
@@ -10,6 +11,8 @@
   // langue d'arrivée (celle de l'interface, ou une autre choisie dans le panneau : le turc)
   let LANG = '__LANG__';
   let FRENCH = LANG === 'fr' || LANG.charAt(0) === '_';
+  // langue écrite sur chaque bulle (majuscules turques, coupure du chinois, police)
+  const htmlLang = () => (LANG === 'zh' ? 'zh-Hans' : LANG.replace(/^_/, '') || 'fr');
   const W = window.chrome && window.chrome.webview;
   if (!W) return;
 
@@ -44,15 +47,43 @@
     return (location.host + p).slice(0, 200);
   })();
 
+  /* ---------- polices ---------- */
+  // FontFace à partir des octets : aucune adresse à charger, donc rien que la page puisse refuser
+  const addFont = (f) => {
+    try {
+      if (!window.FontFace || !document.fonts) return Promise.resolve();
+      const bin = atob(f.d);
+      const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const ff = new FontFace(f.f, u, { style: f.s || 'normal', weight: f.w || '400', display: 'block' });
+      document.fonts.add(ff);
+      return ff.load().catch(() => {});
+    } catch (e) {
+      return Promise.resolve();
+    }
+  };
+  if (!window.__rngsFonts) {
+    window.__rngsFonts = true;
+    (Array.isArray(FONTS) ? FONTS : []).forEach(addFont);
+  }
+  // police chinoise (440 Ko) : seulement quand on traduit vers le chinois, une fois par page
+  let zhFont = null;
+  const needZh = () => {
+    if (LANG !== 'zh') return null;
+    if (!zhFont) zhFont = send('font', { name: 'chinois' }).then((r) => (r && r.ok && r.d ? addFont({ f: 'RNG Chinois', d: r.d }) : null));
+    return zhFont;
+  };
+
   /* ---------- styles (préfixés pour ne pas gêner la page) ---------- */
   const css = document.createElement('style');
   css.id = 'rngs-style';
-  css.textContent = FONTS + `
+  css.textContent = `
 .rngs-layer{position:absolute!important;pointer-events:none!important;z-index:2147483000!important;margin:0!important;padding:0!important;border:0!important;transform:none!important}
 .rngs-layer.rngs-hide{display:none!important}
 .rngs-cover{position:absolute!important;box-sizing:border-box!important}
 .rngs-text{position:absolute!important;box-sizing:border-box!important;display:flex!important;align-items:center!important;justify-content:center!important;text-align:center!important;pointer-events:auto!important;cursor:text!important;line-height:1.12!important;overflow:hidden!important;overflow-wrap:break-word!important;hyphens:manual!important;-webkit-hyphens:manual!important;white-space:normal!important;letter-spacing:.01em!important;margin:0!important;padding:0!important;text-shadow:none!important}
 .rngs-text>span{display:block!important;max-width:100%!important}
+.rngs-text[lang|="zh"]{font-family:'RNG Chinois','Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Noto Sans SC',sans-serif!important;font-style:normal!important;font-weight:400!important;text-transform:none!important;letter-spacing:0!important;line-break:strict!important;word-break:normal!important;overflow-wrap:anywhere!important}
 .rngs-text[contenteditable="true"]{outline:2px dashed #4553eb!important;outline-offset:2px!important;cursor:text!important}
 .rngs-dialogue{font-family:'RNG Dialogue','Comic Sans MS',sans-serif!important;text-transform:uppercase!important;font-weight:700!important}
 .rngs-cri{font-family:'RNG Cri','Impact',sans-serif!important;text-transform:uppercase!important;letter-spacing:.03em!important}
@@ -102,7 +133,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
     </select></div>
   <div class="row"><button id="zone" title="${_t("Pour une bulle que RustNgo n'a pas traduite : entoure-la avec la souris")}">${_t("Entourer une bulle oubliée")}</button></div>
   <div class="row"><button id="page" aria-pressed="false" title="${_t("Traduit aussi les textes de la page (menus, résumés, commentaires)")}">${_t("Traduire le texte de la page")}</button></div>
-  <label title="${_t("Pistes, fichiers et sous-titres affichés par les lecteurs vidéo")}"><input type="checkbox" id="subs" checked> ${_t("Sous-titres des vidéos en français")}</label>
+  <label title="${_t("Pistes, fichiers et sous-titres affichés par les lecteurs vidéo")}"><input type="checkbox" id="subs" checked> ${_t("Sous-titres des vidéos traduits")}</label>
   ${FRENCH ? '<label><input type="checkbox" id="vous"> Vouvoiement dans cette série</label>' : '<input type="checkbox" id="vous" hidden>'}
   <label title="${_t("Les pages traduites sont gardées sur ce PC (AppData\\Local\\RustNgo) pour améliorer la traduction")}"><input type="checkbox" id="etude" checked> ${_t("Garder les pages pour améliorer")}</label>
   <div class="small">${_t("Clique sur une bulle pour corriger : RustNgo s'en souviendra pour la suite de la série.")}</div>
@@ -620,21 +651,33 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
 
   function fit(el, maxSize) {
     // plus grande taille de police qui tient dans la bulle
-    let lo = Math.max(4, Math.min(6, maxSize * 0.6)), hi = Math.max(lo + 1, Math.min(maxSize, 64));
-    el.style.setProperty('font-size', hi + 'px', 'important');
-    if (el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1) return;
     const fits = () => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1;
-    while (hi - lo > 0.5) {
-      const mid = (lo + hi) / 2;
-      el.style.setProperty('font-size', mid + 'px', 'important');
-      if (fits()) lo = mid; else hi = mid;
-    }
-    el.style.setProperty('font-size', lo + 'px', 'important');
-    // le texte ne sort jamais de la bulle : on descend encore s'il le faut
-    let f = lo;
-    while (!fits() && f > 3) {
-      f -= 0.5;
-      el.style.setProperty('font-size', f + 'px', 'important');
+    const size = (v) => el.style.setProperty('font-size', v + 'px', 'important');
+    const search = () => {
+      let lo = Math.max(4, Math.min(6, maxSize * 0.6)), hi = Math.max(lo + 1, Math.min(maxSize, 64));
+      size(hi);
+      if (fits()) return hi;
+      while (hi - lo > 0.5) {
+        const mid = (lo + hi) / 2;
+        size(mid);
+        if (fits()) lo = mid; else hi = mid;
+      }
+      // le texte ne sort jamais de la bulle : on descend encore s'il le faut
+      let f = lo;
+      size(f);
+      while (!fits() && f > 3) { f -= 0.5; size(f); }
+      return f;
+    };
+    // d'abord sans couper les mots (« Namgung'un », « incompréhensiblement ») ; la coupure dans
+    // le mot ne sert que si le garder entier obligerait à écrire bien plus petit
+    if (/^zh/.test(el.lang || '')) { search(); return; }
+    el.style.setProperty('overflow-wrap', 'normal', 'important');
+    const whole = search();
+    el.style.setProperty('overflow-wrap', 'break-word', 'important');
+    const cut = search();
+    if (whole >= cut * 0.8) {
+      el.style.setProperty('overflow-wrap', 'normal', 'important');
+      size(whole);
     }
   }
 
@@ -673,6 +716,8 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       L.appendChild(cover);
       const t = document.createElement('div');
       t.className = 'rngs-text rngs-' + (['dialogue', 'cri', 'narration', 'libre'].includes(s.kind) ? s.kind : 'dialogue');
+      t.lang = htmlLang();
+      const zh = LANG === 'zh';
       // zone de texte : l'intérieur de la bulle, au moins la zone d'origine
       let [ax, ay, aw, ah] = s.area;
       const x0 = Math.min(ax, cx), y0 = Math.min(ay, cy), x1 = Math.max(ax + aw, cx + cw), y1 = Math.max(ay + ah, cy + ch);
@@ -690,7 +735,7 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       if (s.kind === 'dialogue' || s.kind === 'libre') {
         if (s.bold) t.style.setProperty('font-weight', '700', 'important');
         else {
-          t.style.setProperty('font-family', "'RNG Texte','Comic Sans MS',sans-serif", 'important');
+          if (!zh) t.style.setProperty('font-family', "'RNG Texte','Comic Sans MS',sans-serif", 'important');
           t.style.setProperty('font-weight', '400', 'important');
         }
       } else if (s.bold && s.kind !== 'cri') t.style.setProperty('font-weight', '700', 'important');
@@ -750,6 +795,8 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
       place();
       // les polices arrivent parfois après le premier calcul : on remesure une fois chargées
       if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => { if (t.isConnected && !t.isContentEditable) place(); });
+      const zhReady = zh && needZh();
+      if (zhReady) zhReady.then(() => { if (t.isConnected && !t.isContentEditable) place(); });
     });
   }
 
@@ -859,12 +906,17 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
   $('subs').onchange = () => { send('subs', { on: $('subs').checked }); };
   // une langue sans traducteur sur le PC (turc) avec le réglage « traducteur du PC seulement »
   const targetNote = (r) => showMsg(r && r.offline === false && r.localOnly ? _t("Le traducteur du PC ne connaît pas cette langue : règle le service de traduction sur Auto ou Google (Réglages > Performances).") : '');
+  // nouvelle langue d'arrivée : les bulles et le texte de la page sont retraduits, sans recharger
+  const applyLang = (code) => {
+    if (code) { LANG = code; FRENCH = LANG === 'fr'; }
+    missing = null;
+    retranslateAll();
+    if (PT.on) { stopPage(); startPage(); }
+  };
   $('to').onchange = async () => {
     const r = await send('target', { code: $('to').value });
-    if (r && r.lang) { LANG = r.lang; FRENCH = LANG === 'fr'; }
-    missing = null;
     targetNote(r);
-    retranslateAll();
+    applyLang(r && r.lang);
   };
   send('check', {}).then((r) => {
     if (r && typeof r.target === 'string') $('to').value = r.target;
@@ -956,7 +1008,16 @@ label{display:flex;gap:5px;align-items:center;color:#5b6086}
   window.addEventListener('resize', onResize);
   document.addEventListener('load', onLoad, true);
   mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset', 'data-src'] });
-  window.__rngScans = { stop, refresh: () => { scan(); setStatus(); } };
+  window.__rngScans = {
+    stop,
+    refresh: () => { scan(); setStatus(); },
+    // langue changée dans les Réglages de RustNgo
+    setLang: (code, choice, info) => {
+      try { if (typeof choice === 'string') $('to').value = choice; } catch (e) {}
+      try { targetNote(info); } catch (e) {}
+      if (code && (code !== LANG || (info && info.redo))) applyLang(code);
+    },
+  };
   scan();
   setStatus();
 })();

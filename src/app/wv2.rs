@@ -440,6 +440,8 @@ pub type DlOp = ICoreWebView2DownloadOperation;
 
 pub enum DlEvent {
     Start { url: String, path: String, total: u64 },
+    /// Paquet d'extension (.crx) lancé par le bouton d'une boutique : pas de téléchargement, RustNgo l'installe
+    Crx { url: String, path: String },
     Progress { received: u64, total: u64 },
     /// 0 = en cours, 1 = interrompu, 2 = terminé ; `why` : 0 aucune raison, 1 annulé par
     /// l'utilisateur, 2 mis en pause, 3 autre (réseau, serveur, disque…) ; `resumable` : reprise possible
@@ -474,9 +476,16 @@ pub fn on_download(
                 op.Uri(&mut uri)?;
                 let mut path = PWSTR::null();
                 args.ResultFilePath(&mut path)?;
+                let (url, path) = (take_pwstr(uri), take_pwstr(path));
+                if rustngo::extensions::is_crx_download(&url, &path) {
+                    // WebView2 bloque ces fichiers (0 octet, sans fin) : on annule et RustNgo installe l'extension
+                    args.SetCancel(true)?;
+                    events(0, DlEvent::Crx { url, path });
+                    return Ok(());
+                }
                 let (_, total) = op_numbers(&op);
                 let id = register(op.clone());
-                events(id, DlEvent::Start { url: take_pwstr(uri), path: take_pwstr(path), total });
+                events(id, DlEvent::Start { url, path, total });
 
                 let ev = events.clone();
                 let mut t1 = 0i64;

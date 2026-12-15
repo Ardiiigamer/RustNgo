@@ -45,6 +45,35 @@ pub fn store_id(input: &str) -> Option<(Store, String)> {
     path.split('/').find(|p| is_id(p)).map(|id| (store, id.to_string()))
 }
 
+/// Téléchargement lancé par le bouton d'une boutique (« Ajouter à Chrome », « Obtenir ») : un paquet .crx.
+pub fn is_crx_download(url: &str, path: &str) -> bool {
+    let low = url.to_lowercase();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    name.ends_with(".crx")
+        || low.contains("clients2.google.com/service/update2/crx")
+        || low.contains("clients2.googleusercontent.com/crx/")
+        || low.contains("edge.microsoft.com/extensionwebstorebase/")
+}
+
+/// Ce que RustNgo installe pour ce téléchargement : l'identifiant (boutique de Chrome), ou le lien
+/// d'Edge Add-ons si le paquet vient d'Edge. Le nom du fichier commence par l'identifiant
+/// (« gighmmpiobklfepjocnamgkkbiglidom_31979.crx ») ; sinon il est dans l'adresse (« x=id%3D… »).
+pub fn crx_download_id(url: &str, path: &str) -> Option<String> {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
+    let from_name = name.get(..32).filter(|p| is_id(p)).map(|p| p.to_string());
+    let low = url.to_lowercase();
+    let from_url = || {
+        let q = low.replace("%3d", "=").replace("%26", "&");
+        q.split(['?', '&']).filter_map(|kv| kv.strip_prefix("x=id=").or_else(|| kv.strip_prefix("id="))).find_map(|v| v.get(..32).filter(|p| is_id(p)).map(|p| p.to_string()))
+    };
+    let id = from_name.or_else(from_url)?;
+    if low.contains("edge.microsoft.com") || low.contains("microsoftedge.microsoft.com") {
+        Some(format!("https://microsoftedge.microsoft.com/addons/detail/x/{id}"))
+    } else {
+        Some(id)
+    }
+}
+
 /// Adresse du paquet .crx (le serveur redirige vers le fichier).
 pub fn crx_url(store: Store, id: &str, chrome_version: &str) -> Option<String> {
     match store {
@@ -173,7 +202,8 @@ pub fn unpack(zip: &[u8], dest: &Path) -> Result<usize, String> {
             continue;
         }
         total += f.size();
-        if total > 300 * 1024 * 1024 {
+        // garde-fou contre une archive piégée ; les listes de règles des bloqueurs pèsent déjà ~350 Mo (AdBlock)
+        if total > 1536 * 1024 * 1024 {
             return Err(crate::i18n::tr("extension trop grosse"));
         }
         if let Some(p) = out.parent() {
@@ -310,6 +340,20 @@ pub fn folder_name(store: Store, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paquet_lance_par_une_boutique() {
+        let id = "gighmmpiobklfepjocnamgkkbiglidom";
+        assert!(is_crx_download("https://clients2.googleusercontent.com/crx/blobs/abc", r"C:\Users\pc\Downloads\gighmmpiobklfepjocnamgkkbiglidom_31979.crx"));
+        assert_eq!(crx_download_id("https://clients2.googleusercontent.com/crx/blobs/abc", r"C:\Users\pc\Downloads\gighmmpiobklfepjocnamgkkbiglidom_31979.crx"), Some(id.to_string()));
+        let u = format!("https://clients2.google.com/service/update2/crx?response=redirect&x=id%3D{id}%26uc");
+        assert!(is_crx_download(&u, ""));
+        assert_eq!(crx_download_id(&u, ""), Some(id.to_string()));
+        let e = format!("https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&x=id%3D{id}%26installsource%3Dondemand%26uc");
+        assert_eq!(crx_download_id(&e, ""), Some(format!("https://microsoftedge.microsoft.com/addons/detail/x/{id}")));
+        assert_eq!(store_id(&crx_download_id(&e, "").unwrap()), Some((Store::Edge, id.to_string())));
+        assert!(!is_crx_download("https://example.com/setup.exe", r"C:\Downloads\setup.exe"));
+    }
 
     #[test]
     fn liens_de_boutique() {

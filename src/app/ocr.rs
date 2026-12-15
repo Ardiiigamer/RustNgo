@@ -1571,6 +1571,9 @@ fn translate_batch(sh: &Shared, lang: Lang, parts: &[&str]) -> Option<Vec<String
     if parts.is_empty() {
         return Some(Vec::new());
     }
+    if let Some(v) = essai_batch(parts) {
+        return Some(v);
+    }
     // le traducteur du PC (modèles OPUS-MT) traduit vers la langue de l'interface (français, anglais, chinois)
     let Some(mode) = effective_mode(sh) else { return None };
     // pas de modèle du PC pour cette langue (turc) : Google seulement, sauf si le réglage l'interdit
@@ -1624,6 +1627,22 @@ fn no_offline_note(sh: &Shared) {
         LAST.store(now, std::sync::atomic::Ordering::Relaxed);
         (sh.log)(format!("scans : pas de traducteur du PC vers « {} » ; régler le traducteur sur Auto ou En ligne", rustngo::scans::target().code()));
     }
+}
+
+/// Banc d'essai du rendu (porte 1 de la traduction) : avec `RUSTNGO_SCANS_ESSAI=<tools/essai-bulles.json>`,
+/// chaque bulle reçoit une phrase de test de la langue d'arrivée, sans traducteur ni Internet.
+fn essai_batch(parts: &[&str]) -> Option<Vec<String>> {
+    static PHRASES: std::sync::OnceLock<Option<Value>> = std::sync::OnceLock::new();
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let all = PHRASES.get_or_init(|| {
+        let path = std::env::var_os("RUSTNGO_SCANS_ESSAI")?;
+        serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    });
+    let list: Vec<&str> = all.as_ref()?.get(rustngo::scans::target().code())?.as_array()?.iter().filter_map(|v| v.as_str()).collect();
+    if list.is_empty() {
+        return None;
+    }
+    Some(parts.iter().map(|_| list[N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % list.len()].to_string()).collect())
 }
 
 fn translate_batch_online(sh: &Shared, lang: Lang, parts: &[&str]) -> Result<Vec<String>, String> {

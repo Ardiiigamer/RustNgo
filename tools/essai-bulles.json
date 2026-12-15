@@ -1,0 +1,7 @@
+{
+  "_": "Banc d'essai du rendu des bulles (porte 1) : phrases écrites pour RustNgo, choisies pour leurs pièges (mots turcs longs, ı/İ/ğ/ş, ponctuation chinoise, noms avec suffixe). Lancer RustNgo avec RUSTNGO_SCANS_ESSAI=<ce fichier> : chaque bulle reçoit une de ces phrases au lieu d'une traduction, sans traducteur ni Internet.",
+  "fr": ["Tu es vraiment sûr de toi ?!", "Attends… Je n'ai pas fini !", "Les disciples du mont Hua arrivent !", "C'est incompréhensiblement extraordinaire !", "Œuvre-t-il vraiment pour nous ?", "Ça suffit. On s'en va.", "Grand frère, ne m'abandonne pas !", "Qu'est-ce que tu racontes ?"],
+  "tr": ["Namgung'un kılıcı bu kadar hızlı mı?!", "Çekoslovakyalılaştıramadıklarımızdan mısınız?", "İstanbul'a gidiyoruz, ışıklar yanıyor!", "Ağabey, bekle! Şimdi değil…", "Hwasan'ın öğrencileri geliyor!", "Bu iş için gerçekten çok yorgunum…", "Sessiz ol, biri dinliyor olabilir.", "İnanılmaz! Gördün mü bunu?"],
+  "en": ["Are you really that sure of yourself?!", "Wait… I'm not done yet!", "The Mount Hua disciples are coming!", "That's incomprehensibly extraordinary!", "Is he really working for us?", "Enough. We're leaving.", "Big brother, don't leave me!", "What are you talking about?"],
+  "zh": ["你到底是谁？！", "南宫家的剑法，果然名不虚传……", "等一下！我还没说完——", "师兄，我们该走了", "这股力量……难道是天魔？", "别动，有人在听", "你说什么？我听不清楚！", "华山派的弟子来了"]
+}

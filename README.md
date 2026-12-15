@@ -43,7 +43,7 @@ The browser UI (toolbar, side panels, new-tab page) is HTML rendered in its own 
 
 ## Features
 
-- **Ad and tracker blocker**: [adblock-rust](https://github.com/brave/adblock-rust) (Brave's engine) with EasyList, EasyPrivacy, Liste FR and uBlock filters, plus a local network filter (a small HTTP/HTTPS proxy in Rust) that cuts ad servers before the connection opens. On Linux the same lists are also compiled into WebKit content-blocker rules. Can be turned off per site.
+- **Ad and tracker blocker**: [adblock-rust](https://github.com/brave/adblock-rust) (Brave's engine) with EasyList, EasyPrivacy, Liste FR and uBlock filters, plus a local network filter (a small HTTP/HTTPS proxy in Rust) that cuts ad servers before the connection opens. uBlock Origin's own lists may use its trusted scriptlets (rewriting player responses, as they do against YouTube's anti-ad-blocker wall); other lists and personal rules may not. Lists are refreshed daily. On Linux the same lists are also compiled into WebKit content-blocker rules. Can be turned off per site.
 - **Pop-up blocking**, including inside embedded video players, with per-player rules.
 - **Blocker statistics**: blocked items per day, most blocked domains, estimated data saved. Kept on the device; domains are never recorded in private browsing.
 - **Same-tab private browsing** (`Ctrl+Shift+N`).
@@ -59,7 +59,7 @@ The browser UI (toolbar, side panels, new-tab page) is HTML rendered in its own 
 - **Windows taskbar integration**: jump list (new tab, private tab, flights, library, read later), download progress on the taskbar button.
 - **Address bar** with suggestions while typing (open tabs, bookmarks, history, full-text search of visited pages, commands, search keywords like `yt cats`).
 - **Bookmarks bar** (always, only on new tabs, or never): folders open as menus with "Open all", drag and drop to reorder, edit name/address/folder, site icons. **Bookmarks and history import** from Chrome, Edge, Brave or Vivaldi, bar included.
-- **Chrome and Edge extensions** (Windows): open an extension's page on the Chrome Web Store or Edge Add-ons and click "Add to RustNgo". The package is downloaded from the store, unpacked and loaded through WebView2's extension API with its original ID (so Proton Pass, uBlock Origin, Video Speed Controller… work as usual). Toolbar buttons open the extension's popup; an Extensions panel enables, pins, configures or removes them, or loads an unpacked extension. Not available on Linux (WebKitGTK has no extension support).
+- **Chrome and Edge extensions** (Windows): open an extension's page on the Chrome Web Store or Edge Add-ons and click "Add to RustNgo" in the address bar (the Chrome Web Store's own "Add to Chrome" button works too). The package is downloaded from the store, unpacked and loaded through WebView2's extension API with its original ID (so Proton Pass, uBlock Origin, Video Speed Controller… work as usual). Toolbar buttons open the extension's popup; an Extensions panel enables, pins, configures or removes them, or loads an unpacked extension. Not available on Linux (WebKitGTK has no extension support).
 - **Updates** checked on GitHub and verified by SHA-256 before install; you can also go back to an older version.
 - **Claude assistant (optional, off by default)**: local MCP server only (named pipe or Unix socket plus a random token), confirmation for every action, private tabs and sensitive sites excluded.
 
