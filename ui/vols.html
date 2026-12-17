@@ -72,6 +72,19 @@ button.link{font:inherit;border:0;background:none;color:var(--brand-2);cursor:po
 .cal button:disabled{cursor:default;opacity:.4}
 .cal button.none .p{color:var(--muted);font-weight:400}
 .filters{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;margin:18px 0 12px}
+.near{margin:12px 0 0;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.near select{width:auto;padding:5px 8px;font-size:13px;border-radius:8px}
+details.morefilt{flex:1 1 100%}
+details.morefilt > summary{cursor:pointer;font-weight:600;font-size:13.5px;color:var(--brand);width:max-content;padding:4px 0}
+.filters.inner{margin:8px 0 0}
+details.tips{margin-top:28px}
+details.tips > summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+details.tips > summary::-webkit-details-marker{display:none}
+details.tips > summary h2{margin:0}
+details.tips > summary h2::after{content:'\00a0›';color:var(--muted);display:inline-block;transition:transform .15s}
+details.tips[open] > summary h2::after{transform:rotate(90deg)}
+details.tips[open] > summary .hint{display:none}
+details.tips .advice{margin-top:12px}
 .filters .f{min-width:150px;flex:1 1 150px;max-width:220px}
 .filters .f.wide{max-width:none;flex:0 0 auto}
 .times{display:flex;gap:6px;flex-wrap:wrap;min-height:44px;align-items:center}
@@ -196,16 +209,7 @@ details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
         <span class="place" id="fromPlace"></span>
         <div class="sugg" id="fromSugg" role="listbox"></div>
       </label>
-      <label class="f c3">Aéroports autour du départ
-        <select id="radius">
-          <option value="0">Seulement celui-ci</option>
-          <option value="100">Jusqu'à 100 km</option>
-          <option value="150" selected>Jusqu'à 150 km</option>
-          <option value="200">Jusqu'à 200 km</option>
-          <option value="300">Jusqu'à 300 km</option>
-        </select>
-      </label>
-      <label class="f c6" id="toField">Destination
+      <label class="f c3" id="toField">Destination
         <input id="to" placeholder="Ville, île ou aéroport : Barcelone, Marrakech, Corse…" aria-describedby="toPlace">
         <span class="place" id="toPlace"></span>
         <div class="sugg" id="toSugg" role="listbox"></div>
@@ -227,6 +231,15 @@ details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
         <select id="adults"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
       </label>
     </div>
+    <p class="near"><label for="radius">Partir aussi des aéroports proches du départ :</label>
+      <select id="radius">
+        <option value="0">non, seulement celui-ci</option>
+        <option value="100">jusqu'à 100 km</option>
+        <option value="150" selected>jusqu'à 150 km</option>
+        <option value="200">jusqu'à 200 km</option>
+        <option value="300">jusqu'à 300 km</option>
+      </select>
+    </p>
     <div class="go">
       <button class="primary" type="submit" id="search">Chercher les prix</button>
       <p class="err" id="err" role="alert"></p>
@@ -256,22 +269,27 @@ details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
       <label class="f">Budget maximum
         <input id="fBudget" type="number" min="0" step="10" inputmode="numeric" placeholder="€ par adulte">
       </label>
-      <label class="f" data-mode="route">Compagnie
-        <select id="fAirline"><option value="">Toutes</option></select>
-      </label>
       <label class="f" data-mode="route">Trier par
         <select id="fSort"><option value="price">Prix</option><option value="duration">Durée de vol</option><option value="dep">Date et heure de départ</option></select>
       </label>
       <label class="f" data-mode="anywhere">Région
         <select id="fRegion"><option value="all">Partout</option><option value="FR">France</option><option value="EU">Europe</option><option value="world">Hors d'Europe</option></select>
       </label>
-      <div class="f wide" data-mode="route">Heure de départ
-        <div class="times" role="group" aria-label="Heure de départ">
-          <label><input type="checkbox" value="m">Matin</label>
-          <label><input type="checkbox" value="a">Après-midi</label>
-          <label><input type="checkbox" value="e">Soir</label>
+      <details class="morefilt" data-mode="route">
+        <summary>Plus de filtres</summary>
+        <div class="filters inner">
+          <label class="f">Compagnie
+            <select id="fAirline"><option value="">Toutes</option></select>
+          </label>
+          <div class="f wide">Heure de départ
+            <div class="times" role="group" aria-label="Heure de départ">
+              <label><input type="checkbox" value="m">Matin</label>
+              <label><input type="checkbox" value="a">Après-midi</label>
+              <label><input type="checkbox" value="e">Soir</label>
+            </div>
+          </div>
         </div>
-      </div>
+      </details>
     </div>
 
     <div class="card list" id="list" hidden style="padding:0"></div>
@@ -295,7 +313,8 @@ details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
     </div>
   </section>
 
-  <h2>Avant de payer</h2>
+  <details class="tips" id="tips">
+  <summary><h2>Avant de payer</h2><span class="hint">Prix exact, bagages, abonnements ajoutés, acheter chez la compagnie…</span></summary>
   <div class="advice">
     <div class="card careful">
       <h3>Vérifiez sur la page du vendeur</h3>
@@ -329,6 +348,7 @@ details.cmp summary{cursor:pointer;font-weight:600;color:var(--brand-2)}
       </div>
     </div>
   </div>
+  </details>
 
   <p class="foot">Prix : Aviasales, via l'API de données Travelpayouts (prix relevés lors de recherches de voyageurs ces derniers jours). Logos des compagnies : Aviasales. Aéroports : OurAirports (domaine public) ; une ville sans aéroport est située avec OpenStreetMap (Nominatim).</p>
 </main>

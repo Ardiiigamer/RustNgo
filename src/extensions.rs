@@ -250,6 +250,9 @@ pub struct Installed {
     /// bouton dans la barre d'outils
     #[serde(default)]
     pub pinned: bool,
+    /// compatibilité estimée (recalculée au démarrage et à chaque installation)
+    #[serde(default)]
+    pub compat: Compat,
 }
 
 fn yes() -> bool {
@@ -313,6 +316,133 @@ pub fn read_manifest(dir: &Path) -> Result<Installed, String> {
         enabled: true,
         ..Default::default()
     })
+}
+
+/// Compatibilité estimée d'une extension avec RustNgo (moteur WebView2), d'après son manifeste :
+/// ce qui manquera, et la fonction intégrée qui fait peut-être déjà la même chose.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Compat {
+    /// "ok", "partial" (une fonction importante manquera) ou "old" (format abandonné par Chrome et Edge)
+    pub level: String,
+    /// ce qui gênera vraiment, du plus gênant au moins gênant (phrases en français, traduites à l'affichage)
+    pub issues: Vec<String>,
+    /// petits manques sans conséquence pour la plupart des gens
+    pub notes: Vec<String>,
+    /// fonction de RustNgo qui fait déjà la même chose (vide : aucune)
+    pub overlap: String,
+}
+
+/// Fonctions déjà dans RustNgo : identifiants connus (Chrome Web Store), mots du nom, phrase affichée.
+const OVERLAPS: &[(&[&str], &[&str], &str)] = &[
+    (
+        &["cjpalhdlnbpafiamejdnhcphjbkeiagm", "ddkjiahejlhfcafbddmgiahcphecmpfh", "gighmmpiobklfepjocnamgkkbiglidom", "cfhdojbkjhnklbpkdaibdccddilifddb", "bgnkhhnnamicmpeenaelnjfhikgbkllg", "mlomiejdfkolichcflejclcbmpeaniij", "pkehgijcmpdhfbdbbnkijodmdjhbjlgp"],
+        &["adblock", "ad block", "ublock", "adguard", "ad blocker", "adblocker", "bloqueur de pub", "ghostery", "privacy badger"],
+        "Fait doublon avec le bloqueur intégré de RustNgo : les pages seraient filtrées deux fois (plus lent, et des sites peuvent casser). Garde l'un ou l'autre.",
+    ),
+    (
+        &["eimadpbcbfnmbkopoojfekhnkhdbieeh"],
+        &["dark reader", "dark mode", "night eye", "mode sombre", "dark theme"],
+        "Fait doublon avec le mode sombre des sites de RustNgo : les deux ensemble peuvent assombrir une page deux fois.",
+    ),
+    (
+        &["fihnjjcciajhdojfnbdddfaoknhalnja", "edibdbjcniadpccecjdfdjjppcpchdlm", "mdjildafknihdffpkfmmpnpoiajfjnjd"],
+        &["care about cookies", "consent-o-matic", "cookie banner", "cookie consent", "bandeaux cookies"],
+        "Fait doublon avec « Masquer les bandeaux de cookies » de RustNgo.",
+    ),
+    (&["mnjggcdmjocbbbhaepdhchncahnbgone"], &["sponsorblock"], "Fait doublon avec SponsorBlock, déjà intégré à RustNgo (Paramètres > Bloqueur de pubs)."),
+    (
+        &["aapbdbdomjkkjkaonfhkkikfgjllcleb", "cofdbpoegempjloogbagkncekinflcnj", "bpoadfkcbjbfhfodiogcnhhhpibjhbnh"],
+        &["translate", "translator", "traduct", "deepl"],
+        "RustNgo traduit déjà les pages, les scans et les sous-titres : cette extension fait peut-être doublon.",
+    ),
+    (&["jdocbkpgdakpekjlhemmfcncgdjeiika"], &["right click", "allow copy", "enable copy", "copy enabler", "clic droit"], "Fait doublon avec « Sélection et copie » du bouclier de RustNgo."),
+    (&["hkgfoiooedgoejojocmhlaklaeopbecg"], &["picture-in-picture", "picture in picture"], "Fait doublon avec la vidéo flottante de RustNgo."),
+    (&[], &["reader mode", "mode lecture", "just read", "mercury reader"], "Fait doublon avec le mode lecture de RustNgo."),
+    (&[], &["read aloud", "text to speech", "lire à voix haute"], "RustNgo sait déjà lire une page à voix haute (⋮ > Plus d'outils)."),
+];
+
+/// Accès large aux sites (« tous les sites ») ?
+fn broad_host(patterns: &[&str]) -> bool {
+    patterns.iter().any(|p| matches!(*p, "<all_urls>" | "*://*/*" | "http://*/*" | "https://*/*" | "*://*/" | "https://*/"))
+}
+
+/// Analyse le manifeste : `id` (boutique ou WebView2) et `name` (nom affiché) servent aux doublons.
+pub fn compat(m: &Value, id: &str, name: &str) -> Compat {
+    let list = |v: &Value| -> Vec<String> { v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
+    let perms = list(&m["permissions"]);
+    let optional = list(&m["optional_permissions"]);
+    let has = |p: &str| perms.iter().any(|x| x == p);
+    let mv = m["manifest_version"].as_u64().unwrap_or(2);
+    let mut hosts: Vec<String> = list(&m["host_permissions"]);
+    hosts.extend(perms.iter().filter(|p| p.contains("://") || *p == "<all_urls>").cloned());
+    if let Some(cs) = m["content_scripts"].as_array() {
+        for c in cs {
+            hosts.extend(list(&c["matches"]));
+        }
+    }
+    let host_refs: Vec<&str> = hosts.iter().map(|s| s.as_str()).collect();
+    let action = m["action"].is_object() || m["browser_action"].is_object() || m["page_action"].is_object();
+    let mut c = Compat::default();
+    let issue = |c: &mut Compat, s: &str| c.issues.push(s.to_string());
+    let note = |c: &mut Compat, s: &str| c.notes.push(s.to_string());
+    if mv < 3 {
+        issue(&mut c, "Ancien format d'extension (Manifest V2), abandonné par Chrome et Edge : elle risque de ne pas se charger. Une version récente existe souvent dans la boutique.");
+    }
+    if has("proxy") {
+        issue(&mut c, "Elle règle un proxy ou un VPN : RustNgo règle déjà la connexion du moteur, elle ne pourra sans doute pas le faire.");
+    }
+    if has("nativeMessaging") {
+        issue(&mut c, "Elle a besoin d'un programme installé sur le PC (application de bureau) : cette liaison n'est pas prise en charge.");
+    } else if optional.iter().any(|p| p == "nativeMessaging") {
+        note(&mut c, "La liaison avec son application de bureau n'est pas prise en charge.");
+    }
+    if has("activeTab") && !broad_host(&host_refs) {
+        issue(&mut c, "Elle n'agit sur une page qu'après un clic sur son bouton (« activeTab ») : RustNgo ne peut pas lui donner cet accès, elle risque de ne rien voir de la page.");
+    }
+    let side = m["side_panel"].is_object() || has("sidePanel");
+    if side && !action {
+        issue(&mut c, "Elle s'affiche dans un panneau latéral, qui n'existe pas dans RustNgo.");
+    } else if side {
+        note(&mut c, "Son panneau latéral n'existe pas dans RustNgo (sa fenêtre, oui).");
+    }
+    if ["bookmarks", "history", "topSites", "readingList", "sessions"].iter().any(|p| has(p)) {
+        issue(&mut c, "Les favoris et l'historique de RustNgo lui restent invisibles : ils ne sont pas gérés par le moteur.");
+    }
+    if has("tabCapture") || has("desktopCapture") {
+        issue(&mut c, "La capture de l'écran ou d'un onglet n'est pas prise en charge.");
+    }
+    if has("identity") {
+        note(&mut c, "La connexion à un compte Google depuis l'extension peut échouer.");
+    }
+    if has("contextMenus") || has("menus") {
+        note(&mut c, "Ses entrées dans le menu du clic droit risquent de ne pas apparaître.");
+    }
+    if m["commands"].as_object().map(|o| !o.is_empty()).unwrap_or(false) {
+        note(&mut c, "Ses raccourcis clavier ne marchent pas.");
+    }
+    if m["omnibox"].is_object() {
+        note(&mut c, "Ses mots-clés dans la barre d'adresse ne marchent pas.");
+    }
+    if m["chrome_url_overrides"].is_object() {
+        note(&mut c, "Elle ne peut pas remplacer la page Nouvel onglet de RustNgo.");
+    }
+    if m["devtools_page"].is_string() {
+        note(&mut c, "Son onglet dans les outils de développement n'apparaît pas.");
+    }
+    c.level = if mv < 3 { "old" } else if c.issues.is_empty() { "ok" } else { "partial" }.to_string();
+    let lname = name.to_lowercase();
+    if let Some((_, _, text)) = OVERLAPS.iter().find(|(ids, words, _)| ids.contains(&id) || words.iter().any(|w| lname.contains(w))) {
+        c.overlap = text.to_string();
+    }
+    c
+}
+
+/// Même analyse, en lisant le manifeste du dossier de l'extension (vide si illisible).
+pub fn compat_of(inst: &Installed) -> Compat {
+    let Ok(text) = std::fs::read_to_string(inst.dir.join("manifest.json")) else { return Compat::default() };
+    let Ok(m) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { return Compat::default() };
+    let id = if inst.store_id.is_empty() { &inst.id } else { &inst.store_id };
+    compat(&m, id, &inst.name)
 }
 
 /// Écrit la clé publique de l'éditeur dans le manifeste : WebView2 donne alors à l'extension son
@@ -418,4 +548,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(crx_parts(b"pas un paquet").is_err());
     }
+
+    #[test]
+    fn compatibilite_estimee() {
+        let j = |t: &str| serde_json::from_str::<Value>(t).unwrap();
+        // uBlock Origin Lite : accès à tous les sites, raccourcis → compatible, doublon du bloqueur
+        let c = compat(&j(r#"{"manifest_version":3,"name":"__MSG_extName__","permissions":["activeTab","declarativeNetRequest","scripting","storage"],"host_permissions":["<all_urls>"],"action":{},"commands":{"enter-zapper":{}}}"#), "ddkjiahejlhfcafbddmgiahcphecmpfh", "uBlock Origin Lite");
+        assert_eq!(c.level, "ok");
+        assert_eq!(c.notes.len(), 1);
+        assert!(c.overlap.contains("bloqueur"));
+        // Bitwarden : panneau latéral en plus de sa fenêtre, appli de bureau facultative → compatible avec remarques
+        let c = compat(&j(r#"{"manifest_version":3,"permissions":["activeTab","contextMenus","sidePanel","tabs"],"optional_permissions":["nativeMessaging"],"host_permissions":["https://*/*","http://*/*"],"action":{}}"#), "nngceckbapebfimnlniiiahkandclblb", "Bitwarden");
+        assert_eq!(c.level, "ok");
+        assert_eq!(c.notes.len(), 3);
+        assert!(c.overlap.is_empty());
+        // gestionnaire relié à une appli de bureau : partiel
+        let c = compat(&j(r#"{"manifest_version":3,"permissions":["nativeMessaging","storage"],"action":{}}"#), "", "KeePassXC-Browser");
+        assert_eq!(c.level, "partial");
+        // clic sur le bouton sans accès aux sites
+        let c = compat(&j(r#"{"manifest_version":3,"permissions":["activeTab","scripting"],"action":{}}"#), "", "Capture");
+        assert_eq!(c.level, "partial");
+        assert!(c.issues[0].contains("activeTab"));
+        // un script sur tous les sites suffit
+        let c = compat(&j(r#"{"manifest_version":3,"permissions":["activeTab"],"content_scripts":[{"matches":["<all_urls>"],"js":["a.js"]}]}"#), "", "Outil");
+        assert_eq!(c.level, "ok");
+        // panneau latéral seul : partiel
+        let c = compat(&j(r#"{"manifest_version":3,"side_panel":{"default_path":"p.html"}}"#), "", "Notes");
+        assert_eq!(c.level, "partial");
+        // ancien format et VPN
+        let c = compat(&j(r#"{"manifest_version":2,"permissions":["proxy","webRequestBlocking"],"browser_action":{}}"#), "", "Super VPN");
+        assert_eq!(c.level, "old");
+        assert_eq!(c.issues.len(), 2);
+        // doublons par le nom et par l'identifiant
+        assert!(compat(&j(r#"{"manifest_version":3}"#), "eimadpbcbfnmbkopoojfekhnkhdbieeh", "x").overlap.contains("sombre"));
+        assert!(compat(&j(r#"{"manifest_version":3}"#), "", "I still don't care about cookies").overlap.contains("cookies"));
+        assert!(compat(&j(r#"{"manifest_version":3}"#), "", "Proton Pass").overlap.is_empty());
+    }
+
 }

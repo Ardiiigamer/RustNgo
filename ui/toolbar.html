@@ -362,12 +362,15 @@ $('extadd').addEventListener('click', () => {
 });
 
 // boutons facultatifs : ceux choisis, plus ceux qui servent à l'instant (panneau ouvert, téléchargement, traduction en cours)
+// boutons liés à une fonction qu'on peut couper (Paramètres > Fonctions)
+const TB_FEATURE = { vols: 'vols', scans: 'scans', library: 'library', extensions: 'extensions', system: 'system', claude: 'claude' };
 function tbRender() {
   const on = new Set(S.tb || ['extensions', 'scans', 'library', 'downloads']);
+  const off = new Set(S.off || []);
   const busy = { downloads: S.downloads > 0, scans: !!S.scans, priv: !!S.private };
   for (const b of document.querySelectorAll('[data-tb]')) {
     const n = b.dataset.tb;
-    const show = on.has(n) || busy[n] || S.panel === n;
+    const show = !off.has(TB_FEATURE[n]) && (on.has(n) || busy[n] || S.panel === n);
     if (n === 'extensions') b.dataset.tbHide = show ? '' : '1';
     else b.style.display = show ? '' : 'none';
   }

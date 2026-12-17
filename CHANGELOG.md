@@ -1,6 +1,14 @@
 # Journal des versions
 
-Le même contenu s'affiche dans RustNgo : menu ⋮ > « Nouveautés ».
+Le même contenu s'affiche dans RustNgo : menu ⋮ > Plus d'outils > « Nouveautés ».
+
+## 0.9.1 (17 décembre 2026) : Fonctions à la carte, bouclier allégé, extensions vérifiées
+
+- Paramètres > Fonctions : coupe ce qui ne te sert pas (vols, traduction des scans, bibliothèque, extensions, nettoyage du PC, téléphone, accès Claude). Une fonction coupée disparaît de la barre, des menus et de la barre d’adresse, et ne tourne plus en arrière-plan.
+- Menu ⋮ plus court : les outils plus rares (mode lecture, capture, lecture à voix haute, nettoyage, téléphone, Claude, nouveautés) sont rangés dans « Plus d’outils ».
+- Le bouclier montre d’abord le site : sécurité, éléments bloqués et réglages du site. Le détail (sites tiers, statistiques, listes) se déplie à la demande, et les réglages généraux sont à un clic.
+- Extensions vérifiées : chaque extension affiche « Compatible », « Compatible en partie » ou « Ancien format », avec ce qui manquera dans RustNgo. Celles qui font doublon avec une fonction intégrée (bloqueur de pubs, mode sombre, traduction, SponsorBlock…) sont signalées. Une extension à l’ancien format refusée par le moteur est expliquée clairement.
+- Vols pas chers plus léger : départ et destination côte à côte, aéroports proches réglés en une ligne, filtres secondaires et conseils avant de payer repliés.
 
 ## 0.9.0 (15 décembre 2026) : Navigateur épuré : réglages rapides, page Paramètres, barre d’outils à la carte ; YouTube rapide avec le bloqueur
 

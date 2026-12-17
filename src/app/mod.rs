@@ -836,6 +836,8 @@ struct App {
     diag_pages: u32,
     reload_on_engine: bool,
     own_env: bool,
+    /// extensions chargées par le moteur (réglé au démarrage : toutes les vues doivent avoir le même)
+    ext_env: bool,
     /// barre de favoris affichée lors du dernier envoi à la barre d'outils
     bm_shown: bool,
     /// favori à modifier dans le panneau des favoris
@@ -956,6 +958,7 @@ pub fn main() {
         }));
     }
     let settings: Settings = load_json(&paths.settings());
+    let ext_env = cfg!(windows) && settings.feature("extensions");
     // langue de l'interface (avant de construire la moindre page)
     rustngo::i18n::set(rustngo::i18n::resolve(&settings.language, &sys::system_lang()));
     rustngo::scans::set_target(&settings.scans_target);
@@ -1069,7 +1072,7 @@ pub fn main() {
     #[cfg(windows)]
     let tb = {
         use wry::WebViewBuilderExtWindows;
-        tb.with_browser_extensions_enabled(true)
+        tb.with_browser_extensions_enabled(settings.feature("extensions"))
     };
     let toolbar = tb
         .with_additional_browser_args(args)
@@ -1112,7 +1115,11 @@ pub fn main() {
     let reading: rustngo::store::Reading = load_json(&paths.reading());
     let library: rustngo::library::Library = load_json(&paths.library());
     let bookmarks = Bookmarks::load(&paths.bookmarks());
-    let exts: Vec<rustngo::extensions::Installed> = load_json(&paths.extensions());
+    let mut exts: Vec<rustngo::extensions::Installed> = load_json(&paths.extensions());
+    // compatibilité recalculée à chaque démarrage (les règles s'affinent d'une version à l'autre)
+    for e in exts.iter_mut() {
+        e.compat = rustngo::extensions::compat_of(e);
+    }
     let downloads = Downloads::load(&paths.downloads());
     shared.dl_next.set(downloads.next_id);
 
@@ -1200,6 +1207,7 @@ pub fn main() {
         diag_pages: 0,
         reload_on_engine: false,
         own_env: false,
+        ext_env,
         bm_shown: false,
         bm_edit: None,
         exts,
@@ -1259,7 +1267,7 @@ pub fn main() {
     }
     app.start();
     // extensions : ce que WebView2 a gardé dans le profil (les autres sont reposées)
-    if cfg!(windows) && !app.exts.is_empty() {
+    if app.ext_env && !app.exts.is_empty() {
         let p = app.proxy.clone();
         wv2::ext_list(&app.toolbar.webview(), move |l| {
             let _ = p.send_event(Ev::ExtList(l));
@@ -1330,7 +1338,7 @@ impl App {
             self.run_task(t);
         }
         #[cfg(windows)]
-        if let Err(e) = sys::set_jump_list() {
+        if let Err(e) = sys::set_jump_list(self.settings.feature("vols"), self.settings.feature("library")) {
             debug_log(&self.paths, &format!("liste de raccourcis de la barre des tâches : {e}"));
         }
     }
@@ -1432,7 +1440,7 @@ impl App {
         }
         self.scans_js = Rc::new(scans_script(&self.scans_nonce));
         #[cfg(windows)]
-        let _ = sys::set_jump_list();
+        let _ = sys::set_jump_list(self.settings.feature("vols"), self.settings.feature("library"));
         self.ui_dirty = true;
     }
 
@@ -1925,7 +1933,10 @@ impl App {
             Ev::ExtAdded(r, inst) => self.ext_added(r, inst),
             Ev::ExtList(list) => self.ext_sync(list),
             Ev::ExtCrx(url, path, private) => {
-                if private {
+                if !self.settings.feature("extensions") {
+                    // fonction coupée : on montre où la rallumer
+                    self.open_settings("fonctions");
+                } else if private {
                     self.ext_msg = rustngo::i18n::tr("Les extensions ne s'installent pas depuis un onglet privé.");
                     self.toggle_panel("extensions");
                 } else {
@@ -2285,6 +2296,11 @@ impl App {
 
     /// Installe une extension depuis un lien du Chrome Web Store ou d'Edge Add-ons (ou son identifiant).
     fn ext_install(&mut self, input: &str) {
+        if !self.ext_env {
+            self.ext_msg = rustngo::i18n::tr("Les extensions sont coupées (Paramètres > Fonctions). Après les avoir rallumées, redémarre RustNgo.");
+            self.panel_dirty = true;
+            return;
+        }
         if !cfg!(windows) {
             self.ext_msg = rustngo::i18n::tr("Les extensions de Chrome et d'Edge ne marchent que dans la version Windows.");
             self.panel_dirty = true;
@@ -2376,11 +2392,25 @@ impl App {
                 let old = self.exts.iter().find(|e| e.id == inst.id || (!inst.store_id.is_empty() && e.store_id == inst.store_id)).cloned();
                 inst.pinned = old.as_ref().map(|o| o.pinned).unwrap_or(!inst.popup.is_empty());
                 self.exts.retain(|e| e.id != inst.id && (inst.store_id.is_empty() || e.store_id != inst.store_id));
-                self.ext_msg = rustngo::i18n::trf("Extension installée : {}", &[&inst.name]);
+                inst.compat = rustngo::extensions::compat_of(&inst);
+                // installée, et ce qu'il faut savoir tout de suite : le plus gênant, ou un doublon
+                let warn = inst.compat.issues.first().or(Some(&inst.compat.overlap).filter(|o| !o.is_empty())).map(|w| rustngo::i18n::tr(w));
+                self.ext_msg = match warn {
+                    Some(w) => rustngo::i18n::trf("Extension installée : {}. À savoir : {}", &[&inst.name, &w]),
+                    None => rustngo::i18n::trf("Extension installée : {}", &[&inst.name]),
+                };
                 self.exts.push(inst);
                 let _ = save_json(&self.paths.extensions(), &self.exts);
             }
-            Err(e) => self.ext_msg = rustngo::i18n::trf("Échec de l'installation : {}", &[&e]),
+            Err(e) => {
+                // ancien format refusé par le moteur : le dire clairement plutôt qu'un code d'erreur
+                let c = rustngo::extensions::compat_of(&inst);
+                self.ext_msg = if c.level == "old" {
+                    rustngo::i18n::trf("« {} » n'a pas pu être installée : c'est une extension à l'ancien format (Manifest V2), que Chrome, Edge et RustNgo ne chargent plus. Cherche une version récente ou une extension qui la remplace.", &[&inst.name])
+                } else {
+                    rustngo::i18n::trf("Échec de l'installation : {}", &[&e])
+                };
+            }
         }
         self.panel_dirty = true;
         self.ui_dirty = true;
@@ -2517,7 +2547,7 @@ impl App {
             .iter()
             .map(|e| {
                 json!({"id": e.id, "name": e.name, "version": e.version, "store": e.store, "enabled": e.enabled, "pinned": e.pinned,
-                       "popup": !e.popup.is_empty(), "options": !e.options.is_empty(), "icon": Self::ext_icon(e)})
+                       "popup": !e.popup.is_empty(), "options": !e.options.is_empty(), "icon": Self::ext_icon(e), "compat": e.compat})
             })
             .collect();
         json!({"on": cfg!(windows), "items": items, "busy": self.ext_busy, "message": self.ext_msg})
@@ -2554,45 +2584,84 @@ impl App {
     }
 
     /// Menu ⋮ de la barre d'outils : toutes les fonctions, y compris celles dont le bouton est caché.
+    /// Fonctions coupées ou rallumées : panneau fermé, traduction des scans arrêtée, raccourcis
+    /// de la barre des tâches à jour.
+    fn apply_features(&mut self, scans_cut: bool) {
+        if scans_cut {
+            for t in &self.tabs {
+                if t.ts.scans_on.replace(false) {
+                    if let Some(wv) = &t.wv {
+                        wv2::exec_quiet(&wv.webview(), "window.__rngScans&&window.__rngScans.stop()");
+                    }
+                }
+            }
+            let a = self.active;
+            self.sync_image_hook(a);
+        }
+        if self.panel.is_some() && rustngo::store::feature_of(&self.panel_kind).map(|f| !self.settings.feature(f)).unwrap_or(false) {
+            self.close_panel();
+        }
+        if self.ext_popup.is_some() && !self.settings.feature("extensions") {
+            self.ext_popup = None;
+        }
+        #[cfg(windows)]
+        let _ = sys::set_jump_list(self.settings.feature("vols"), self.settings.feature("library"));
+        self.layout();
+        self.ui_dirty = true;
+        self.panel_dirty = true;
+    }
+
     fn main_menu(&mut self, x: f64, y: f64) {
         use sys::MenuItem as M;
         let scans_on = self.tabs.get(self.active).map(|t| t.ts.scans_on.get()).unwrap_or(false);
         let private = self.tabs.get(self.active).map(|t| t.private).unwrap_or(false);
+        let f = |k: &str| self.settings.feature(k);
+        let exts = cfg!(windows) && f("extensions");
         let mut tools: Vec<M> = Vec::new();
         for (i, b) in rustngo::store::TOOLBAR_BUTTONS.iter().enumerate() {
-            if *b == "extensions" && !cfg!(windows) {
+            if !self.tb_available(b) {
                 continue;
             }
             tools.push(M::check(100 + i as u32, Self::tb_label(b), self.settings.toolbar_buttons.iter().any(|x| x == b)));
         }
         tools.push(M::Sep);
         tools.push(M::new(130, "Remettre la barre d'origine"));
-        let mut items = vec![
-            M::new(1, "Nouvel onglet"),
-            M::check(2, "Navigation privée dans cet onglet", private),
-            M::Sep,
-            M::new(10, "Historique"),
-            M::new(11, "Téléchargements"),
-            M::new(12, "Favoris"),
-            M::new(13, "Bibliothèque de scans"),
-        ];
-        if cfg!(windows) {
+        // outils plus rares : rangés dans un sous-menu, comme dans Chrome
+        let mut more = vec![M::new(21, "Mode lecture"), M::new(22, "Rechercher dans la page"), M::new(24, "Capture de la page"), M::new(25, "Lire à voix haute")];
+        if f("system") || f("sync") || f("claude") {
+            more.push(M::Sep);
+        }
+        if f("system") {
+            more.push(M::new(30, "Nettoyage et optimisation"));
+        }
+        if f("sync") {
+            more.push(M::new(31, "Synchronisation avec le téléphone"));
+        }
+        if f("claude") {
+            more.push(M::new(32, "Accès Claude"));
+        }
+        more.extend([M::Sep, M::new(41, "Nouveautés")]);
+        let mut items = vec![M::new(1, "Nouvel onglet"), M::check(2, "Navigation privée dans cet onglet", private), M::Sep, M::new(10, "Historique"), M::new(11, "Téléchargements"), M::new(12, "Favoris")];
+        if f("library") {
+            items.push(M::new(13, "Bibliothèque de scans"));
+        }
+        if exts {
             items.push(M::new(14, "Extensions"));
         }
+        if f("scans") || f("vols") {
+            items.push(M::Sep);
+        }
+        if f("scans") {
+            items.push(M::check(20, "Traduire les scans", scans_on));
+        }
+        if f("vols") {
+            items.push(M::new(23, "Vols pas chers"));
+        }
         items.extend([
-            M::Sep,
-            M::check(20, "Traduire les scans", scans_on),
-            M::new(21, "Mode lecture"),
-            M::new(22, "Rechercher dans la page"),
-            M::new(23, "Vols pas chers"),
-            M::Sep,
-            M::new(30, "Nettoyage et optimisation"),
-            M::new(31, "Synchronisation avec le téléphone"),
-            M::new(32, "Accès Claude"),
+            M::Sub { label: rustngo::i18n::tr("Plus d'outils"), items: more },
             M::Sep,
             M::Sub { label: rustngo::i18n::tr("Barre d'outils"), items: tools },
             M::new(40, "Paramètres"),
-            M::new(41, "Nouveautés"),
         ]);
         match self.popup(&items, x, y, false) {
             1 => self.action("newTab"),
@@ -2606,6 +2675,8 @@ impl App {
             21 => self.action("reader"),
             22 => self.action("find"),
             23 => self.action("vols"),
+            24 => self.action("screenshot"),
+            25 => self.action("speak"),
             30 => self.toggle_panel("system"),
             31 => self.toggle_panel("sync"),
             32 => self.toggle_panel("claude"),
@@ -2621,6 +2692,14 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Bouton facultatif proposable dans la barre (fonction active, et extensions sous Windows seulement).
+    fn tb_available(&self, b: &str) -> bool {
+        if b == "extensions" && !cfg!(windows) {
+            return false;
+        }
+        rustngo::store::feature_of(b).map(|f| self.settings.feature(f)).unwrap_or(true)
     }
 
     /// Barre de favoris affichée ? (réglage : toujours, sur les nouveaux onglets, jamais)
@@ -3051,7 +3130,7 @@ impl App {
                     return;
                 }
                 let private = self.tabs[i].private;
-                if !private && self.library.on_read(&c) {
+                if !private && self.settings.feature("library") && self.library.on_read(&c) {
                     let _ = save_json(&self.paths.library(), &self.library);
                     if self.panel_kind == "library" {
                         self.panel_dirty = true;
@@ -3361,7 +3440,7 @@ impl App {
 
     /// Toutes les 20 s : lance la vérification des séries qui en ont besoin (une à la fois).
     fn lib_tick(&mut self) {
-        if self.lib_check.is_some() || self.born.elapsed() < Duration::from_secs(60) || self.timers.iter().any(|(_, t)| *t == Timer::LibNext) {
+        if !self.settings.feature("library") || self.lib_check.is_some() || self.born.elapsed() < Duration::from_secs(60) || self.timers.iter().any(|(_, t)| *t == Timer::LibNext) {
             return;
         }
         if self.lib_queue.is_empty() {
@@ -3984,7 +4063,7 @@ impl App {
         #[cfg(windows)]
         let builder = if self.own_env {
             use wry::WebViewBuilderExtWindows;
-            WebViewBuilder::new_with_web_context(&mut own_ctx).with_additional_browser_args(self.browser_args.clone()).with_browser_extensions_enabled(true)
+            WebViewBuilder::new_with_web_context(&mut own_ctx).with_additional_browser_args(self.browser_args.clone()).with_browser_extensions_enabled(self.ext_env)
         } else {
             new_builder().with_environment(self.env.clone())
         };
@@ -4901,6 +4980,9 @@ impl App {
     }
 
     fn action(&mut self, a: &str) {
+        if rustngo::store::feature_of(a).map(|f| !self.settings.feature(f)).unwrap_or(false) {
+            return;
+        }
         match a {
             "scans" => {
                 if let Some(t) = self.tabs.get(self.active) {
@@ -5106,6 +5188,8 @@ impl App {
             .map(|t| (t.id, t.title.clone(), if is_internal(&t.url) { String::new() } else { t.url.clone() }))
             .collect();
         let mut items = rustngo::store::omnibox(q, &tabs, &self.bookmarks.items, &self.history, tabs_only, 8);
+        // commandes d'une fonction coupée : absentes
+        items.retain(|s| s.kind != "cmd" || rustngo::store::feature_of(&s.act).map(|f| self.settings.feature(f)).unwrap_or(true));
         // pages retrouvées par un mot de leur texte : deux au plus, après les autres suggestions
         if !tabs_only && q.trim().chars().count() >= 3 && items.len() < 8 {
             if let Some(ix) = &self.page_index {
@@ -5302,7 +5386,7 @@ impl App {
             let installed = on_store.as_ref().map(|(_, id)| self.exts.iter().any(|e| e.store_id == *id || e.id == *id)).unwrap_or(false);
             let store = on_store.is_some() && !installed;
             let pins: Vec<Value> = self.exts.iter().filter(|e| e.pinned && e.enabled).map(|e| json!({"id": e.id, "name": e.name, "icon": Self::ext_icon(e)})).collect();
-            json!({"on": cfg!(windows), "pins": pins, "store": store, "installed": installed, "busy": self.ext_busy,
+            json!({"on": cfg!(windows) && self.settings.feature("extensions"), "pins": pins, "store": store && self.settings.feature("extensions"), "installed": installed, "busy": self.ext_busy,
                    "open": self.ext_popup.as_ref().map(|(id, _)| id.clone()).unwrap_or_default()})
         };
         let Some(a) = self.tabs.get(self.active) else { return };
@@ -5350,17 +5434,18 @@ impl App {
             },
             "sec": self.tabs.get(self.active).filter(|t| t.sec_url == t.url).map(|t| t.security.iter().map(|f| f.level).max().unwrap_or(0)).unwrap_or(0),
             "secChecked": self.tabs.get(self.active).map(|t| t.sec_url == t.url && t.url.starts_with("http")).unwrap_or(false),
-            "claudeOn": self.settings.claude_enabled, "claudePending": self.claude.pending.len(),
+            "claudeOn": self.settings.claude_enabled && self.settings.feature("claude"), "claudePending": self.claude.pending.len(),
             "groups": self.groups, "vertical": self.settings.vertical_tabs,
-            "chapter": a.chapter.as_ref().filter(|_| !a.private).map(|c| json!({"followed": self.library.is_followed(&c.series), "name": c.name, "num": c.num})),
-            "unread": self.library.unread_total(), "reader": a.reader, "article": a.article && a.url.starts_with("http"),
+            "chapter": a.chapter.as_ref().filter(|_| !a.private && self.settings.feature("library")).map(|c| json!({"followed": self.library.is_followed(&c.series), "name": c.name, "num": c.num})),
+            "unread": if self.settings.feature("library") { self.library.unread_total() } else { 0 }, "reader": a.reader, "article": a.article && a.url.starts_with("http"),
             "eco": self.eco_active(), "maximized": self.window.is_maximized(), "nativeFrame": cfg!(target_os = "linux"),
-            "syncOn": self.settings.sync_enabled, "syncAsk": self.phone_asking(),
+            "syncOn": self.settings.sync_enabled && self.settings.feature("sync"), "syncAsk": self.phone_asking(),
             "zoom": if (a.zoom - 1.0).abs() < 0.005 { 0 } else { (a.zoom * 100.0).round() as i64 },
             "find": if self.find_open { json!({"q": self.find_q, "i": self.find_res.0, "n": self.find_res.1}) } else { Value::Null },
             "bm": bm_state,
             "ext": ext_state,
             "tb": self.settings.toolbar_buttons,
+            "off": self.settings.features_off,
         });
         let js = format!("U({state})");
         let _ = self.toolbar.evaluate_script(&js);
@@ -5829,6 +5914,9 @@ impl App {
     // -------------------------------------------------------------- Panneau latéral
 
     fn toggle_panel(&mut self, kind: &str) {
+        if rustngo::store::feature_of(kind).map(|f| !self.settings.feature(f)).unwrap_or(false) {
+            return;
+        }
         self.ext_popup = None;
         if self.panel.is_some() && self.panel_kind == kind {
             self.close_panel();
@@ -6424,6 +6512,10 @@ impl App {
         }
         v[key] = value;
         let Ok(mut new) = serde_json::from_value::<Settings>(v) else { return };
+        // fonctions coupées : seulement des noms connus, sans doublon
+        new.features_off.retain(|f| rustngo::store::FEATURES.contains(&f.as_str()));
+        new.features_off.sort();
+        new.features_off.dedup();
         if key == "auto_update" && new.auto_update {
             // réactiver les mises à jour automatiques annule la version choisie à la main
             new.update_pin.clear();
@@ -6477,8 +6569,10 @@ impl App {
             *self.shared.keys.borrow_mut() = shortcut_table(&s.shortcuts);
             self.push_keys();
         }
-        let claude_changed = old.claude_enabled != s.claude_enabled;
-        let phone_changed = old.sync_enabled != s.sync_enabled;
+        let feats_changed = old.features_off != s.features_off;
+        let claude_changed = old.claude_enabled != s.claude_enabled || (feats_changed && old.feature("claude") != s.feature("claude"));
+        let phone_changed = old.sync_enabled != s.sync_enabled || (feats_changed && old.feature("sync") != s.feature("sync"));
+        let scans_cut = feats_changed && old.feature("scans") && !s.feature("scans");
         let lang_changed = old.language != s.language;
         let _ = save_json(&self.paths.settings(), &self.settings);
         // réglages rapides, page « Paramètres » et barre (boutons affichés) suivent le changement
@@ -6521,6 +6615,9 @@ impl App {
             if self.panel_kind == "claude" {
                 self.panel_dirty = true;
             }
+        }
+        if feats_changed {
+            self.apply_features(scans_cut);
         }
         if reload {
             // Recrée l'onglet actif pour que la garde anti-pubs prenne en compte le nouveau réglage.
@@ -7229,6 +7326,9 @@ impl App {
 
     /// Vérifie les alertes de prix en arrière-plan (toutes les 6 heures, ou à la demande).
     fn start_vols_check(&mut self, reply: Option<(u32, u64)>) {
+        if !self.settings.feature("vols") {
+            return;
+        }
         let reqs = rustngo::flights::alert_requests(&self.vols.alerts);
         if reqs.is_empty() || self.vols.token.is_empty() {
             return;

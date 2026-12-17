@@ -209,7 +209,7 @@ impl App {
 
     /// Démarre ou arrête le serveur selon le réglage.
     pub(super) fn phone_apply(&mut self) {
-        let on = self.settings.sync_enabled;
+        let on = self.settings.sync_enabled && self.settings.feature("sync");
         if !on {
             self.phone.server = None;
             if let Some(p) = self.phone.pending.take() {

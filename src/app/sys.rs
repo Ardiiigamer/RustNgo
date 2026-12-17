@@ -889,7 +889,7 @@ pub const TASKS: &[(&str, &str, &str)] = &[
 ];
 
 /// Pose la liste des raccourcis (« liste de raccourcis » de Windows). Erreur : rien n'est changé.
-pub fn set_jump_list() -> windows::core::Result<()> {
+pub fn set_jump_list(vols: bool, library: bool) -> windows::core::Result<()> {
     use windows::core::Interface;
     use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -904,7 +904,8 @@ pub fn set_jump_list() -> windows::core::Result<()> {
         let mut slots = 0u32;
         let _removed: IObjectArray = list.BeginList(&mut slots)?;
         let tasks: IObjectCollection = CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
-        for (arg, title, tip) in TASKS {
+        // une fonction coupée (Paramètres > Fonctions) n'a pas de raccourci
+        for (arg, title, tip) in TASKS.iter().filter(|(a, _, _)| (vols || *a != "vols") && (library || *a != "bibliotheque")) {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             link.SetPath(&exe)?;
             let (title, tip) = (rustngo::i18n::tr(title), rustngo::i18n::tr(tip));

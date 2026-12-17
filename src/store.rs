@@ -56,6 +56,9 @@ pub struct Settings {
     /// boutons facultatifs affichés dans la barre d'outils (les autres restent dans le menu ⋮)
     #[serde(default = "toolbar_default")]
     pub toolbar_buttons: Vec<String>,
+    /// Fonctions coupées (Paramètres > Fonctions) : cachées partout, sans travail en arrière-plan
+    #[serde(default)]
+    pub features_off: Vec<String>,
     /// langue vers laquelle les scans et les pages sont traduits : "" (celle de l'interface), "fr", "en", "zh", "tr"
     #[serde(default)]
     pub scans_target: String,
@@ -332,6 +335,7 @@ impl Default for Settings {
             scans_target: String::new(),
             bookmarks_bar: bar_default(),
             toolbar_buttons: toolbar_default(),
+            features_off: Vec::new(),
             discard_after_min: 30,
             cache_max_mb: 250,
             history_days: 30,
@@ -806,6 +810,30 @@ fn bar_default() -> String {
 
 /// Boutons facultatifs de la barre d'outils, dans l'ordre d'affichage.
 pub const TOOLBAR_BUTTONS: [&str; 10] = ["priv", "extensions", "vols", "scans", "library", "bookmarks", "downloads", "history", "system", "claude"];
+
+/// Fonctions qu'on peut couper (Paramètres > Fonctions).
+pub const FEATURES: [&str; 7] = ["vols", "scans", "library", "extensions", "system", "sync", "claude"];
+
+impl Settings {
+    /// Fonction affichée et active ?
+    pub fn feature(&self, key: &str) -> bool {
+        !self.features_off.iter().any(|k| k == key)
+    }
+}
+
+/// Fonction dont dépend un bouton de la barre, une commande ou un panneau (None : toujours là).
+pub fn feature_of(what: &str) -> Option<&'static str> {
+    Some(match what.trim_start_matches("panel:") {
+        "vols" => "vols",
+        "scans" => "scans",
+        "library" => "library",
+        "extensions" => "extensions",
+        "system" => "system",
+        "sync" => "sync",
+        "claude" => "claude",
+        _ => return None,
+    })
+}
 
 /// Barre d'outils de départ, épurée : le reste est dans le menu ⋮.
 pub fn toolbar_default() -> Vec<String> {

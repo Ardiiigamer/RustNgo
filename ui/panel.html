@@ -96,7 +96,36 @@ label.chk input{margin-top:2px;accent-color:var(--accent);width:16px;height:16px
 .h-item .del{opacity:0;border:0;background:transparent;color:var(--muted);height:24px;width:24px;padding:0}
 .h-item:hover .del{opacity:1}
 .day{font-weight:600;margin:14px 0 4px;color:var(--muted);font-size:12px}
-.big{display:flex;align-items:center;gap:12px}
+.big{display:flex;align-items:center;gap:12px;padding:6px 0}
+.ext .ext-top{display:flex;align-items:center;gap:10px}
+.ext .ext-top img,.ext .ext-ph{width:28px;height:28px;flex:none;border-radius:6px}
+.ext .ext-ph{background:rgba(127,127,127,.18)}
+.ext .ext-name{flex:1;min-width:0;display:flex;flex-direction:column}
+.ext .ext-name b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ext .ext-name .note{margin:1px 0 0}
+.ext-v{font-size:12.5px;font-weight:600;margin:8px 0 0}
+.ext-v.good{color:#1e8e3e}.ext-v.warn{color:#c26401}.ext-v.bad{color:#d93025}
+.ext-v span{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;font-size:10.5px;color:#fff;margin-right:4px;vertical-align:-3px}
+.ext-v.good span{background:#1e8e3e}.ext-v.warn span{background:#c26401}.ext-v.bad span{background:#d93025}
+.ext .ext-more{margin:4px 0 0}
+.ext .ext-more > summary{padding:6px 0;font-weight:500;font-size:12.5px}
+.ext-why{margin:4px 0 8px;padding-left:18px;font-size:12.5px;line-height:1.45;color:var(--muted,#666)}
+.ext-why li{margin:3px 0}
+.ext-why li.bad{color:inherit;font-weight:500}
+.ext-sum{margin:10px 2px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ext-sum .pill{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:9px;background:rgba(127,127,127,.14)}
+details.fold{margin:8px 0}
+details.fold > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:10px 4px;font-weight:600;font-size:13px;border-radius:8px}
+details.fold > summary::-webkit-details-marker{display:none}
+details.fold > summary::before{content:'';width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s;opacity:.6;flex:none;margin:0 4px}
+details.fold[open] > summary::before{transform:rotate(45deg)}
+details.fold > summary:hover{background:rgba(127,127,127,.08)}
+details.fold > summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+details.fold .cnt{margin-left:auto;font-weight:400;opacity:.65;font-size:12px}
+details.sec.fold{margin:0 0 4px;border-bottom:1px solid var(--line,rgba(127,127,127,.2));padding-bottom:4px}
+details.sec.fold > summary{padding:8px 0;font-size:15px}
+details.sec.fold .verdict{margin:0}
+@media (prefers-reduced-motion: reduce){details.fold > summary::before{transition:none}}
 .big .num{font-size:28px;font-weight:700}
 .switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0}
 .switch .lbl{flex:1}
@@ -347,6 +376,9 @@ R.bookmarks = (first) => {
 window.bmSaved = (ok) => { const e = $('bm-err'); if (e) e.hidden = !!ok; };
 
 // ------------------------------------------------------------ Extensions (Chrome Web Store, Edge Add-ons)
+// verdict de compatibilité (calculé par RustNgo d'après le manifeste de l'extension)
+const COMPAT = { ok: ['✓', 'Compatible', 'good'], partial: ['!', 'Compatible en partie', 'warn'], old: ['✕', 'Ancien format : risque de ne pas marcher', 'bad'] };
+const EXT_OPEN = new Set();
 R.extensions = (first) => {
   if (!D.on) {
     $('main').innerHTML = `<div class="card"><b>Extensions</b><p class="note">Les extensions de Chrome et d'Edge ne marchent que dans la version Windows de RustNgo (moteur WebView2). WebKitGTK, le moteur de la version Linux, ne les charge pas.</p></div>`;
@@ -354,31 +386,56 @@ R.extensions = (first) => {
   }
   if (first || !$('ext-u')) {
     $('main').innerHTML = `<div class="card"><b>Ajouter une extension</b>
-      <p class="note">Ouvre la page de l'extension dans le <a href="#" data-a="open" data-url="https://chromewebstore.google.com/category/extensions">Chrome Web Store</a> ou sur <a href="#" data-a="open" data-url="https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home">Edge Add-ons</a>, puis clique sur « Ajouter à RustNgo » dans la barre d'adresse. Tu peux aussi coller son lien ici :</p>
+      <p class="note">Sur sa page du <a href="#" data-a="open" data-url="https://chromewebstore.google.com/category/extensions">Chrome Web Store</a> ou d'<a href="#" data-a="open" data-url="https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home">Edge Add-ons</a>, clique sur « Ajouter à RustNgo » dans la barre d'adresse. Ou colle son lien :</p>
       <div class="row"><input type="text" id="ext-u" style="flex:1" placeholder="https://chromewebstore.google.com/detail/…"><button class="primary" id="ext-add">Installer</button></div>
-      <div class="row"><button id="ext-dir" title="Extension décompressée : choisis son fichier manifest.json">Charger un dossier…</button></div>
-      <p class="note" id="ext-msg"></p></div>
+      <p class="note" id="ext-msg" role="status"></p>
+      <p class="note"><a href="#" id="ext-dir">Charger une extension décompressée…</a></p></div>
+      <div id="ext-sum"></div>
       <div id="ext-list"></div>
-      <div class="card"><b>Bon à savoir</b><p class="note">Les extensions tournent dans les onglets normaux, pas en navigation privée. Les fenêtres d'extension (bouton dans la barre) s'ouvrent sous la barre d'outils ; certaines fonctions prévues pour la barre de Chrome peuvent manquer (badge du bouton, raccourcis propres à l'extension). Une extension retirée de la boutique ou payante ne peut pas être installée.</p></div>`;
+      <details class="fold"><summary>Bon à savoir</summary><div class="card"><p class="note">RustNgo vérifie chaque extension d'après ce qu'elle demande au navigateur : la plupart marchent comme dans Chrome. Elles tournent dans les onglets normaux, pas en navigation privée. Leur fenêtre (bouton dans la barre) s'ouvre sous la barre d'outils. Une extension retirée de la boutique ou payante ne peut pas être installée.</p></div></details>`;
     $('ext-add').onclick = () => { const u = $('ext-u').value.trim(); if (u) send({ t: 'extInstall', u }); };
     $('ext-u').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('ext-add').click(); });
-    $('ext-dir').onclick = () => send({ t: 'extLoad' });
+    $('ext-dir').onclick = (e) => { e.preventDefault(); send({ t: 'extLoad' }); };
   }
   $('ext-add').disabled = !!D.busy;
   $('ext-msg').textContent = D.message || '';
   $('ext-msg').hidden = !D.message;
-  let h = '';
-  for (const x of D.items || []) {
-    const store = x.store === 'chrome' ? 'Chrome Web Store' : x.store === 'edge' ? 'Edge Add-ons' : 'Dossier du PC';
-    h += `<div class="card"><div class="row" style="flex-wrap:nowrap">${x.icon ? `<img src="${esc(x.icon)}" alt="" style="width:28px;height:28px;flex:none">` : ''}
-      <span style="flex:1;min-width:0"><b>${esc(x.name)}</b><div class="note" style="margin:2px 0">${esc(x.version)} · ${esc(store)}</div></span></div>
-      <label class="chk"><input type="checkbox" data-ext-on="${esc(x.id)}" ${x.enabled ? 'checked' : ''}>Activée</label>
-      ${x.popup ? `<label class="chk"><input type="checkbox" data-ext-pin="${esc(x.id)}" ${x.pinned ? 'checked' : ''}>Bouton dans la barre d'outils</label>` : ''}
-      <div class="row">${x.popup ? `<button class="small" data-a="extOpen" data-v="${esc(x.id)}">Ouvrir</button>` : ''}${x.options ? `<button class="small" data-a="extOpenOptions" data-v="${esc(x.id)}">Options</button>` : ''}
-      <button class="small danger" data-a="extRemove" data-v="${esc(x.id)}">Retirer</button></div></div>`;
+  const items = D.items || [];
+  // bilan en une ligne : ce qui marche, ce qui marche en partie, les doublons
+  const count = (f) => items.filter(f).length;
+  const nOk = count((x) => (x.compat || {}).level === 'ok'), nPart = count((x) => (x.compat || {}).level === 'partial'), nOld = count((x) => (x.compat || {}).level === 'old'), nDup = count((x) => (x.compat || {}).overlap);
+  let sum = '';
+  if (items.length) {
+    // une phrase par morceau : chacun se traduit seul
+    const parts = [];
+    if (nOk) parts.push(nOk > 1 ? `${nOk} compatibles` : '1 compatible');
+    if (nPart) parts.push(`${nPart} en partie`);
+    if (nOld) parts.push(`${nOld} à l'ancien format`);
+    if (nDup) parts.push(`${nDup} en doublon avec RustNgo`);
+    sum = `<p class="note ext-sum"><span>${items.length > 1 ? `${items.length} extensions vérifiées :` : '1 extension vérifiée :'}</span> ${parts.map((x) => `<span class="pill">${x}</span>`).join(' ')}</p>`;
   }
-  if (!(D.items || []).length) h = '<div class="empty">Aucune extension pour le moment.</div>';
+  $('ext-sum').innerHTML = sum;
+  let h = '';
+  for (const x of items) {
+    const store = x.store === 'chrome' ? 'Chrome Web Store' : x.store === 'edge' ? 'Edge Add-ons' : 'Dossier du PC';
+    const c = x.compat || {};
+    const v = COMPAT[c.level];
+    let more = '';
+    for (const i of c.issues || []) more += `<li class="bad">${esc(i)}</li>`;
+    for (const i of c.notes || []) more += `<li>${esc(i)}</li>`;
+    if (more) more = `<ul class="ext-why">${more}</ul>`;
+    if (x.popup) more += `<label class="chk"><input type="checkbox" data-ext-pin="${esc(x.id)}" ${x.pinned ? 'checked' : ''}>Bouton dans la barre d'outils</label>`;
+    more += `<div class="row">${x.popup ? `<button class="small" data-a="extOpen" data-v="${esc(x.id)}">Ouvrir</button>` : ''}${x.options ? `<button class="small" data-a="extOpenOptions" data-v="${esc(x.id)}">Options</button>` : ''}<button class="small danger" data-a="extRemove" data-v="${esc(x.id)}">Retirer</button></div>`;
+    h += `<div class="card ext"><div class="ext-top">${x.icon ? `<img src="${esc(x.icon)}" alt="">` : '<span class="ext-ph"></span>'}
+      <span class="ext-name"><b>${esc(x.name)}</b><span class="note">${esc(x.version)} · ${esc(store)}</span></span>
+      <label class="tg" title="${x.enabled ? 'Activée' : 'Désactivée'}"><input type="checkbox" data-ext-on="${esc(x.id)}" aria-label="Activer ${esc(x.name)}" ${x.enabled ? 'checked' : ''}><i></i></label></div>
+      ${v ? `<div class="ext-v ${v[2]}"><span aria-hidden="true">${v[0]}</span> ${esc(v[1])}</div>` : ''}
+      ${c.overlap ? `<p class="note warn">${esc(c.overlap)}</p>` : ''}
+      <details class="fold ext-more" data-ext-more="${esc(x.id)}" ${EXT_OPEN.has(x.id) ? 'open' : ''}><summary>${(c.issues || []).length + (c.notes || []).length ? 'Détails et réglages' : 'Réglages'}</summary>${more}</details></div>`;
+  }
+  if (!items.length) h = '<div class="empty">Aucune extension pour le moment.</div>';
   $('ext-list').innerHTML = h;
+  for (const d of document.querySelectorAll('[data-ext-more]')) d.addEventListener('toggle', () => { if (d.open) EXT_OPEN.add(d.dataset.extMore); else EXT_OPEN.delete(d.dataset.extMore); });
   for (const c of document.querySelectorAll('[data-ext-on]')) c.onchange = () => send({ t: 'extToggle', ext: c.dataset.extOn, on: c.checked });
   for (const c of document.querySelectorAll('[data-ext-pin]')) c.onchange = () => send({ t: 'extPin', ext: c.dataset.extPin, on: c.checked });
 };
@@ -434,70 +491,80 @@ R.history = (first) => {
 function sw(id, label, small, checked, disabled) {
   return `<div class="switch"><div class="lbl">${label}${small ? `<small>${small}</small>` : ''}</div><label class="tg"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}><i></i></label></div>`;
 }
+// sections repliables du bouclier : restent ouvertes d'une mise à jour à l'autre
+const SHIELD_OPEN = new Set();
+const fold = (id, summary, body) => `<details class="fold" data-fold="${id}" ${SHIELD_OPEN.has(id) ? 'open' : ''}><summary>${summary}</summary><div class="card">${body}</div></details>`;
 R.shield = () => {
   const s = D;
+  const n = (x) => Number(x || 0).toLocaleString(LOC);
   let h = '';
+  // 1. le site : verdict de sécurité, éléments bloqués, réglages propres au site
+  h += '<div class="card">';
   if (s.host && s.secOn) {
     const L = s.security || [];
     const top = L.reduce((m, f) => Math.max(m, f.level), 0);
     const verdict = !s.secChecked ? ['Analyse en cours…', ''] : top >= 3 ? ['Failles importantes détectées', 'bad'] : top === 2 ? ['Points faibles détectés', 'warn'] : top === 1 ? ['Quelques points à surveiller', 'warn'] : ['Aucune faille visible', 'good'];
-    h += `<h2>Sécurité du site</h2><div class="card sec"><div class="verdict ${verdict[1]}">${verdict[0]}</div>`;
-    h += '<p class="note">Analyse passive : RustNgo lit seulement ce que le site affiche (logiciels périmés, erreurs de base de données, données envoyées sans chiffrement…). Aucun test n\'est envoyé au site.</p>';
-    for (const f of L) h += `<div class="finding lv${f.level}"><div><span class="pill">${esc(f.name)}</span> <b>${esc(f.title)}</b></div><div class="note">${esc(f.detail)}</div></div>`;
-    if (s.secIgnored) h += `<div class="row"><span class="note">Alertes masquées pour ce site.</span><button class="small" id="secUnignore">Réactiver</button></div>`;
-    h += '</div>';
+    let d = '<p class="note">Analyse passive : RustNgo lit seulement ce que le site affiche (logiciels périmés, erreurs de base de données, données envoyées sans chiffrement…). Aucun test n\'est envoyé au site.</p>';
+    for (const f of L) d += `<div class="finding lv${f.level}"><div><span class="pill">${esc(f.name)}</span> <b>${esc(f.title)}</b></div><div class="note">${esc(f.detail)}</div></div>`;
+    if (s.secIgnored) d += `<div class="row"><span class="note">Alertes masquées pour ce site.</span><button class="small" id="secUnignore">Réactiver</button></div>`;
+    // des failles s'affichent d'office ; un site sans souci garde le détail replié
+    const open = top >= 2 || SHIELD_OPEN.has('sec');
+    h += `<details class="sec fold" data-fold="sec" ${open ? 'open' : ''}><summary><span class="verdict ${verdict[1]}">${verdict[0]}</span></summary>${d}</details>`;
   }
-  h += `<div class="card"><div class="big"><div class="num">${s.blockedPage}</div><div>éléments bloqués sur cette page<br><span class="note">${s.blockedTotal.toLocaleString(LOC)} depuis le lancement</span></div></div>`;
-  if (s.host) h += sw('siteOn', `Bloqueur actif sur <b>${esc(s.host)}</b>`, s.adblock ? 'Désactive-le ici si le site ne fonctionne pas bien.' : 'Le bloqueur est coupé partout.', s.adblock && !s.siteAllowed, !s.adblock);
-  if (s.host) h += sw('siteDark', `Mode sombre sur ${esc(s.host)}`, 'Assombrit le site s’il n’a pas de thème sombre (Alt+Maj+D).', s.dark);
-  if (s.host) h += sw('siteCopy', `Sélection et copie sur ${esc(s.host)}`, 'Pour les sites qui empêchent de sélectionner ou de copier leur texte (Alt+Maj+C).', s.copy);
-  if (s.host && !s.private) h += sw('trust', `Site de confiance`, 'Ses cookies sont conservés quand on efface les cookies à la fermeture (tu restes connecté).', s.trusted);
-  h += `</div><div class="card">`;
-  h += sw('adblock_enabled', 'Bloquer les pubs et les pisteurs', 'Partout, sauf sur les sites que tu exclus.', s.adblock);
-  h += sw('adblock_youtube', 'Module anti-pubs YouTube', '', s.youtube);
-  h += sw('hide_cookie_banners', 'Masquer les bandeaux cookies', 'Sans réponse de ta part, le site n\'a pas ton accord pour te pister.', s.cookieBanners);
-  h += `<div class="field"><span>Protection anti-pistage</span><select id="tracking"><option value="balanced">Équilibrée (recommandée)</option><option value="strict">Stricte (peut gêner certains sites)</option><option value="off">Désactivée</option></select></div>`;
-  h += sw('clear_cookies_on_exit', 'Supprimer les cookies à la fermeture', 'Sauf ceux des sites de confiance.', s.clearCookies);
-  h += `</div><div class="card"><div class="note">${esc(s.lists)}</div><div class="row"><button id="upd">Mettre à jour les listes</button></div></div>`;
-  if (s.netMode) {
-    h += `<h2>Filtre réseau</h2><div class="card"><p class="note">Mode ${esc(s.netMode)} — ${Number(s.netBlocked || 0).toLocaleString(LOC)} connexions publicitaires coupées avant même d'être ouvertes.</p>`;
-    const r = s.netRecent || [];
-    h += r.length ? `<div class="note">Derniers domaines coupés : ${r.map(esc).join(', ')}</div>` : '<div class="note">Aucune pour le moment.</div>';
-    h += '</div>';
+  h += `<div class="big"><div class="num">${n(s.blockedPage)}</div><div>éléments bloqués sur cette page<br><span class="note">${n(s.blockedTotal)} depuis le lancement</span></div></div>`;
+  if (s.host) {
+    h += sw('siteOn', `Bloqueur actif sur <b>${esc(s.host)}</b>`, s.adblock ? 'Désactive-le ici si le site ne fonctionne pas bien.' : 'Le bloqueur est coupé partout.', s.adblock && !s.siteAllowed, !s.adblock);
+    h += sw('siteDark', 'Mode sombre sur ce site', 'Raccourci : Alt+Maj+D', s.dark);
+    h += sw('siteCopy', 'Sélection et copie sur ce site', 'Pour les sites qui empêchent de copier leur texte (Alt+Maj+C).', s.copy);
+    if (!s.private) h += sw('trust', 'Site de confiance', 'Ses cookies restent quand on les efface à la fermeture.', s.trusted);
   }
+  h += '</div>';
+  // 2. le détail, replié
   if (s.players && s.players.length) {
-    h += `<h2>Lecteurs vidéo de la page</h2><div class="card"><p class="note">Chaque lecteur reçoit ses propres règles. Un lecteur pose problème ? Copie le rapport et colle-le à Claude.</p>`;
+    let d = '<p class="note">Chaque lecteur reçoit ses propres règles. Un lecteur pose problème ? Copie le rapport et colle-le à Claude.</p>';
     s.players.forEach((p, i) => {
-      h += `<div class="cat"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><b>${esc(p.name || 'Lecteur')}</b> <span class="note">${esc(p.host)}</span><br><span class="note">${p.requests} requête${p.requests > 1 ? 's' : ''}${p.blocked ? ' · ' + p.blocked + ' bloquée' + (p.blocked > 1 ? 's' : '') : ''}</span></span>
+      d += `<div class="cat"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><b>${esc(p.name || 'Lecteur')}</b> <span class="note">${esc(p.host)}</span><br><span class="note">${p.requests} requête${p.requests > 1 ? 's' : ''}${p.blocked ? ' · ' + p.blocked + ' bloquée' + (p.blocked > 1 ? 's' : '') : ''}</span></span>
         <span class="sz">${p.samples.length ? `<button class="small" data-pl="${i}" aria-expanded="false">Voir</button>` : ''}</span></div>
         <div class="note" id="pl${i}" hidden style="word-break:break-all">${p.samples.map(([k, u]) => `${esc(k)} · ${esc(u)}`).join('<br>')}</div>`;
     });
-    h += `<div class="row"><button id="plCopy">Copier le rapport</button><span class="note" id="plDone" role="status"></span></div></div>`;
+    d += `<div class="row"><button id="plCopy">Copier le rapport</button><span class="note" id="plDone" role="status"></span></div>`;
+    h += fold('players', `Lecteurs vidéo de la page <span class="cnt">${s.players.length}</span>`, d);
   }
   if (s.host) {
-    h += `<h2>Sites tiers contactés par cette page</h2><div class="card"><p class="note">${s.seen} requêtes vérifiées. Une pub ou un pop-up passe encore ? Bloque le domaine suspect (souvent un nom bizarre, ex. « xqzvbrtf.net »).</p>`;
-    if (!s.domains.length) h += '<div class="note">Aucun site tiers pour le moment.</div>';
-    for (const d of s.domains) {
-      const all = d.blocked >= d.n && !d.user;
-      h += `<div class="cat"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><b>${esc(d.host)}</b><br><span class="note">${d.n} requête${d.n > 1 ? 's' : ''}${d.blocked ? ' · ' + d.blocked + ' bloquée' + (d.blocked > 1 ? 's' : '') : ''}</span></span>
-        <span class="sz">${all ? '<span class="ok">bloqué ✓</span>' : `<button class="small ${d.user ? '' : 'danger'}" data-block="${esc(d.host)}" data-on="${d.user ? 0 : 1}">${d.user ? 'Débloquer' : 'Bloquer'}</button>`}</span></div>`;
+    let d = `<p class="note">${n(s.seen)} requêtes vérifiées. Une pub ou un pop-up passe encore ? Bloque le domaine suspect (souvent un nom bizarre, ex. « xqzvbrtf.net »).</p>`;
+    if (!s.domains.length) d += '<div class="note">Aucun site tiers pour le moment.</div>';
+    for (const x of s.domains) {
+      const all = x.blocked >= x.n && !x.user;
+      d += `<div class="cat"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><b>${esc(x.host)}</b><br><span class="note">${x.n} requête${x.n > 1 ? 's' : ''}${x.blocked ? ' · ' + x.blocked + ' bloquée' + (x.blocked > 1 ? 's' : '') : ''}</span></span>
+        <span class="sz">${all ? '<span class="ok">bloqué ✓</span>' : `<button class="small ${x.user ? '' : 'danger'}" data-block="${esc(x.host)}" data-on="${x.user ? 0 : 1}">${x.user ? 'Débloquer' : 'Bloquer'}</button>`}</span></div>`;
     }
-    h += '</div>';
+    h += fold('domains', `Sites tiers contactés <span class="cnt">${s.domains.length}</span>`, d);
   }
   const st = s.stats;
   if (st) {
-    const n = (x) => Number(x || 0).toLocaleString(LOC);
     const frd = (d) => d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : '';
     const max = Math.max(1, ...st.chart.map((c) => c.n));
-    h += `<h2>Statistiques du bloqueur</h2><div class="card"><div class="stats3"><div><b>${n(st.today)}</b><span>aujourd'hui</span></div><div><b>${n(st.week)}</b><span>7 derniers jours</span></div><div><b>${n(st.month)}</b><span>30 derniers jours</span></div></div>
+    let d = `<div class="stats3"><div><b>${n(st.today)}</b><span>aujourd'hui</span></div><div><b>${n(st.week)}</b><span>7 derniers jours</span></div><div><b>${n(st.month)}</b><span>30 derniers jours</span></div></div>
       <div class="bars" role="img" aria-label="Éléments bloqués par jour, 14 derniers jours">${st.chart.map((c) => `<i style="height:${Math.max(3, Math.round(c.n / max * 100))}%" title="${c.day.slice(8, 10)}/${c.day.slice(5, 7)} : ${n(c.n)}"></i>`).join('')}</div>`;
-    h += st.total ? `<p class="note">${n(st.total)} élément${st.total > 1 ? 's' : ''} bloqué${st.total > 1 ? 's' : ''} depuis le ${frd(st.since)}, dont ${n(st.popups)} fenêtre${st.popups > 1 ? 's' : ''} surgissante${st.popups > 1 ? 's' : ''}. Environ ${size(st.bytes)} de téléchargements évités (estimation : 30 Ko par élément).</p>` : '<p class="note">Rien de bloqué pour le moment.</p>';
-    if (st.top.length) h += `<p class="note"><b>Les plus bloqués :</b> ${st.top.map(([d, c]) => esc(d) + ' (' + n(c) + ')').join(', ')}</p>`;
-    h += `<p class="note">Compté sur ce PC seulement. En navigation privée, les domaines ne sont pas notés.</p><div class="row"><button class="small danger" data-a="statsReset">Remettre à zéro</button></div></div>`;
+    d += st.total ? `<p class="note">${n(st.total)} élément${st.total > 1 ? 's' : ''} bloqué${st.total > 1 ? 's' : ''} depuis le ${frd(st.since)}, dont ${n(st.popups)} fenêtre${st.popups > 1 ? 's' : ''} surgissante${st.popups > 1 ? 's' : ''}. Environ ${size(st.bytes)} de téléchargements évités (estimation : 30 Ko par élément).</p>` : '<p class="note">Rien de bloqué pour le moment.</p>';
+    if (st.top.length) d += `<p class="note"><b>Les plus bloqués :</b> ${st.top.map(([x, c]) => esc(x) + ' (' + n(c) + ')').join(', ')}</p>`;
+    d += `<p class="note">Compté sur ce PC seulement. En navigation privée, les domaines ne sont pas notés.</p><div class="row"><button class="small danger" data-a="statsReset">Remettre à zéro</button></div>`;
+    h += fold('stats', `Statistiques <span class="cnt">${n(st.today)} aujourd'hui</span>`, d);
   }
+  {
+    let d = `<p class="note">${esc(s.lists)}</p><div class="row"><button class="small" id="upd">Mettre à jour les listes</button></div>`;
+    if (s.netMode) {
+      const r = s.netRecent || [];
+      d += `<p class="note"><b>Filtre réseau</b><br>Mode ${esc(s.netMode)} — ${n(s.netBlocked)} connexions publicitaires coupées avant même d'être ouvertes.</p>`;
+      if (r.length) d += `<p class="note">Derniers domaines coupés : ${r.map(esc).join(', ')}</p>`;
+    }
+    h += fold('lists', 'Listes de filtres', d);
+  }
+  // 3. les réglages généraux sont dans Paramètres (et l'essentiel dans les réglages rapides)
+  h += '<button class="allset" id="shieldSettings"><span>Réglages du bloqueur</span><span aria-hidden="true">›</span></button>';
   $('main').innerHTML = h;
+  for (const d of document.querySelectorAll('details[data-fold]')) d.addEventListener('toggle', () => { if (d.open) SHIELD_OPEN.add(d.dataset.fold); else SHIELD_OPEN.delete(d.dataset.fold); });
   for (const b of document.querySelectorAll('[data-block]')) b.onclick = () => { b.disabled = true; send({ t: 'blockDomain', host: b.dataset.block, on: b.dataset.on === '1' }); };
-  $('tracking').value = s.tracking;
   if ($('secUnignore')) $('secUnignore').onclick = () => send({ t: 'secUnignore' });
   for (const b of document.querySelectorAll('[data-pl]')) b.onclick = () => {
     const d = $('pl' + b.dataset.pl), open = d.hidden;
@@ -521,9 +588,8 @@ R.shield = () => {
   on('trust', (e) => send({ t: 'siteTrust', trust: e.target.checked }));
   on('siteDark', (e) => send({ t: 'siteDark', on: e.target.checked }));
   on('siteCopy', (e) => send({ t: 'siteCopy', on: e.target.checked }));
-  for (const k of ['adblock_enabled', 'adblock_youtube', 'hide_cookie_banners', 'clear_cookies_on_exit']) on(k, (e) => send({ t: 'set', key: k, value: e.target.checked }));
-  on('tracking', (e) => send({ t: 'set', key: 'tracking_prevention', value: e.target.value }));
   $('upd').onclick = (e) => { e.target.disabled = true; e.target.textContent = 'Mise à jour…'; send({ t: 'updateLists' }); };
+  $('shieldSettings').onclick = () => send({ t: 'openSettings', section: 'bloqueur' });
 };
 
 // ------------------------------------------------------------ Réglages rapides
@@ -560,6 +626,7 @@ R.settings = (first) => {
       if (el.type === 'checkbox') el.checked = !!s[k]; else el.value = s[k] == null ? '' : String(s[k]);
     }
     for (const x of document.querySelectorAll('[data-acc]')) x.classList.toggle('on', (s.accent || '') === x.dataset.acc);
+    quickLinks();
     return;
   }
   let h = '<button class="primary allset" id="allset"><span>Tous les paramètres</span><span aria-hidden="true">›</span></button>';
@@ -572,12 +639,12 @@ R.settings = (first) => {
     }
     h += '</div>';
   }
-  h += `<h2>Raccourcis</h2><div class="qlinks">${QUICK_LINKS.filter(([k]) => k !== 'extensions' || !LINUX).map(([k, l]) => `<button class="small" data-go="${k}">${esc(l)}</button>`).join('')}</div>`;
+  h += `<div class="qh"><h2>Raccourcis</h2><button class="lnk" data-more="fonctions">Choisir les fonctions</button></div><div class="qlinks" id="qlinks"></div>`;
   h += `<p class="note">RustNgo ${esc(D.version)} · <a href="#" id="news">Nouveautés</a></p>`;
   $('main').innerHTML = h;
   $('allset').onclick = () => send({ t: 'openSettings' });
   for (const b of document.querySelectorAll('[data-more]')) b.onclick = () => send({ t: 'openSettings', section: b.dataset.more });
-  for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => send({ t: 'showPanel', name: b.dataset.go });
+  quickLinks();
   $('news').onclick = (e) => { e.preventDefault(); send({ t: 'nouveautes' }); };
   for (const b of document.querySelectorAll('[data-acc]')) b.onclick = () => { s.accent = b.dataset.acc; send({ t: 'set', key: 'accent', value: s.accent }); ACC(s.accent); for (const x of document.querySelectorAll('[data-acc]')) x.classList.toggle('on', x === b); };
   for (const el of document.querySelectorAll('[data-k]')) {
@@ -589,6 +656,18 @@ R.settings = (first) => {
     });
   }
 };
+
+// raccourcis vers les panneaux, sans ceux des fonctions coupées (Paramètres > Fonctions)
+function quickLinks() {
+  const box = $('qlinks');
+  if (!box) return;
+  const off = new Set(D.settings.features_off || []);
+  const html = QUICK_LINKS.filter(([k]) => (k !== 'extensions' || !LINUX) && !off.has(k)).map(([k, l]) => `<button class="small" data-go="${k}">${esc(l)}</button>`).join('');
+  if (box.dataset.h === html) return;
+  box.dataset.h = html;
+  box.innerHTML = html;
+  for (const b of box.querySelectorAll('[data-go]')) b.onclick = () => send({ t: 'showPanel', name: b.dataset.go });
+}
 
 // ------------------------------------------------------------ Système
 R.system = (first) => { if (window.RS) window.RS(first); else $('main').innerHTML = '<div class="empty">Module en préparation.</div>'; };

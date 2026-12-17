@@ -51,6 +51,15 @@ button:disabled{opacity:.45;cursor:default}
 .swc.pick input{opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
 .bgc{width:62px;height:40px;padding:0;border-radius:8px;border:2px solid var(--border);font-size:11px;color:var(--muted);cursor:pointer}
 .bgc.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.feat{display:flex;gap:16px;align-items:center;justify-content:space-between;cursor:pointer}
+.feat b{font-weight:500}
+.feat .note{margin:3px 0 0}
+.feat input{appearance:none;-webkit-appearance:none;flex:none;width:40px;height:22px;border-radius:11px;background:var(--border);position:relative;cursor:pointer;transition:background .15s;margin:0}
+.feat input::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}
+.feat input:checked{background:var(--accent)}
+.feat input:checked::after{transform:translateX(18px)}
+.feat input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion: reduce){.feat input,.feat input::after{transition:none}}
 .tbg{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 18px;margin:4px 0 8px}
 .kw{display:grid;grid-template-columns:60px 1fr 28px;gap:6px;align-items:center;margin:6px 0;max-width:560px}
 .kw input{width:100%;height:30px;font-size:13px;padding:0 8px}
@@ -126,6 +135,7 @@ const IC = {
   bloqueur: '<path d="M12 3l7 3v6c0 4.4-3 7.7-7 9-4-1.3-7-4.6-7-9V6z"/>',
   telechargements: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   performances: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
+  fonctions: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>',
   systeme: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
   apropos: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
 };
@@ -134,11 +144,25 @@ const IC = {
 const TB = [['priv', 'Navigation privée'], ['extensions', 'Extensions'], ['vols', 'Vols pas chers'], ['scans', 'Traduire les scans'], ['library', 'Bibliothèque de scans'],
   ['bookmarks', 'Favoris'], ['downloads', 'Téléchargements'], ['history', 'Historique'], ['system', 'Nettoyage et optimisation'], ['claude', 'Accès Claude']];
 const TB_DEFAULT = ['extensions', 'scans', 'library', 'downloads'];
+// fonctions qu'on peut couper : cachées partout, sans travail en arrière-plan
+const FEATURES = [
+  ['vols', 'Vols pas chers', 'Recherche de vols et alertes de prix.'],
+  ['scans', 'Traduction des scans', 'Traduit le texte des bulles de BD, de manga et de manhwa.'],
+  ['library', 'Bibliothèque de scans', 'Retient les séries lues et prévient des nouveaux chapitres.'],
+  ['extensions', 'Extensions', 'Extensions de Chrome et d’Edge. Prend effet au prochain démarrage de RustNgo.'],
+  ['system', 'Nettoyage et optimisation', 'Nettoyage des fichiers inutiles et réglages du PC.'],
+  ['sync', 'Synchronisation avec le téléphone', 'Favoris, historique et lectures partagés avec RustNgo sur Android.'],
+  ['claude', 'Accès Claude', 'Laisse Claude lire et piloter des onglets, avec ton accord.'],
+];
+const TB_FEATURE = { vols: 'vols', scans: 'scans', library: 'library', extensions: 'extensions', system: 'system', claude: 'claude' };
 const SECTIONS = [
   ['general', 'Général', 'Navigateur par défaut et démarrage.', [
     ['', 'default', ''],
     ['homepage', 'text', "Page d'accueil"],
     ['restore_session', 'check', 'Rouvrir les onglets au démarrage'],
+  ]],
+  ['fonctions', 'Fonctions', 'Garde seulement ce qui te sert : une fonction coupée disparaît des menus et de la barre, et ne tourne plus en arrière-plan.', [
+    ['features_off', 'features', ''],
   ]],
   ['recherche', 'Recherche', 'Moteur de recherche de la barre d’adresse et mots-clés.', [
     ['search_engine', 'select', 'Moteur de recherche', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo'], ['qwant', 'Qwant'], ['bing', 'Bing'], ['ecosia', 'Ecosia'], ['brave', 'Brave Search']]],
@@ -265,6 +289,10 @@ function fieldHtml([k, type, label, opts]) {
     case 'keywords': return wrap(`<span class="l">${esc(label)}</span><p class="note">Tape le mot-clé, une espace, puis ce que tu cherches : « yt chat » cherche « chat » sur YouTube. Dans l’adresse, %s marque l’endroit de la recherche.</p><div id="kwl"></div><div class="row"><button class="small" id="kwadd">Ajouter un mot-clé</button><button class="small" id="kwreset">Remettre ceux d’origine</button></div>`);
     case 'accent': return wrap(`<span class="l">${esc(label)}</span><div class="sw">${ACCENTS.map(([c, n]) => `<button class="swc${(s.accent || '') === c ? ' on' : ''}" data-acc="${c}" title="${n}" style="background:${c || '#2563eb'}"></button>`).join('')}<label class="swc pick" title="Autre couleur"><input type="color" id="acc" value="${esc(s.accent || '#2563eb')}"></label></div>`);
     case 'newtab': return wrap(`<span class="l">${esc(label)}</span><div class="sw">${BGS.map(([v, n, css]) => `<button class="bgc${(s.newtab_bg || '') === v ? ' on' : ''}" data-bg="${v}" title="${n}" style="background:${css}">${v ? '' : 'Aucun'}</button>`).join('')}<button class="bgc${s.newtab_bg === 'image' ? ' on' : ''}" id="bgimg" title="Une image de ton PC">Image…</button></div>`);
+    case 'features': {
+      const off = s.features_off || [];
+      return FEATURES.filter(([f]) => f !== 'extensions' || !LINUX).map(([f, t, d]) => wrap(`<label class="feat"><span><b>${esc(t)}</b><span class="note" style="display:block">${esc(d)}</span></span><input type="checkbox" role="switch" data-feat="${f}" aria-label="${esc(t)}" ${off.includes(f) ? '' : 'checked'}></label>`)).join('');
+    }
     case 'toolbar': {
       const on = s.toolbar_buttons || [];
       return wrap(`<span class="l">${esc(label)}</span><p class="note">Les boutons décochés restent dans le menu ⋮ de la barre. Clic droit sur un bouton : le retirer.</p><div class="tbg">${TB.filter(([b]) => b !== 'extensions' || !LINUX).map(([b, l]) => `<label class="chk"><input type="checkbox" data-tb="${b}" ${on.includes(b) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div><div class="row"><button class="small" id="tbreset">Remettre la barre d’origine</button></div>`);
@@ -332,6 +360,16 @@ function bind() {
   // un bouton sans case ici (extensions sous Linux) garde son état
   const tbSave = () => { const prev = s.toolbar_buttons || []; const on = TB.map(([b]) => b).filter((b) => { const c = document.querySelector(`[data-tb="${b}"]`); return c ? c.checked : prev.includes(b); }); s.toolbar_buttons = on; send({ t: 'set', key: 'toolbar_buttons', value: on }); };
   for (const c of document.querySelectorAll('[data-tb]')) c.onchange = tbSave;
+  // fonctions : une case décochée coupe la fonction ; celles sans case (extensions sous Linux) gardent leur état
+  for (const c of document.querySelectorAll('[data-feat]')) c.onchange = () => {
+    const shown = new Set(Array.from(document.querySelectorAll('[data-feat]')).map((x) => x.dataset.feat));
+    const off = (D.settings.features_off || []).filter((f) => !shown.has(f));
+    for (const x of document.querySelectorAll('[data-feat]')) if (!x.checked) off.push(x.dataset.feat);
+    D.settings.features_off = off;
+    send({ t: 'set', key: 'features_off', value: off });
+    featRefresh();
+  };
+  featRefresh();
   $('tbreset').onclick = () => { for (const c of document.querySelectorAll('[data-tb]')) c.checked = TB_DEFAULT.includes(c.dataset.tb); tbSave(); };
   $('gosync').onclick = () => send({ t: 'showPanel', name: 'sync' });
   $('bkexp').onclick = () => send({ t: 'backupExport', history: $('bkhist').checked });
@@ -356,6 +394,13 @@ function bind() {
 }
 
 // réglage changé ailleurs (réglages rapides, raccourci) : les champs suivent, sauf celui qu'on est en train d'écrire
+// boutons de la barre d'une fonction coupée : pas proposés
+function featRefresh() {
+  const off = new Set(D.settings.features_off || []);
+  for (const c of document.querySelectorAll('[data-feat]')) if (c !== document.activeElement) c.checked = !off.has(c.dataset.feat);
+  for (const c of document.querySelectorAll('[data-tb]')) c.closest('label').style.display = off.has(TB_FEATURE[c.dataset.tb]) ? 'none' : '';
+}
+
 function refresh() {
   const s = D.settings;
   const box = $('defb');
@@ -370,6 +415,7 @@ function refresh() {
     else el.value = s[k] == null ? '' : String(s[k]);
   }
   for (const c of document.querySelectorAll('[data-tb]')) c.checked = (s.toolbar_buttons || []).includes(c.dataset.tb);
+  featRefresh();
   for (const x of document.querySelectorAll('[data-acc]')) x.classList.toggle('on', (s.accent || '') === x.dataset.acc);
 }
 

@@ -289,7 +289,7 @@ impl App {
 
     /// Démarre le serveur local si l'accès est activé, et écrit un nouveau jeton.
     pub(super) fn claude_sync(&mut self) {
-        let on = self.settings.claude_enabled;
+        let on = self.settings.claude_enabled && self.settings.feature("claude");
         self.claude.enabled.store(on, Ordering::SeqCst);
         if !on {
             let _ = std::fs::remove_file(self.paths.claude_token());
