@@ -2,6 +2,12 @@
 
 Le même contenu s'affiche dans RustNgo : menu ⋮ > Plus d'outils > « Nouveautés ».
 
+## 0.9.2 (19 décembre 2026) : Fichiers réparés, banc d’essai
+
+- Un réglage illisible ne remet plus tous les réglages à zéro : seul ce réglage revient par défaut, le reste est gardé. Même chose pour les favoris, l'historique et la session : une ligne abîmée est écartée, pas toute la liste.
+- Chaque enregistrement garde la version précédente en copie de secours et passe d'abord sur le disque : après une coupure de courant, RustNgo reprend la dernière version lisible. Un fichier abîmé est gardé à côté, et un message dit ce qui a été réparé.
+- Banc d'essai : « RustNgo --banc sites.json » ouvre chaque site avec puis sans bloqueur et note chargement, page blanche, erreurs, pubs visibles, mur anti-bloqueur et captures, plus des essais de fonctions (retour, avance, fenêtres de connexion, zoom, navigation privée). Il tourne aussi dans GitHub, sous Windows et Linux.
+
 ## 0.9.1 (17 décembre 2026) : Fonctions à la carte, bouclier allégé, extensions vérifiées
 
 - Paramètres > Fonctions : coupe ce qui ne te sert pas (vols, traduction des scans, bibliothèque, extensions, nettoyage du PC, téléphone, accès Claude). Une fonction coupée disparaît de la barre, des menus et de la barre d’adresse, et ne tourne plus en arrière-plan.

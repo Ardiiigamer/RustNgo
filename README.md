@@ -159,6 +159,12 @@ The offline translator is a separate program in `traducteur/` (it loads `onnxrun
 | `android/` | Android app: Kotlin (`app/`) and JNI bridge to the Rust core (`rust/`) |
 | `packaging/linux/` | Linux packaging (`.deb`, `installer.sh`) |
 
+## Test bench
+
+`RustNgo --banc banc/sites.json --sortie report` opens each site in the list in a fresh profile, first with the blocker and then without. For each pass it records load time, blank pages, JavaScript errors, requests seen and blocked, ads still visible, anti-blocker walls, captchas and time spent in scripts, and takes a screenshot (Windows). It also checks a few features: back, forward, windows opened by a site, zoom and private browsing. The result is a readable `rapport.html` plus `rapport.json`, then RustNgo quits.
+
+Verdicts: **OK**, **bothered** (visible ads, wall, slow scripts), **broken** (blank page or missing player; the report says whether the blocker is to blame), **inconclusive** (captcha, or site unreachable from the test machine). The "Banc d'essai" workflow runs it weekly on Windows and Linux; it can also be started by hand from the Actions tab.
+
 ## Contributing
 
 Bug reports and ideas are welcome in the [issues](https://github.com/Ardiiigamer/RustNgo/issues), in English or French. Translation fixes (especially Chinese) are very welcome: the dictionaries are plain JSON files in [`i18n/`](i18n/), keyed by the French text. Read the [contributing guide](CONTRIBUTING.md) before changing code. For a security issue in RustNgo itself, please use a [private report](https://github.com/Ardiiigamer/RustNgo/security/advisories/new).

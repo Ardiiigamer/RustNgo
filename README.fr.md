@@ -167,6 +167,12 @@ Publier une version : sur la page « Releases », créez une version avec une é
 | `android/` | Appli Android : Kotlin (`app/`) et pont JNI vers le cœur Rust (`rust/`) |
 | `docs/` | Site web (GitHub Pages) |
 
+## Banc d'essai
+
+`RustNgo --banc banc/sites.json --sortie rapport` ouvre chaque site de la liste dans un profil neuf, d'abord avec le bloqueur puis sans. Pour chaque passage, il note le temps de chargement, les pages blanches, les erreurs JavaScript, les requêtes vues et bloquées, les pubs encore visibles, les murs anti-bloqueur et les captchas, ainsi que le temps passé dans les scripts, et prend une capture (Windows). Il essaie aussi quelques fonctions : retour, avance, fenêtres ouvertes par un site, zoom et navigation privée. Le résultat est un `rapport.html` lisible et un `rapport.json`, puis RustNgo se ferme.
+
+Verdicts : **OK**, **gêné** (pubs visibles, mur, scripts lents), **cassé** (page blanche ou lecteur absent ; le rapport dit si le bloqueur est en cause), **non concluant** (captcha ou site injoignable depuis la machine de test). Le workflow « Banc d'essai » le lance chaque semaine sous Windows et Linux ; on peut aussi le lancer à la main depuis l'onglet Actions.
+
 ## Feuille de route
 
 - Bibliothèque des séries suivies, avec signal de nouveau chapitre

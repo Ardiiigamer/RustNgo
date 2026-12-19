@@ -53,6 +53,11 @@ footer{margin:10px 0 0 58px;color:var(--muted);font-size:12.5px}
 const CURRENT = '__VERSION__';
 // sujets : scans (traduction des scans), trad (sous-titres, pages, traducteur), pubs (bloqueur, pop-ups), vols, secu, nav (navigateur, confort)
 const V = [
+  { v: '0.9.2', d: '19 décembre 2026', t: 'Fichiers réparés, banc d’essai', s: ['nav'], i: [
+    'Un réglage illisible ne remet plus tous les réglages à zéro : seul ce réglage revient par défaut, le reste est gardé. Même chose pour les favoris, l\'historique et la session : une ligne abîmée est écartée, pas toute la liste.',
+    'Chaque enregistrement garde la version précédente en copie de secours et passe d\'abord sur le disque : après une coupure de courant, RustNgo reprend la dernière version lisible. Un fichier abîmé est gardé à côté, et un message dit ce qui a été réparé.',
+    'Banc d\'essai : « RustNgo --banc sites.json » ouvre chaque site avec puis sans bloqueur et note chargement, page blanche, erreurs, pubs visibles, mur anti-bloqueur et captures, plus des essais de fonctions (retour, avance, fenêtres de connexion, zoom, navigation privée). Il tourne aussi dans GitHub, sous Windows et Linux.',
+  ] },
   { v: '0.9.1', d: '17 décembre 2026', t: 'Fonctions à la carte, bouclier allégé, extensions vérifiées', s: ['nav'], i: [
     'Paramètres > Fonctions : coupe ce qui ne te sert pas (vols, traduction des scans, bibliothèque, extensions, nettoyage du PC, téléphone, accès Claude). Une fonction coupée disparaît de la barre, des menus et de la barre d’adresse, et ne tourne plus en arrière-plan.',
     'Menu ⋮ plus court : les outils plus rares (mode lecture, capture, lecture à voix haute, nettoyage, téléphone, Claude, nouveautés) sont rangés dans « Plus d’outils ».',
