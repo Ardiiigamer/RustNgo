@@ -432,6 +432,16 @@ impl App {
     /// Site suivant, passage suivant, ou fin.
     fn banc_next(&mut self) {
         let Some(b) = self.banc.as_mut() else { return };
+        // une page qui n'a pas chargé ou reste blanche est réessayée une fois : certains sites
+        // ne répondent pas toujours (vu sur Microsoft 365), le banc ne doit pas accuser le bloqueur à tort
+        if (failed(&b.cur) || blank(&b.cur)) && b.cur["dns"] != false && b.cur["captcha"] != true && b.cur.get("essai_1").is_none() {
+            let first = std::mem::take(&mut b.cur);
+            self.banc_open();
+            if let Some(b) = self.banc.as_mut() {
+                b.cur["essai_1"] = first;
+            }
+            return;
+        }
         let done = std::mem::take(&mut b.cur);
         b.results[b.pass].push(done);
         b.idx += 1;
@@ -621,6 +631,9 @@ fn verdict_raw(on: &Value, off: &Value) -> (&'static str, Vec<String>) {
     }
     let mut causes = Vec::new();
     let mut broken = false;
+    if failed(off) && !failed(on) {
+        causes.push("remarque : sans bloqueur, la page n'a pas répondu (site instable)".to_string());
+    }
     if num(off, "video") > 0.0 && num(on, "video") == 0.0 {
         // sur un site vidéo, c'est le lecteur ; ailleurs, souvent une vidéo de fil qui change d'un chargement à l'autre
         let cat = on["cat"].as_str().unwrap_or("");
