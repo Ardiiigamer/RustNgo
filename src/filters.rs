@@ -290,6 +290,20 @@ pub fn should_block(engine: &Engine, url: &str, source_url: &str, request_type: 
     decide(engine, url, source_url, request_type) != Decision::Allow
 }
 
+/// Message d'erreur du lecteur YouTube : vrai mur anti-bloqueur, contrôle anti-robot, ou autre chose.
+/// YouTube met le même lien d'aide sous ces messages : seul le texte les distingue.
+pub fn youtube_wall_kind(text: &str) -> &'static str {
+    let t = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    if has(&["not a bot", "pas un robot", "robot", " bot", "bot.", "confirmer que vous", "sign in to confirm", "connectez-vous pour confirmer", "机器人", "bot olmad"]) {
+        "robot"
+    } else if has(&["bloqueur", "ad blocker", "ad-blocker", "adblock", "ad block", "publicités ne sont pas", "广告拦截", "reklam engelleyic"]) {
+        "bloqueur"
+    } else {
+        "autre"
+    }
+}
+
 /// Scriptlets à injecter avant les scripts de la page (anti-anti-bloqueur).
 /// Le script ne s'exécute que si la page appartient bien à l'hôte prévu.
 pub fn scriptlets_for(engine: &Engine, url: &str) -> Option<String> {
@@ -776,4 +790,15 @@ mod uqload_tests {
         let hosts = blocked_hosts(&[include_str!("../assets/builtin-filters.txt").to_string()]);
         assert!(!hosts.iter().any(|h| h.contains("uqload")));
     }
+
+    #[test]
+    fn mur_youtube_ou_controle_robot() {
+        // 0.9.0 sur Windows : l'avis « YouTube a repéré le bloqueur » s'affichait sur le contrôle anti-robot
+        assert_eq!(youtube_wall_kind("Sign in to confirm you’re not a bot\nThis helps protect our community. Learn more"), "robot");
+        assert_eq!(youtube_wall_kind("Connectez-vous pour confirmer que vous n'êtes pas un robot"), "robot");
+        assert_eq!(youtube_wall_kind("Ad blockers are not allowed on YouTube\nIt looks like you may be using an ad blocker."), "bloqueur");
+        assert_eq!(youtube_wall_kind("Les bloqueurs de publicités ne sont pas autorisés sur YouTube"), "bloqueur");
+        assert_eq!(youtube_wall_kind("Cette vidéo n'est pas disponible"), "autre");
+    }
+
 }

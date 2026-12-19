@@ -442,7 +442,12 @@
     const link = document.querySelector('#error-screen a[href*="answer/3037019"], yt-playability-error-supported-renderers a[href*="answer/3037019"], .ytp-error a[href*="answer/3037019"]');
     if (!link) return;
     wallSeen = id;
-    post('ytwall', { id });
+    // le même lien sert aussi au contrôle « confirmez que vous n'êtes pas un robot » :
+    // RustNgo lit le message et n'affiche l'avis que pour un vrai mur anti-bloqueur
+    const box = link.closest('#error-screen, yt-playability-error-supported-renderers, .ytp-error') || link.parentElement;
+    post('ytwall', { id, text: ((box && box.innerText) || '').slice(0, 600) });
+  };
+  API.ytNotice = (id) => {
     if (document.getElementById('rng-ytwall')) return;
     const host = document.createElement('div');
     host.id = 'rng-ytwall';

@@ -43,10 +43,14 @@ let ads=0;for(const e of d.querySelectorAll(AD))if(vis(e))ads++;for(const f of d
 const WALL=/(d[ée]sactive[rz]?|coupe[rz]?) (votre |ton )?(bloqueur|adblock|anti-?pub)|bloqueur de pub\S* (est )?(d[ée]tect|activ)|ad ?block(er)? (is )?(detected|enabled)|disable (your )?ad ?block|ad ?blockers? (are not allowed|violate)|turn off (your )?ad ?block|(whitelist|allowlist) (our|this) (site|website)|liste blanche/i;
 let wall='';for(const e of d.querySelectorAll('div,section,dialog,aside,p,h1,h2,h3,ytd-enforcement-message-view-model')){if(e.children.length>60)continue;const t=e.innerText||'';if(t.length<600&&WALL.test(t)&&vis(e)){wall=t.trim().slice(0,160);break;}}
 if(!wall&&d.querySelector('ytd-enforcement-message-view-model'))wall='YouTube : mur anti-bloqueur';
-const CAP=/captcha|are you (a )?(human|robot)|[êe]tes-vous un (humain|robot)|v[ée]rifi(ez|cation)[^.]{0,30}(humain|robot)|unusual traffic|trafic inhabituel|just a moment|checking your browser|v[ée]rification de (votre )?navigateur|access denied|acc[èe]s refus[ée]|confirm you.re not a bot|attention required|pardon our interruption/i;
-const captcha=CAP.test((d.title||'')+' '+txt.slice(0,2500))||!!d.querySelector('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],#challenge-form,#cf-challenge-running');
+const TCAP=/^(just a moment|un instant|attention required|access denied|acc[èe]s refus[ée]|pardon our interruption|403 forbidden|429 too many requests|too many requests|are you a robot|captcha)/i;
+const CAP=/captcha|are you (a )?(human|robot)|[êe]tes-vous un (humain|robot)|v[ée]rifi(ez|cation)[^.]{0,30}(humain|robot)|unusual traffic|trafic inhabituel|just a moment|checking your browser|v[ée]rification de (votre )?navigateur|access denied|acc[èe]s refus[ée]|confirm you.re not a bot|attention required|pardon our interruption|too many requests|\b(403|429)\b/i;
+const big=(sel)=>[...d.querySelectorAll(sel)].some((e)=>{const r=e.getBoundingClientRect();return r.width>250&&r.height>60&&vis(e);});
+const ytbot=[...d.querySelectorAll('.ytp-error,#error-screen,yt-playability-error-supported-renderers')].some((e)=>vis(e)&&/not a bot|pas un robot|robot/i.test(e.innerText||''));
+const captcha=TCAP.test((d.title||'').trim())||(txt.length<1500&&CAP.test((d.title||'')+' '+txt))||ytbot||!!d.querySelector('#challenge-form,#cf-challenge-running,iframe[src*="captcha-delivery.com"]')||big('iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],iframe[src*="recaptcha/api2/bframe"]');
 const vids=[...d.querySelectorAll('video')];
-return JSON.stringify({url:location.href,title:(d.title||'').slice(0,120),ready:d.readyState,text:txt.length,nodes:d.getElementsByTagName('*').length,imgs:d.images.length,canvas:d.querySelectorAll('canvas').length,video:vids.length,playing:vids.some(v=>!v.paused&&v.currentTime>0),iframes:d.querySelectorAll('iframe').length,ads,wall,captcha,errors:B.errors,longtask:Math.round(B.lt)});})()"#;
+const pdf=d.contentType==='application/pdf'||!!d.querySelector('embed[type*="pdf"]');
+return JSON.stringify({url:location.href,pdf,title:(d.title||'').slice(0,120),ready:d.readyState,text:txt.length,nodes:d.getElementsByTagName('*').length,imgs:d.images.length,canvas:d.querySelectorAll('canvas').length,video:vids.length,playing:vids.some(v=>!v.paused&&v.currentTime>0),iframes:d.querySelectorAll('iframe').length,ads,wall,captcha,errors:B.errors,longtask:Math.round(B.lt)});})()"#;
 
 /// Un site du banc.
 #[derive(Clone, Debug)]
@@ -586,13 +590,22 @@ fn failed(v: &Value) -> bool {
     v.is_null() || v["dns"] == false || v["timeout"] == true && v["ready"] != "complete" || v["url"].as_str().map(|u| u.starts_with("chrome-error") || u.starts_with("about:")).unwrap_or(true) || v.get("probe_error").is_some()
 }
 
-/// Page blanche : presque pas de texte et rien à voir.
+/// Page blanche : presque pas de texte et rien à voir (un PDF affiché n'est pas une page blanche).
 fn blank(v: &Value) -> bool {
-    !failed(v) && num(v, "text") < 40.0 && num(v, "imgs") + num(v, "video") + num(v, "canvas") + num(v, "iframes") == 0.0 || num(v, "nodes") < 12.0
+    v["pdf"] != true && !failed(v) && (num(v, "text") < 40.0 && num(v, "imgs") + num(v, "video") + num(v, "canvas") + num(v, "iframes") == 0.0 || num(v, "nodes") < 12.0)
 }
 
 /// Verdict d'un site d'après ses deux passages : ok, gêné, cassé ou non concluant, avec les causes.
+/// Les simples remarques (quelques erreurs JavaScript, une vidéo de fil d'actualité) commencent par « remarque » et ne changent pas le verdict.
 pub fn verdict(on: &Value, off: &Value) -> (&'static str, Vec<String>) {
+    let (v, causes) = verdict_raw(on, off);
+    if v == "gene" && causes.iter().all(|c| c.starts_with("remarque")) {
+        return ("ok", causes);
+    }
+    (v, causes)
+}
+
+fn verdict_raw(on: &Value, off: &Value) -> (&'static str, Vec<String>) {
     if on["captcha"] == true || off["captcha"] == true {
         return ("non_concluant", vec!["captcha ou contrôle anti-robot (adresse de la machine de test)".into()]);
     }
@@ -609,8 +622,14 @@ pub fn verdict(on: &Value, off: &Value) -> (&'static str, Vec<String>) {
     let mut causes = Vec::new();
     let mut broken = false;
     if num(off, "video") > 0.0 && num(on, "video") == 0.0 {
-        causes.push("lecteur vidéo absent avec le bloqueur".to_string());
-        broken = true;
+        // sur un site vidéo, c'est le lecteur ; ailleurs, souvent une vidéo de fil qui change d'un chargement à l'autre
+        let cat = on["cat"].as_str().unwrap_or("");
+        if cat.contains("vidéo") || cat.contains("streaming") {
+            causes.push("lecteur vidéo absent avec le bloqueur".to_string());
+            broken = true;
+        } else {
+            causes.push("remarque : une vidéo de la page manque avec le bloqueur".to_string());
+        }
     }
     let wall_on = on["wall"].as_str().map(|s| !s.is_empty()).unwrap_or(false);
     let wall_off = off["wall"].as_str().map(|s| !s.is_empty()).unwrap_or(false);
@@ -623,8 +642,12 @@ pub fn verdict(on: &Value, off: &Value) -> (&'static str, Vec<String>) {
         causes.push(format!("{} pub(s) encore visible(s)", num(on, "ads")));
     }
     let errs = |v: &Value| v["errors"].as_array().map(|a| a.len()).unwrap_or(0) as f64;
-    if errs(on) - errs(off) >= 3.0 {
-        causes.push(format!("{} erreur(s) JavaScript en plus avec le bloqueur", errs(on) - errs(off)));
+    // des scripts de pub bloqués font souvent quelques erreurs sans gêne visible
+    let more = errs(on) - errs(off);
+    if more >= 10.0 {
+        causes.push(format!("{more} erreurs JavaScript en plus avec le bloqueur"));
+    } else if more >= 3.0 {
+        causes.push(format!("remarque : {more} erreur(s) JavaScript en plus avec le bloqueur"));
     }
     // scripts : mesure du moteur (Windows), sinon tâches longues
     let slow = (num(on, "scripts_ms") - num(off, "scripts_ms")).max(num(on, "longtask") - num(off, "longtask"));
@@ -798,8 +821,16 @@ mod tests {
         assert_eq!(c.len(), 2);
         // scripts du bloqueur trop lents (le blocage de YouTube en 0.9.0 aurait été vu)
         assert_eq!(verdict(&page(json!({"scripts_ms": 14000})), &page(json!({"scripts_ms": 900}))).0, "gene");
-        // lecteur vidéo disparu avec le bloqueur : cassé
-        assert_eq!(verdict(&page(json!({"video": 0})), &page(json!({"video": 1}))).0, "casse");
+        // un PDF affiché n'est pas une page blanche
+        let pdf = page(json!({"pdf": true, "text": 0, "imgs": 0, "iframes": 0, "nodes": 5}));
+        assert_eq!(verdict(&pdf, &pdf).0, "ok");
+        // lecteur vidéo disparu avec le bloqueur : cassé sur un site vidéo, simple remarque ailleurs
+        assert_eq!(verdict(&page(json!({"video": 0, "cat": "vidéo"})), &page(json!({"video": 1}))).0, "casse");
+        assert_eq!(verdict(&page(json!({"video": 0, "cat": "réseaux sociaux"})), &page(json!({"video": 1}))).0, "ok");
+        // quelques erreurs JavaScript : remarque ; beaucoup : gêné
+        let e = |n: usize| page(json!({"errors": vec!["x"; n]}));
+        assert_eq!(verdict(&e(4), &e(0)).0, "ok");
+        assert_eq!(verdict(&e(12), &e(0)).0, "gene");
     }
 
     #[test]

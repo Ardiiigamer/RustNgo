@@ -3226,6 +3226,20 @@ impl App {
             }
             // YouTube coupe la lecture malgré les correctifs : noté, et deux issues proposées dans la page
             "ytwall" => {
+                let text = m["text"].as_str().unwrap_or("");
+                match rustngo::filters::youtube_wall_kind(text) {
+                    "bloqueur" => {}
+                    kind => {
+                        // contrôle anti-robot ou autre erreur : pas d'avis « bloqueur repéré »
+                        let what = if kind == "robot" { "contrôle anti-robot (pas le bloqueur)" } else { "erreur de lecture" };
+                        debug_log(&self.paths, &format!("youtube : {what} : {}", text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>()));
+                        return;
+                    }
+                }
+                if let Some(wv) = &self.tabs[i].wv {
+                    let id = m["id"].as_str().unwrap_or("").replace(['\\', '\''], "");
+                    wv2::exec_quiet(&wv.webview(), &format!("window.__rngPage&&window.__rngPage.ytNotice('{id}')"));
+                }
                 let age = std::fs::metadata(self.paths.filters().join("ublock-quick-fixes.txt"))
                     .and_then(|m| m.modified())
                     .ok()
