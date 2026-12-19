@@ -1,5 +1,6 @@
 //! RustNgo : fenêtre, onglets, panneaux et branchement du bloqueur.
 
+mod banc;
 mod claude;
 mod features;
 mod proxy;
@@ -308,6 +309,12 @@ pub enum Ev {
     ShotMetrics(u32, Option<String>),
     /// capture faite (onglet, JSON avec l'image en base64)
     Shot(u32, Option<String>),
+    /// banc d'essai : sondage du chargement, relevé de la page, mesures du moteur, capture
+    BancLoad(String),
+    BancProbe(Option<String>),
+    BancPerf(Option<String>),
+    BancShot(Option<String>),
+    BancFn(String, Option<String>),
     /// passages sponsorisés d'une vidéo (onglet, identifiant de la vidéo, passages en JSON)
     Sponsor(u32, String, String),
     /// vérification des mises à jour finie (demandée par l'utilisateur ?, version installée ou erreur)
@@ -515,6 +522,8 @@ enum Timer {
     ReaderOff(u32),
     /// capture d'une zone (onglet, paramètres de la capture)
     Capture(u32, String),
+    /// banc d'essai : étape suivante
+    Banc,
 }
 
 /// Vidéo flottante.
@@ -836,6 +845,8 @@ struct App {
     diag_pages: u32,
     reload_on_engine: bool,
     own_env: bool,
+    /// banc d'essai en cours (`--banc`)
+    banc: Option<banc::Banc>,
     /// extensions chargées par le moteur (réglé au démarrage : toutes les vues doivent avoir le même)
     ext_env: bool,
     /// barre de favoris affichée lors du dernier envoi à la barre d'outils
@@ -905,11 +916,21 @@ struct App {
 }
 
 pub fn main() {
+    let app_start = Instant::now();
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(|a| a == "--elevated").unwrap_or(false) {
         std::process::exit(features::elevated_task(&args[2..]));
     }
-    if sys::apply_pending_update() {
+    // banc d'essai : profil neuf à part, sans mise à jour ni lien avec un RustNgo déjà ouvert
+    let banc_args = match banc::from_args(&args) {
+        Some(Ok(b)) => Some(b),
+        Some(Err(e)) => {
+            eprintln!("banc : {e}");
+            std::process::exit(2);
+        }
+        None => None,
+    };
+    if banc_args.is_none() && sys::apply_pending_update() {
         return;
     }
     // Linux : installation (installer.sh) — RustNgo s'ajoute au menu des applications
@@ -921,15 +942,21 @@ pub fn main() {
         }
         return;
     }
-    let targets = default_browser::cli_targets();
-    if !sys::single_instance() {
+    let targets = if banc_args.is_some() { Vec::new() } else { default_browser::cli_targets() };
+    if banc_args.is_none() && !sys::single_instance() {
         // RustNgo est déjà ouvert : il ouvrira le lien dans un nouvel onglet
         default_browser::send_to_running(&targets);
         return;
     }
-    let paths = Paths {
-        config: sys::env_dir("APPDATA", ".").join("RustNgo"),
-        data: sys::env_dir("LOCALAPPDATA", ".").join("RustNgo"),
+    let paths = match &banc_args {
+        Some((_, out)) => {
+            let p = banc::Banc::profile(out);
+            Paths { config: p.join("config"), data: p.join("data") }
+        }
+        None => Paths {
+            config: sys::env_dir("APPDATA", ".").join("RustNgo"),
+            data: sys::env_dir("LOCALAPPDATA", ".").join("RustNgo"),
+        },
     };
     let _ = std::fs::create_dir_all(&paths.config);
     let _ = std::fs::create_dir_all(&paths.data);
@@ -957,7 +984,14 @@ pub fn main() {
             debug_log(&log, &format!("ERREUR INTERNE dans « {fil} »{at} : {what}"));
         }));
     }
-    let settings: Settings = load_json(&paths.settings());
+    let mut settings: Settings = load_json(&paths.settings());
+    if banc_args.is_some() {
+        // profil d'essai : pas de mise à jour, pas de session, pas d'annonce de nouveautés
+        settings.auto_update = false;
+        settings.restore_session = false;
+        settings.seen_version = env!("CARGO_PKG_VERSION").to_string();
+    }
+    let mut banc_run = banc_args.map(|(sites, out)| banc::Banc::new(sites, out, app_start));
     let ext_env = cfg!(windows) && settings.feature("extensions");
     // langue de l'interface (avant de construire la moindre page)
     rustngo::i18n::set(rustngo::i18n::resolve(&settings.language, &sys::system_lang()));
@@ -1207,6 +1241,7 @@ pub fn main() {
         diag_pages: 0,
         reload_on_engine: false,
         own_env: false,
+        banc: banc_run.take(),
         ext_env,
         bm_shown: false,
         bm_edit: None,
@@ -1266,6 +1301,9 @@ pub fn main() {
         app.save_vols(); // ancienne clé enregistrée en clair : chiffrée dès maintenant
     }
     app.start();
+    if app.banc.is_some() {
+        app.banc_start();
+    }
     // extensions : ce que WebView2 a gardé dans le profil (les autres sont reposées)
     if app.ext_env && !app.exts.is_empty() {
         let p = app.proxy.clone();
@@ -1296,10 +1334,22 @@ impl App {
         self.later = load_json(&self.later_dir().join("liste.json"));
         self.auto_clean_downloads();
         let session: Session = load_json(&self.paths.session());
-        let urls = default_browser::cli_targets();
-        default_browser::start_server(self.proxy.clone());
-        if let Ok(exe) = std::env::current_exe() {
-            default_browser::refresh(&exe);
+        // fichiers abîmés réparés au chargement (réglages, favoris, historique…) : on le dit
+        let repairs = rustngo::store::take_repairs();
+        for r in &repairs {
+            debug_log(&self.paths, &format!("fichier réparé : {r}"));
+        }
+        if let Some(first) = repairs.first() {
+            let text = if repairs.len() > 1 { rustngo::i18n::trf("{} (et {} autre(s) fichier(s) : détails dans debug.log)", &[first, &(repairs.len() - 1).to_string()]) } else { first.clone() };
+            self.info("repair", &text);
+        }
+        // banc d'essai : ni liens reçus du système, ni inscription comme navigateur (un vrai RustNgo peut être ouvert)
+        let urls = if self.banc.is_some() { Vec::new() } else { default_browser::cli_targets() };
+        if self.banc.is_none() {
+            default_browser::start_server(self.proxy.clone());
+            if let Ok(exe) = std::env::current_exe() {
+                default_browser::refresh(&exe);
+            }
         }
         if self.downloads.items.is_empty() && self.history.entries.is_empty() {
             debug_log(&self.paths, "premier lancement");
@@ -1338,7 +1388,9 @@ impl App {
             self.run_task(t);
         }
         #[cfg(windows)]
-        if let Err(e) = sys::set_jump_list(self.settings.feature("vols"), self.settings.feature("library")) {
+        if self.banc.is_some() {
+            // banc d'essai : on ne touche pas aux raccourcis de la barre des tâches de l'utilisateur
+        } else if let Err(e) = sys::set_jump_list(self.settings.feature("vols"), self.settings.feature("library")) {
             debug_log(&self.paths, &format!("liste de raccourcis de la barre des tâches : {e}"));
         }
     }
@@ -1693,6 +1745,11 @@ impl App {
             Ev::LibLinks(series, res) => self.lib_links(series, res),
             Ev::ShotMetrics(id, res) => self.capture_full(id, res),
             Ev::Shot(id, res) => self.shot_done(id, res),
+            Ev::BancLoad(r) => self.banc_on_load(r),
+            Ev::BancProbe(r) => self.banc_on_probe(r),
+            Ev::BancPerf(r) => self.banc_on_perf(r),
+            Ev::BancShot(r) => self.banc_on_shot(r),
+            Ev::BancFn(l, r) => self.banc_on_fn(l, r),
             Ev::Versions(r) => {
                 self.versions_busy = false;
                 self.versions = Some(r);
@@ -3557,6 +3614,7 @@ impl App {
                 }
             }
             Timer::LibNext => self.lib_next(),
+            Timer::Banc => self.banc_tick(),
             Timer::Capture(id, params) => {
                 if let Some(wv) = self.idx_of(id).and_then(|i| self.tabs[i].wv.as_ref()) {
                     let p = self.proxy.clone();
@@ -4067,6 +4125,8 @@ impl App {
         } else {
             new_builder().with_environment(self.env.clone())
         };
+        // banc d'essai : relevé des erreurs JavaScript et des tâches longues, avant les scripts du site
+        let builder = if self.banc.is_some() { builder.with_initialization_script(banc::INIT_JS) } else { builder };
         let wv = builder
             .with_incognito(private)
             .with_bounds(self.content_rect())

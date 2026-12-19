@@ -7,21 +7,182 @@ use std::path::{Path, PathBuf};
 
 const DAY_MS: u64 = 86_400_000;
 
-pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+/// Fichiers abîmés retrouvés au chargement : un message par fichier, que l'application affiche.
+static REPAIRS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Messages des fichiers réparés depuis le dernier appel (vidés).
+pub fn take_repairs() -> Vec<String> {
+    REPAIRS.lock().map(|mut r| std::mem::take(&mut *r)).unwrap_or_default()
 }
 
-/// Écriture atomique (fichier temporaire puis renommage).
+/// Copie de secours : la version précédente du fichier, gardée à chaque enregistrement.
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(".bak");
+    PathBuf::from(p)
+}
+
+/// Nom du fichier pour l'utilisateur (« Réglages », « Favoris »…).
+fn file_label(path: &Path) -> String {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    match name {
+        "settings.json" => "Réglages",
+        "history.json" => "Historique",
+        "bookmarks.json" => "Favoris",
+        "session.json" => "Onglets de la dernière session",
+        "lecture.json" => "Lectures en cours",
+        "bibliotheque.json" => "Bibliothèque de scans",
+        "extensions.json" => "Extensions",
+        "downloads.json" => "Téléchargements",
+        "vols.json" => "Vols suivis",
+        _ => return name.to_string(),
+    }
+    .to_string()
+}
+
+/// Lecture d'un fichier JSON sans jamais tout perdre en silence :
+/// - fichier absent : la copie de secours s'il y en a une (coupure pendant un enregistrement), sinon les valeurs par défaut ;
+/// - un champ illisible : seul ce champ revient à sa valeur par défaut (et seules les lignes illisibles d'une liste sont écartées) ;
+/// - fichier coupé ou illisible : la copie de secours, sinon les valeurs par défaut.
+/// Un fichier abîmé est gardé à côté (« .abime-… ») et un message est préparé pour l'utilisateur.
+pub fn load_json<T: DeserializeOwned + Serialize + Default>(path: &Path) -> T {
+    let (v, msg) = load_json_report(path);
+    if let Some(m) = msg {
+        if let Ok(mut r) = REPAIRS.lock() {
+            r.push(m);
+        }
+    }
+    v
+}
+
+/// Comme `load_json`, en rendant le message au lieu de le garder.
+pub fn load_json_report<T: DeserializeOwned + Serialize + Default>(path: &Path) -> (T, Option<String>) {
+    use crate::i18n::{tr, trf};
+    let label = tr(&file_label(path));
+    let bak = backup_path(path);
+    let text = match fs::read(path) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(_) => {
+            // pas de fichier : peut-être une coupure entre deux étapes d'un enregistrement
+            return match read_whole::<T>(&bak) {
+                Some(v) => (v, Some(trf("{} : fichier introuvable, la copie de secours a été reprise.", &[&label]))),
+                None => (T::default(), None),
+            };
+        }
+    };
+    let text = text.trim_start_matches('\u{feff}');
+    if let Ok(v) = serde_json::from_str::<T>(text) {
+        return (v, None);
+    }
+    let aside = set_aside(path);
+    let kept = aside.as_ref().map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string()).unwrap_or_default();
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(value) => {
+            let (v, lost) = recover::<T>(value);
+            let what = if lost.is_empty() { tr("quelques éléments") } else { lost.join(", ") };
+            (v, Some(trf("{} : une partie du fichier était illisible ({}), remise par défaut. Le reste est conservé. Ancien fichier gardé : {}", &[&label, &what, &kept])))
+        }
+        Err(_) => match read_whole::<T>(&bak) {
+            Some(v) => (v, Some(trf("{} : le fichier était coupé ou illisible, la version précédente a été reprise. Ancien fichier gardé : {}", &[&label, &kept]))),
+            None => (T::default(), Some(trf("{} : le fichier était illisible et sans copie de secours, valeurs par défaut. Ancien fichier gardé : {}", &[&label, &kept]))),
+        },
+    }
+}
+
+/// Lit un fichier entièrement valide (ou récupérable champ par champ), sinon rien.
+fn read_whole<T: DeserializeOwned + Serialize + Default>(path: &Path) -> Option<T> {
+    let text = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    Some(recover::<T>(value).0)
+}
+
+/// Met de côté un fichier abîmé (jamais écrasé ensuite) : « nom.abime-<date>.json ».
+fn set_aside(path: &Path) -> Option<PathBuf> {
+    let stem = path.file_stem()?.to_str()?;
+    let to = path.with_file_name(format!("{stem}.abime-{}.json", now_ms() / 1000));
+    fs::copy(path, &to).ok()?;
+    Some(to)
+}
+
+/// Récupération champ par champ : chaque champ (ou chaque ligne d'une liste) lisible est gardé,
+/// le reste prend sa valeur par défaut. Rend aussi les noms des champs perdus.
+fn recover<T: DeserializeOwned + Serialize + Default>(value: serde_json::Value) -> (T, Vec<String>) {
+    use serde_json::Value;
+    let ok = |v: &Value| serde_json::from_value::<T>(v.clone()).is_ok();
+    let mut lost = Vec::new();
+    let base = serde_json::to_value(T::default()).unwrap_or(Value::Null);
+    let fixed = match (value, base) {
+        // une liste : on garde chaque ligne lisible
+        (Value::Array(items), Value::Array(_)) => {
+            let n = items.len();
+            let kept: Vec<Value> = items.into_iter().filter(|e| ok(&Value::Array(vec![e.clone()]))).collect();
+            if kept.len() < n {
+                lost.push(crate::i18n::trf("{} ligne(s)", &[&(n - kept.len()).to_string()]));
+            }
+            Value::Array(kept)
+        }
+        // un objet : on garde chaque champ lisible (et, pour un champ liste, chaque ligne lisible)
+        (Value::Object(fields), Value::Object(base)) => {
+            let mut cur = Value::Object(base);
+            for (k, v) in fields {
+                let mut trial = cur.clone();
+                trial[&k] = v.clone();
+                if ok(&trial) {
+                    cur = trial;
+                    continue;
+                }
+                if let Value::Array(items) = v {
+                    let n = items.len();
+                    let kept: Vec<Value> = items
+                        .into_iter()
+                        .filter(|e| {
+                            let mut one = cur.clone();
+                            one[&k] = Value::Array(vec![e.clone()]);
+                            ok(&one)
+                        })
+                        .collect();
+                    let mut trial = cur.clone();
+                    let k_kept = kept.len();
+                    trial[&k] = Value::Array(kept);
+                    if ok(&trial) {
+                        cur = trial;
+                        lost.push(format!("{k} ({})", crate::i18n::trf("{} ligne(s)", &[&(n - k_kept).to_string()])));
+                        continue;
+                    }
+                }
+                lost.push(k);
+            }
+            cur
+        }
+        _ => return (T::default(), vec![crate::i18n::tr("tout le fichier")]),
+    };
+    (serde_json::from_value(fixed).unwrap_or_default(), lost)
+}
+
+/// Écriture sûre : fichier temporaire forcé sur le disque, version précédente gardée en copie de secours,
+/// puis renommage. Une coupure à n'importe quel moment laisse toujours une version lisible.
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    use std::io::Write;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, serde_json::to_vec(value)?)?;
-    fs::rename(&tmp, path)
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(&serde_json::to_vec(value)?)?;
+        f.sync_all()?;
+    }
+    if path.exists() {
+        let _ = fs::rename(path, backup_path(path));
+    }
+    fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        if let Ok(d) = fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- Réglages
@@ -1211,6 +1372,78 @@ impl Paths {
 
 #[cfg(test)]
 mod tests {
+
+    /// Dossier de test neuf.
+    fn tmpdir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rustngo-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn un_champ_invalide_ne_remet_pas_tout_a_zero() {
+        // avant la 0.9.2 : un seul champ invalide remettait TOUS les réglages à zéro, en silence
+        let d = tmpdir("champ");
+        let p = d.join("settings.json");
+        let mut s = Settings::default();
+        s.homepage = "https://exemple.fr".into();
+        s.suspend_after_min = 45;
+        s.adblock_allowlist = vec!["site.fr".into()];
+        save_json(&p, &s).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+        v["restore_session"] = serde_json::json!("pas un booléen");
+        fs::write(&p, v.to_string()).unwrap();
+        let (back, msg): (Settings, _) = load_json_report(&p);
+        assert_eq!(back.homepage, "https://exemple.fr");
+        assert_eq!(back.suspend_after_min, 45);
+        assert_eq!(back.adblock_allowlist, vec!["site.fr".to_string()]);
+        assert_eq!(back.restore_session, Settings::default().restore_session);
+        let msg = msg.expect("un message pour l'utilisateur");
+        assert!(msg.starts_with("Réglages") && msg.contains("restore_session"), "{msg}");
+        // le fichier abîmé est gardé à côté
+        assert!(fs::read_dir(&d).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".abime-")));
+    }
+
+    #[test]
+    fn fichier_coupe_reprend_la_version_precedente() {
+        let d = tmpdir("coupe");
+        let p = d.join("bookmarks.json");
+        let v1 = vec![HistoryEntry { url: "https://un.fr".into(), title: "Un".into(), ts: 1 }];
+        let mut v2 = v1.clone();
+        v2.push(HistoryEntry { url: "https://deux.fr".into(), title: "Deux".into(), ts: 2 });
+        save_json(&p, &v1).unwrap();
+        save_json(&p, &v2).unwrap();
+        // la copie de secours est la version précédente
+        let bak: Vec<HistoryEntry> = serde_json::from_str(&fs::read_to_string(backup_path(&p)).unwrap()).unwrap();
+        assert_eq!(bak.len(), 1);
+        // fichier coupé en plein milieu (coupure de courant, disque plein…)
+        let full = fs::read_to_string(&p).unwrap();
+        fs::write(&p, &full[..full.len() / 2]).unwrap();
+        let (back, msg): (Vec<HistoryEntry>, _) = load_json_report(&p);
+        assert_eq!(back.len(), 1);
+        assert!(msg.unwrap().contains("version précédente"));
+        // fichier disparu entre deux étapes d'un enregistrement : la copie de secours
+        fs::remove_file(&p).unwrap();
+        let (back, msg): (Vec<HistoryEntry>, _) = load_json_report(&p);
+        assert_eq!(back.len(), 1);
+        assert!(msg.is_some());
+    }
+
+    #[test]
+    fn une_ligne_illisible_n_efface_pas_la_liste() {
+        let d = tmpdir("ligne");
+        let p = d.join("history.json");
+        fs::write(&p, r#"[{"url":"https://a.fr","title":"A","ts":1},{"url":5,"title":"B","ts":2},{"url":"https://c.fr","title":"C","ts":3}]"#).unwrap();
+        let (back, msg): (Vec<HistoryEntry>, _) = load_json_report(&p);
+        assert_eq!(back.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), vec!["A", "C"]);
+        assert!(msg.unwrap().contains("1 ligne"));
+        // un fichier sain : aucun message
+        save_json(&p, &back).unwrap();
+        let (_, msg): (Vec<HistoryEntry>, _) = load_json_report(&p);
+        assert!(msg.is_none());
+    }
+
 
     #[test]
     fn reprise_de_lecture() {

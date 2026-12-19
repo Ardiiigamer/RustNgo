@@ -1,0 +1,103 @@
+name: Banc d'essai
+
+# Ouvre chaque site de banc/sites.json deux fois (bloqueur activé, puis coupé) dans un vrai RustNgo,
+# sous Windows (WebView2) et sous Linux (WebKitGTK). Le rapport (HTML, JSON, captures) est joint au résultat.
+# Un captcha ou un site qui refuse les adresses de GitHub donne « non concluant », pas « échec ».
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["banc-**"] # branche d'essai : le banc tourne sans toucher à main
+  schedule:
+    - cron: "17 4 * * 1" # chaque lundi matin
+
+jobs:
+  compiler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - name: Outils de compilation
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation Windows
+        run: cargo build --release --target x86_64-pc-windows-gnu --bin RustNgo
+      - name: Dossier à lancer
+        run: |
+          out=target/x86_64-pc-windows-gnu/release
+          mkdir -p dist
+          cp "$out/RustNgo.exe" dist/
+          cp "$(find "$out/build" -path '*out/x64/WebView2Loader.dll' | head -n 1)" dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustngo-windows
+          path: dist/
+
+  banc-windows:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustngo-windows
+          path: dist
+      - name: Moteur WebView2
+        shell: pwsh
+        run: |
+          $keys = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+                  'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $found = $keys | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $found) {
+            Write-Host "WebView2 absent : installation"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile wv2.exe
+            Start-Process .\wv2.exe -ArgumentList '/silent', '/install' -Wait
+            $found = $keys | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          Write-Host "WebView2 : $((Get-ItemProperty $found).pv)"
+      - name: Banc
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\dist\RustNgo.exe -ArgumentList '--banc', 'banc\sites.json', '--sortie', "$PWD\rapport" -PassThru
+          if (-not $p.WaitForExit(90 * 60 * 1000)) { $p.Kill(); Write-Host "banc arrêté : trop long" }
+          if (Test-Path rapport\profil\data\debug.log) { Get-Content rapport\profil\data\debug.log -Tail 40 }
+          if (-not (Test-Path rapport\rapport.json)) { throw "pas de rapport" }
+          Write-Host (Get-Content rapport\rapport.json -Raw | ConvertFrom-Json).resume
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: banc-windows
+          path: |
+            rapport/rapport.html
+            rapport/rapport.json
+            rapport/captures/
+            rapport/profil/data/debug.log
+
+  banc-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Outils
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev xvfb gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation Linux
+        run: cargo build --release --bin RustNgo
+      - name: Banc
+        run: |
+          timeout 90m xvfb-run -a -s "-screen 0 1600x1000x24" target/release/RustNgo --banc banc/sites.json --sortie "$PWD/rapport" || true
+          tail -n 40 rapport/profil/data/debug.log || true
+          test -f rapport/rapport.json
+          python3 -c "import json; print(json.load(open('rapport/rapport.json'))['resume'])"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: banc-linux
+          path: |
+            rapport/rapport.html
+            rapport/rapport.json
+            rapport/profil/data/debug.log

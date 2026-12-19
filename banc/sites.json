@@ -1,0 +1,90 @@
+{
+  "note": "Banc d'essai RustNgo : pages d'accueil publiques, sans connexion. Lancer : RustNgo.exe --banc banc/sites.json --sortie rapport",
+  "sites": [
+    {"nom": "Google", "url": "https://www.google.fr/", "cat": "recherche"},
+    {"nom": "Bing", "url": "https://www.bing.com/", "cat": "recherche"},
+    {"nom": "DuckDuckGo", "url": "https://duckduckgo.com/", "cat": "recherche"},
+    {"nom": "Qwant", "url": "https://www.qwant.com/", "cat": "recherche"},
+    {"nom": "Wikipédia", "url": "https://fr.wikipedia.org/wiki/Mâcon", "cat": "recherche"},
+
+    {"nom": "Le Monde", "url": "https://www.lemonde.fr/", "cat": "presse"},
+    {"nom": "Le Figaro", "url": "https://www.lefigaro.fr/", "cat": "presse"},
+    {"nom": "Le Parisien", "url": "https://www.leparisien.fr/", "cat": "presse"},
+    {"nom": "20 Minutes", "url": "https://www.20minutes.fr/", "cat": "presse"},
+    {"nom": "Ouest-France", "url": "https://www.ouest-france.fr/", "cat": "presse"},
+    {"nom": "L'Équipe", "url": "https://www.lequipe.fr/", "cat": "presse"},
+    {"nom": "BFMTV", "url": "https://www.bfmtv.com/", "cat": "presse"},
+    {"nom": "Franceinfo", "url": "https://www.francetvinfo.fr/", "cat": "presse"},
+    {"nom": "Allociné", "url": "https://www.allocine.fr/", "cat": "presse"},
+    {"nom": "Jeuxvideo.com", "url": "https://www.jeuxvideo.com/", "cat": "presse"},
+    {"nom": "Marmiton", "url": "https://www.marmiton.org/", "cat": "presse"},
+    {"nom": "CommentÇaMarche", "url": "https://www.commentcamarche.net/", "cat": "presse"},
+    {"nom": "Météo-France", "url": "https://meteofrance.com/", "cat": "presse"},
+
+    {"nom": "YouTube (accueil)", "url": "https://www.youtube.com/", "cat": "vidéo"},
+    {"nom": "YouTube (vidéo)", "url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ", "cat": "vidéo"},
+    {"nom": "YouTube intégré (iframe)", "url": "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ", "cat": "vidéo"},
+    {"nom": "Twitch", "url": "https://www.twitch.tv/", "cat": "vidéo"},
+    {"nom": "Dailymotion", "url": "https://www.dailymotion.com/", "cat": "vidéo"},
+    {"nom": "Arte", "url": "https://www.arte.tv/fr/", "cat": "vidéo"},
+    {"nom": "france.tv", "url": "https://www.france.tv/", "cat": "vidéo"},
+
+    {"nom": "Netflix", "url": "https://www.netflix.com/fr/", "cat": "streaming DRM"},
+    {"nom": "Prime Video", "url": "https://www.primevideo.com/", "cat": "streaming DRM"},
+    {"nom": "Disney+", "url": "https://www.disneyplus.com/fr-fr", "cat": "streaming DRM"},
+    {"nom": "Spotify", "url": "https://open.spotify.com/", "cat": "streaming DRM"},
+    {"nom": "Deezer", "url": "https://www.deezer.com/fr/", "cat": "streaming DRM"},
+
+    {"nom": "Reddit", "url": "https://www.reddit.com/", "cat": "réseaux sociaux"},
+    {"nom": "X", "url": "https://x.com/", "cat": "réseaux sociaux"},
+    {"nom": "Facebook", "url": "https://www.facebook.com/", "cat": "réseaux sociaux"},
+    {"nom": "Instagram", "url": "https://www.instagram.com/", "cat": "réseaux sociaux"},
+    {"nom": "TikTok", "url": "https://www.tiktok.com/", "cat": "réseaux sociaux"},
+    {"nom": "LinkedIn", "url": "https://www.linkedin.com/", "cat": "réseaux sociaux"},
+    {"nom": "Bluesky", "url": "https://bsky.app/", "cat": "réseaux sociaux"},
+    {"nom": "Pinterest", "url": "https://www.pinterest.fr/", "cat": "réseaux sociaux"},
+
+    {"nom": "WhatsApp Web", "url": "https://web.whatsapp.com/", "cat": "messagerie"},
+    {"nom": "Discord", "url": "https://discord.com/", "cat": "messagerie"},
+    {"nom": "Telegram Web", "url": "https://web.telegram.org/", "cat": "messagerie"},
+    {"nom": "Messenger", "url": "https://www.messenger.com/", "cat": "messagerie"},
+
+    {"nom": "Google Meet", "url": "https://meet.google.com/", "cat": "visio"},
+    {"nom": "Jitsi Meet", "url": "https://meet.jit.si/", "cat": "visio"},
+    {"nom": "Zoom", "url": "https://zoom.us/", "cat": "visio"},
+
+    {"nom": "Amazon", "url": "https://www.amazon.fr/", "cat": "achats"},
+    {"nom": "Leboncoin", "url": "https://www.leboncoin.fr/", "cat": "achats"},
+    {"nom": "Cdiscount", "url": "https://www.cdiscount.com/", "cat": "achats"},
+    {"nom": "Fnac", "url": "https://www.fnac.com/", "cat": "achats"},
+    {"nom": "Vinted", "url": "https://www.vinted.fr/", "cat": "achats"},
+    {"nom": "AliExpress", "url": "https://fr.aliexpress.com/", "cat": "achats"},
+
+    {"nom": "Crédit Agricole", "url": "https://www.credit-agricole.fr/", "cat": "banque"},
+    {"nom": "La Banque Postale", "url": "https://www.labanquepostale.fr/", "cat": "banque"},
+    {"nom": "BoursoBank", "url": "https://www.boursobank.com/", "cat": "banque"},
+    {"nom": "Société Générale", "url": "https://particuliers.sg.fr/", "cat": "banque"},
+
+    {"nom": "Service-Public", "url": "https://www.service-public.fr/", "cat": "services publics"},
+    {"nom": "Impots.gouv", "url": "https://www.impots.gouv.fr/", "cat": "services publics"},
+    {"nom": "Ameli", "url": "https://www.ameli.fr/", "cat": "services publics"},
+    {"nom": "CAF", "url": "https://www.caf.fr/", "cat": "services publics"},
+    {"nom": "France Travail", "url": "https://www.francetravail.fr/", "cat": "services publics"},
+
+    {"nom": "Google Maps", "url": "https://www.google.com/maps/place/M%C3%A2con/", "cat": "cartes"},
+    {"nom": "OpenStreetMap", "url": "https://www.openstreetmap.org/#map=13/46.3069/4.8317", "cat": "cartes"},
+    {"nom": "Géoportail", "url": "https://www.geoportail.gouv.fr/carte", "cat": "cartes"},
+
+    {"nom": "Google Docs", "url": "https://docs.google.com/document/", "cat": "documents"},
+    {"nom": "Microsoft 365", "url": "https://www.office.com/", "cat": "documents"},
+    {"nom": "PDF (W3C)", "url": "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf", "cat": "documents"},
+    {"nom": "VLC (page de téléchargement)", "url": "https://www.videolan.org/vlc/", "cat": "téléchargements"},
+
+    {"nom": "WebGL (test)", "url": "https://get.webgl.org/", "cat": "WebGL"},
+    {"nom": "WebGL Aquarium", "url": "https://webglsamples.org/aquarium/aquarium.html", "cat": "WebGL"},
+
+    {"nom": "MangaDex", "url": "https://mangadex.org/", "cat": "scans"},
+    {"nom": "Webtoon", "url": "https://www.webtoons.com/fr/", "cat": "scans"},
+    {"nom": "GitHub", "url": "https://github.com/Ardiiigamer/rustngo", "cat": "outils"}
+  ]
+}
