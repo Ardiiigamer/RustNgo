@@ -286,6 +286,8 @@ pub struct Settings {
     pub accent: String,
     /// fond de la page Nouvel onglet : "" (aucun), un fond proposé, ou "image"
     pub newtab_bg: String,
+    /// Linux : réglage du rendu WebKitGTK ("auto", "compat", "nogpu", "x11"), au prochain démarrage
+    pub linux_display: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -532,6 +534,7 @@ impl Default for Settings {
             eco_mode: "battery".into(),
             accent: String::new(),
             newtab_bg: String::new(),
+            linux_display: "auto".into(),
             claude_blocked_sites: vec![
                 "*banque*".into(),
                 "*bank*".into(),

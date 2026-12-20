@@ -81,6 +81,8 @@ Other distributions: install WebKitGTK 4.1 (`sudo dnf install webkit2gtk4.1`, `s
 
 Optional: `tesseract-ocr` (plus `tesseract-ocr-kor`, `-jpn`, `-chi-sim`) for scan translation, `espeak-ng` for read aloud, `fonts-noto-cjk` for the Chinese interface.
 
+Window stutters, flickers or stays blank (often Wayland with an NVIDIA card)? RustNgo already turns off WebKit's DMA-BUF renderer by itself with the NVIDIA driver. Otherwise pick another mode in Settings > Performance > "Page display" (Compatible, No graphics acceleration, or Go through XWayland), then restart. The mode used is written at the top of `~/.local/share/RustNgo/debug.log`. You can also test from a terminal: `WEBKIT_DISABLE_DMABUF_RENDERER=1 rustngo` or `GDK_BACKEND=x11 rustngo`.
+
 ### Android (preview)
 
 Download [`RustNgo-android.apk`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-android.apk) on the phone and allow installing from this source. Android 7 or later. The app then checks GitHub for new versions itself (SHA-256 checked, install confirmed by Android).

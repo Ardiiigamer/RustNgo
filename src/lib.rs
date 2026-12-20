@@ -1,5 +1,6 @@
 //! Parties de RustNgo indépendantes de Windows (testables sur n'importe quelle plateforme).
 
+pub mod affichage;
 pub mod backup;
 pub mod cleaner;
 pub mod extensions;

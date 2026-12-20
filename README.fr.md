@@ -72,6 +72,8 @@ Autres distributions :
 2. Téléchargez [`RustNgo-linux-x86_64.tar.gz`](https://github.com/Ardiiigamer/RustNgo/releases/latest/download/RustNgo-linux-x86_64.tar.gz) et extrayez-le.
 3. Lancez `./installer.sh` dans le dossier : RustNgo est copié dans `~/.local/share/RustNgo/app` et ajouté au menu des applications.
 
+La fenêtre saccade, clignote ou reste blanche (souvent Wayland avec une carte NVIDIA) ? Avec le pilote NVIDIA, RustNgo coupe déjà tout seul le rendu DMA-BUF de WebKit. Sinon, choisissez un autre mode dans Paramètres > Performances > « Affichage des pages » (Compatible, Sans accélération graphique ou Passer par XWayland), puis relancez. Le mode utilisé est noté dans `~/.local/share/RustNgo/debug.log`.
+
 La version Linux reprend le code de la version Windows (onglets, groupes, panneaux, historique, favoris, téléchargements, vols, traduction des pages, accès Claude) avec le moteur WebKitGTK. Le blocage passe par les règles de blocage de WebKit (mêmes listes que sous Windows), le filtre réseau local et le masquage des emplacements. La traduction des scans lit le texte des images avec Tesseract (`sudo apt install tesseract-ocr tesseract-ocr-kor tesseract-ocr-jpn`). Les outils propres à Windows n'y sont pas.
 
 ### Android (version de test)

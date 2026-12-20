@@ -556,3 +556,15 @@ pub fn system_lang() -> String {
     }
     String::new()
 }
+
+/// Ce que RustNgo sait de l'affichage au démarrage (session, XWayland, pilote NVIDIA).
+pub fn display_machine() -> rustngo::affichage::Machine {
+    let backend = std::env::var("GDK_BACKEND").unwrap_or_default();
+    let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    let wayland = (std::env::var_os("WAYLAND_DISPLAY").is_some() || session == "wayland") && !backend.starts_with("x11");
+    rustngo::affichage::Machine {
+        wayland,
+        xwayland: std::env::var_os("DISPLAY").is_some(),
+        nvidia: std::path::Path::new("/proc/driver/nvidia/version").exists(),
+    }
+}

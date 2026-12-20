@@ -136,6 +136,33 @@ impl BuildChild for WebViewBuilder<'_> {
     }
 }
 
+/// Marque posée au démarrage (mode d'affichage essayé), retirée dès la première page affichée
+/// ou à la fermeture normale : si elle est encore là au lancement suivant, ce mode a échoué.
+const DISPLAY_MARK: &str = "affichage-essai.txt";
+
+/// Linux : choisit et applique les réglages d'affichage de WebKitGTK (avant le démarrage de GTK).
+/// Renvoie le mode utilisé pour ce lancement.
+#[cfg(target_os = "linux")]
+fn prepare_display(paths: &Paths, settings: &Settings) -> String {
+    use rustngo::affichage;
+    let mark = paths.data.join(DISPLAY_MARK);
+    let last = std::fs::read_to_string(&mark).ok();
+    let mode = affichage::effective(&settings.linux_display, last.as_deref());
+    let (vars, why) = affichage::plan(&mode, sys::display_machine(), &|k| std::env::var_os(k).is_some());
+    for (k, v) in &vars {
+        // aucun autre fil n'est encore lancé : rien ne lit l'environnement en même temps
+        std::env::set_var(k, v);
+    }
+    let set: Vec<String> = vars.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut line = format!("{why}{}", if set.is_empty() { String::new() } else { format!(" ({})", set.join(" ")) });
+    if let Some(prev) = &last {
+        line = format!("le lancement précédent (mode « {} ») s'est arrêté avant d'afficher une page ; {line}", prev.trim());
+    }
+    debug_log(paths, &line);
+    let _ = std::fs::write(&mark, &mode);
+    mode
+}
+
 /// Fonctions propres à WebView2 : sans effet sous Linux.
 #[cfg(target_os = "linux")]
 trait LinuxBuilder {
@@ -524,6 +551,8 @@ enum Timer {
     Capture(u32, String),
     /// banc d'essai : étape suivante
     Banc,
+    /// une vraie page s'affiche depuis un moment : le mode d'affichage de ce lancement marche
+    DisplayOk,
 }
 
 /// Vidéo flottante.
@@ -801,6 +830,8 @@ struct App {
     reader_fs: bool,
     /// fermeture en cours (tout est enregistré)
     exiting: bool,
+    /// Linux : mode d'affichage de ce lancement, en attente de la première page affichée
+    display_trial: Option<String>,
     /// passages sponsorisés déjà demandés (vidéo → JSON)
     sb_cache: HashMap<String, String>,
     /// vidéo flottante : onglet et sa petite fenêtre toujours au premier plan
@@ -991,6 +1022,11 @@ pub fn main() {
         settings.restore_session = false;
         settings.seen_version = env!("CARGO_PKG_VERSION").to_string();
     }
+    // Linux : réglages du rendu WebKitGTK, à fixer avant le démarrage de GTK et des processus de WebKit
+    #[cfg(target_os = "linux")]
+    let display_trial = if banc_args.is_none() { Some(prepare_display(&paths, &settings)) } else { None };
+    #[cfg(not(target_os = "linux"))]
+    let display_trial: Option<String> = None;
     let mut banc_run = banc_args.map(|(sites, out)| banc::Banc::new(sites, out, app_start));
     let ext_env = cfg!(windows) && settings.feature("extensions");
     // langue de l'interface (avant de construire la moindre page)
@@ -1208,6 +1244,7 @@ pub fn main() {
         born: Instant::now(),
         reader_fs: false,
         exiting: false,
+        display_trial,
         sb_cache: HashMap::new(),
         pip: None,
         pip_request: None,
@@ -1509,6 +1546,9 @@ impl App {
             return;
         }
         self.exiting = true;
+        if self.display_trial.take().is_some() {
+            let _ = std::fs::remove_file(self.paths.data.join(DISPLAY_MARK));
+        }
         self.save_stats();
         self.speaker.stop();
         self.record_webview_pids();
@@ -1889,6 +1929,11 @@ impl App {
                         let _ = std::fs::write(self.paths.data.join("filtre-reseau-complet.txt"), "1");
                         debug_log(&self.paths, "script PAC jamais demandé : filtre réseau complet au prochain démarrage");
                     }
+                }
+                // une vraie page (pas la page vide de départ) a fini de charger : si RustNgo tient
+                // encore quelques secondes après, le mode d'affichage marche
+                if !started && self.display_trial.is_some() && !url.starts_with("about:") && !self.timers.iter().any(|(_, t)| *t == Timer::DisplayOk) {
+                    self.timers.push((Instant::now() + Duration::from_secs(4), Timer::DisplayOk));
                 }
                 if !started && self.diag_pages < 40 {
                     if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
@@ -3481,6 +3526,21 @@ impl App {
     }
 
     /// Message court dans la barre (avec seulement « Fermer »).
+    /// Première page affichée : le mode d'affichage de ce lancement marche. S'il remplaçait celui des
+    /// paramètres (lancement précédent arrêté avant la première page), il est gardé et annoncé.
+    fn display_ok(&mut self) {
+        let Some(mode) = self.display_trial.take() else { return };
+        let _ = std::fs::remove_file(self.paths.data.join(DISPLAY_MARK));
+        let chosen = if self.settings.linux_display.is_empty() { "auto" } else { self.settings.linux_display.as_str() };
+        if mode != chosen {
+            debug_log(&self.paths, &format!("affichage : le mode « {mode} » marche, il remplace « {chosen} »"));
+            self.settings.linux_display = mode;
+            let _ = save_json(&self.paths.settings(), &self.settings);
+            let text = rustngo::i18n::tr("Le lancement précédent n'a pas pu afficher de page : RustNgo passe à un affichage plus sûr. Tu peux le changer dans Paramètres > Performances.");
+            self.info("display", &text);
+        }
+    }
+
     fn info(&mut self, kind: &str, text: &str) {
         self.notice = Some(Notice { kind: kind.into(), text: text.into(), allow: String::new(), always: String::new(), deny: "Fermer".into(), good: false, data: String::new() });
         self.layout();
@@ -3629,6 +3689,7 @@ impl App {
             }
             Timer::LibNext => self.lib_next(),
             Timer::Banc => self.banc_tick(),
+            Timer::DisplayOk => self.display_ok(),
             Timer::Capture(id, params) => {
                 if let Some(wv) = self.idx_of(id).and_then(|i| self.tabs[i].wv.as_ref()) {
                     let p = self.proxy.clone();
@@ -6014,6 +6075,7 @@ impl App {
                 })
                 .with_browser_accelerator_keys(false)
                 .build_child(&self.window)
+                .map_err(|e| debug_log(&self.paths, &format!("panneau : création impossible : {e}")))
                 .ok();
             self.layout();
         } else {

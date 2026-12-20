@@ -2,6 +2,12 @@
 
 Le même contenu s'affiche dans RustNgo : menu ⋮ > Plus d'outils > « Nouveautés ».
 
+## 0.9.3 (20 décembre 2026) : Affichage Linux plus sûr
+
+- Linux : avec le pilote NVIDIA, RustNgo coupe tout seul le rendu de WebKit qui fait saccader ou rester blanche la fenêtre (surtout sous Wayland).
+- Nouveau réglage Paramètres > Performances > « Affichage des pages » : Automatique, Compatible, Sans accélération graphique, ou Passer par XWayland. Il prend effet au démarrage suivant.
+- Si un lancement s'arrête avant d'afficher sa première page, le suivant prend tout seul un affichage plus sûr et le dit. Le mode utilisé est noté dans debug.log.
+
 ## 0.9.2 (19 décembre 2026) : Fichiers réparés, banc d’essai
 
 - Un réglage illisible ne remet plus tous les réglages à zéro : seul ce réglage revient par défaut, le reste est gardé. Même chose pour les favoris, l'historique et la session : une ligne abîmée est écartée, pas toute la liste.
